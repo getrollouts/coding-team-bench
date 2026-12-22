@@ -32,13 +32,16 @@ def calculate_fee(member, year=2026):
         return 0
     joined_date = datetime.strptime(member['joined'], '%Y-%m-%d')
     late_joiner = (joined_date.year == year and joined_date.month > 6)
+    birth_date = datetime.strptime(member['birth_date'], '%Y-%m-%d')
+    age = year - birth_date.year
     if status == 'student':
-        base_fee = 80
+        if age < 18:
+            base_fee = 60
+        else:
+            base_fee = 80
     elif status == 'pensioner':
         base_fee = 80
     elif status == 'regular':
-        birth_date = datetime.strptime(member['birth_date'], '%Y-%m-%d')
-        age = year - birth_date.year
         if age < 18:
             base_fee = 60
         else:
@@ -99,6 +102,28 @@ def find_member_by_family_id(reference, members):
             return family_members
     return []
 
+def find_family_by_name_in_reference(reference, members):
+    """If reference starts with 'Familie [Name]', find the family by that name."""
+    ref_stripped = reference.strip()
+    m = re.match(r'^Familie\s+(\w+)', ref_stripped, re.IGNORECASE)
+    if m:
+        family_name = m.group(1).lower()
+        family_map = defaultdict(list)
+        for member in members:
+            if member['family_id']:
+                name_parts = get_name_parts(member['name'])
+                if name_parts:
+                    last_name = normalize_name(name_parts[-1])
+                    family_map[member['family_id']].append(member)
+        for fid, fam_members in family_map.items():
+            for mm in fam_members:
+                name_parts = get_name_parts(mm['name'])
+                if name_parts:
+                    last_name = normalize_name(name_parts[-1])
+                    if last_name == family_name:
+                        return fam_members
+    return []
+
 def find_member_by_name(sender, reference, members):
     sender_parts = get_name_parts(sender)
     ref_parts = get_name_parts(reference)
@@ -139,21 +164,74 @@ def find_member_by_name(sender, reference, members):
                             break
     return candidates
 
+def find_member_by_sender_name(sender, members):
+    """Match payment sender to a single member by name."""
+    sender_parts = get_name_parts(sender)
+    if not sender_parts:
+        return []
+    
+    sender_has_initial = has_initial(sender)
+    initial_char = get_initial(sender) if sender_has_initial else None
+    
+    candidates = []
+    for m in members:
+        m_parts = get_name_parts(m['name'])
+        normalized_sender = [normalize_name(p) for p in sender_parts]
+        normalized_m = [normalize_name(p) for p in m_parts]
+        
+        if len(sender_parts) >= 2 and len(m_parts) >= 2:
+            if normalized_sender[-1] == normalized_m[-1]:
+                if sender_has_initial and initial_char:
+                    if m_parts[0] and m_parts[0][0].lower() == initial_char.lower():
+                        candidates.append(m)
+                        break
+                elif len(sender_parts) >= 2:
+                    if normalized_sender[0] == normalized_m[0]:
+                        candidates.append(m)
+                        break
+        elif len(sender_parts) == 1:
+            if normalized_sender[0] in normalized_m:
+                candidates.append(m)
+                break
+    
+    return candidates
+
 def match_payment(payment, members):
     ref = payment['reference']
     sender = payment['sender']
+    
+    # 1. Match by member_id in reference
     by_id = find_member_by_id(ref, members)
     if by_id:
         return by_id
+    
+    # 2. Match by family_id (F01, F02, etc.) in reference
     by_family_id = find_member_by_family_id(ref, members)
     if by_family_id and len(by_family_id) > 1:
         return by_family_id
-    # For family references (containing 'Familie'), only match by family_id
-    # Do not use name matching for family references
-    if not re.search(r'familie', ref, re.IGNORECASE):
-        by_name = find_member_by_name(sender, ref, members)
-        if by_name:
-            return by_name
+    
+    # 3. If reference starts with "Familie [Name]", match to the family
+    if re.match(r'^Familie\s+', ref, re.IGNORECASE):
+        by_family = find_family_by_name_in_reference(ref, members)
+        if by_family and len(by_family) > 1:
+            return by_family
+        return []
+    
+    # 4. If reference contains "Familie" but doesn't start with it, don't match by name
+    if re.search(r'\bfamilie\b', ref, re.IGNORECASE):
+        return []
+    
+    # 5. Match by name
+    by_name = find_member_by_name(sender, ref, members)
+    if by_name:
+        return by_name
+    
+    # 6. Try matching by sender name directly
+    by_sender = find_member_by_sender_name(sender, members)
+    if by_sender:
+        return by_sender
+    
+    # 7. Fallback: substring matching
     ref_lower = ref.lower()
     for m in members:
         m_parts = get_name_parts(m['name'])
