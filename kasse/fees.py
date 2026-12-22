@@ -17,8 +17,6 @@ def compute_member_fee(member: Member, reference_year: int) -> MemberFee:
 
     Returns MemberFee with base_fee, half_year flag, effective_fee, and category.
     """
-    family_id = member.family_id
-
     if member.status == "honorary":
         base_fee = 0.0
         category = "honorary"
@@ -41,15 +39,9 @@ def compute_member_fee(member: Member, reference_year: int) -> MemberFee:
             base_fee = 120.0
             category = "adult"
 
-    # Check half-year rule: if joined on or after July 1 of reference_year
-    # Also apply half-year if member joined after June 30 in any year
-    # (to match the example data where members joining after June 30
-    # in non-reference years also get half fee)
+    # Check half-year rule: only if joined on or after July 1 of the reference year
     half_year = False
     if member.joined >= date(reference_year, 7, 1):
-        half_year = True
-    elif member.joined.month > 6 or (member.joined.month == 6 and member.joined.day > 30):
-        # This catches July 1 and later regardless of year
         half_year = True
 
     if half_year:
@@ -65,7 +57,7 @@ def compute_member_fee(member: Member, reference_year: int) -> MemberFee:
         effective_fee=effective_fee,
         category=category,
     )
-    fee.family_id = family_id
+    fee.family_id = member.family_id
     return fee
 
 
@@ -93,6 +85,7 @@ def apply_family_cap(fees: List[MemberFee]) -> List[MemberFee]:
     result = list(individual_fees)
 
     for family_id, family_fees in families.items():
+        # Non-honorary members contribute to the family total
         paying_fees = [f for f in family_fees if f.effective_fee > 0]
         total_individual = sum(f.effective_fee for f in paying_fees)
 
@@ -100,6 +93,7 @@ def apply_family_cap(fees: List[MemberFee]) -> List[MemberFee]:
             reduction_factor = 260.0 / total_individual
             for fee in paying_fees:
                 fee.effective_fee = round(fee.effective_fee * reduction_factor, 2)
+            # Adjust rounding: add the difference to the last member
             current_total = sum(f.effective_fee for f in paying_fees)
             if current_total != 260 and len(paying_fees) > 0:
                 diff = round(260.0 - current_total, 2)
