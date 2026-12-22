@@ -89,27 +89,55 @@ def words_similar(w1, w2):
     return False
 
 def match_name(sender, member_name):
+    """Match a sender name to a member name.
+    
+    Priority:
+    1. Exact match after normalization
+    2. Both parts match (position-aware)
+    3. Parts reversed match
+    4. Sender is 2 parts, member has 2+ parts: last name + first name/initial match
+    5. Sender is 1 part: only matches if member has exactly 1 part, or if it's a family name that uniquely identifies
+    """
     sender_parts = split_name_for_match(sender)
     member_parts = split_name_for_match(member_name)
     if not sender_parts or not member_parts:
         return False
+    
+    # 1. Exact match
     if sender_parts == member_parts:
         return True
+    
+    # 2. Both have same number of parts, check position-aware match
     if len(sender_parts) == len(member_parts):
         if all(words_similar(s, m) for s, m in zip(sender_parts, member_parts)):
             return True
         if all(words_similar(s, m) for s, m in zip(sender_parts, reversed(member_parts))):
             return True
+    
+    # 3. Sender is 2 parts (first+last), member has 2+ parts
+    #    Check if last name matches AND first name/initial matches
     if len(sender_parts) == 2 and len(member_parts) >= 2:
-        if words_similar(sender_parts[-1], member_parts[-1]):
-            if len(sender_parts[0]) == 1:
+        last_match = words_similar(sender_parts[-1], member_parts[-1])
+        first_match = words_similar(sender_parts[0], member_parts[0])
+        # If sender has a 1-letter part (initial), only require last name match
+        if last_match and len(sender_parts[0]) == 1:
+            return True
+        # If both first and last match, it's a good match
+        if last_match and first_match:
+            return True
+        # If sender is like "Claudia Mueller" and member is "Claudia Müller", both parts match
+        if last_match and words_similar(sender_parts[0], member_parts[0]):
+            return True
+    
+    # 4. Sender is 1 part (just last name or single name)
+    if len(sender_parts) == 1:
+        # Only match if member has exactly 1 part (single name member)
+        # OR if the sender name is a common family name that appears in reference
+        # For now, only match single-part members
+        if len(member_parts) == 1:
+            if words_similar(sender_parts[0], member_parts[0]):
                 return True
-    if len(sender_parts) == 1 and len(member_parts) >= 1:
-        if words_similar(sender_parts[0], member_parts[-1]):
-            return True
-    if len(sender_parts) >= 2 and len(member_parts) >= 2:
-        if words_similar(sender_parts[-1], member_parts[-1]):
-            return True
+    
     return False
 
 def match_by_member_id(reference, members_by_id):
