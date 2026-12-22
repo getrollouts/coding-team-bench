@@ -215,6 +215,8 @@ def distribute_family_payment(matched: MatchedPayment, obligations: Dict[str, Me
         proportion = member.final_obligation / total_obligation
         payment_share = total_payment * proportion
         member.total_paid += payment_share
+        # Recalculate amount_owed after updating total_paid
+        member.amount_owed = max(0.0, member.final_obligation - member.total_paid)
 
 
 def distribute_individual_payment(matched: MatchedPayment, obligations: Dict[str, MemberObligation]) -> None:
@@ -224,6 +226,10 @@ def distribute_individual_payment(matched: MatchedPayment, obligations: Dict[str
 
     if matched.member_id in obligations:
         obligations[matched.member_id].total_paid += matched.payment.amount
+        # Recalculate amount_owed after updating total_paid
+        obligations[matched.member_id].amount_owed = max(0.0,
+            obligations[matched.member_id].final_obligation -
+            obligations[matched.member_id].total_paid)
 
 
 def update_amounts_owed(obligations: Dict[str, MemberObligation]) -> None:
