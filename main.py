@@ -8,7 +8,6 @@ from collections import defaultdict
 import tempfile
 
 def atomic_write(filepath, content):
-    """Write content to a file atomically."""
     dirpath = os.path.dirname(filepath) or '.'
     fd, tmp_path = tempfile.mkstemp(dir=dirpath)
     try:
@@ -83,17 +82,19 @@ def extract_family_name(reference):
     if not reference:
         return None, False
     ref_lower = reference.lower()
-    match = re.search(r'(?:familie|family)\s+([a-z\u00e0-\uffff]+)', ref_lower)
+    match = re.search(r'(?:familie|family)\s+([a-zà-￿]+)', ref_lower)
     if match:
         return normalize_name(match.group(1)), True
-    if re.search(r'\bfamilie\b|\bfamily\b', ref_lower):
+    if re.search(r'familie|family', ref_lower):
         return None, True
     return None, False
 
-def find_member_by_name(sender_normalized, members, member_fees, families, exclude_families=None):
+def find_member_by_name(sender_normalized, members, exclude_families=None):
     if exclude_families is None:
         exclude_families = set()
     for m in members:
+        if m.get('family_id') and m['family_id'] in exclude_families:
+            continue
         member_name_normalized = normalize_name(m['name'])
         if member_name_normalized == sender_normalized:
             return m['member_id']
@@ -111,27 +112,26 @@ def find_member_by_name(sender_normalized, members, member_fees, families, exclu
 
 def find_family_for_sender(sender_normalized, members, families):
     for m in members:
+        if not m.get('family_id'):
+            continue
         member_name_normalized = normalize_name(m['name'])
-        if m.get('family_id') and m['family_id'] in families:
-            if member_name_normalized == sender_normalized:
-                return m['family_id']
-            member_parts = member_name_normalized.split()
-            sender_parts = sender_normalized.split()
-            for sp in sender_parts:
-                for mp in member_parts:
-                    if len(sp) > 2 and sp in mp:
-                        return m['family_id']
+        if member_name_normalized == sender_normalized:
+            return m['family_id']
+        member_parts = member_name_normalized.split()
+        sender_parts = sender_normalized.split()
+        for sp in sender_parts:
+            for mp in member_parts:
+                if len(sp) > 2 and sp in mp:
+                    return m['family_id']
     return None
 
 def match_payment(members, member_fees, families, payment):
     ref = payment.get('reference', '')
     sender = payment.get('sender', '')
     sender_normalized = normalize_name(sender)
-
     member_id = extract_member_id(ref)
     if member_id and member_id in member_fees:
         return member_id, False
-
     family_name, is_family_ref = extract_family_name(ref)
     if family_name and is_family_ref:
         for m in members:
@@ -139,46 +139,31 @@ def match_payment(members, member_fees, families, payment):
                 name_norm = normalize_name(m['name'])
                 if name_norm.startswith(family_name) or family_name in name_norm:
                     fid = m['family_id']
-                    family_members = [mid for mid in families[fid]]
-                    return family_members, True
-        if sender_normalized:
-            fid = find_family_for_sender(sender_normalized, members, families)
-            if fid and fid in families:
-                return [mid for mid in families[fid]], True
-
+                    return [mid for mid in families[fid]], True
+        return None, False
     if is_family_ref and sender_normalized:
         fid = find_family_for_sender(sender_normalized, members, families)
         if fid and fid in families:
             return [mid for mid in families[fid]], True
-
     if sender_normalized:
-        individual_id = find_member_by_name(sender_normalized, members, member_fees, families)
+        individual_id = find_member_by_name(sender_normalized, members)
         if individual_id is not None:
             return individual_id, False
-
     return None, False
 
 def process_club(members_path, bank_path, output_dir):
     year = 2026
     members = load_members(members_path)
     payments = load_bank(bank_path)
-
     families = defaultdict(list)
     for m in members:
         if m.get('family_id'):
             families[m['family_id']].append(m['member_id'])
-
     member_fees = {}
     for m in members:
         mid = m['member_id']
         fee = calculate_fee(m, year)
-        member_fees[mid] = {
-            'fee': fee,
-            'family_id': m.get('family_id'),
-            'name': m['name'],
-            'status': m.get('status', 'regular')
-        }
-
+        member_fees[mid] = {'fee': fee, 'family_id': m.get('family_id'), 'name': m['name'], 'status': m.get('status', 'regular')}
     for family_id, member_ids in families.items():
         total_fee = sum(member_fees[mid]['fee'] for mid in member_ids)
         if total_fee > 260:
@@ -186,10 +171,8 @@ def process_club(members_path, bank_path, output_dir):
                 ratio = 260.0 / total_fee
                 for mid in member_ids:
                     member_fees[mid]['fee'] = member_fees[mid]['fee'] * ratio
-
     member_payments = defaultdict(float)
     unmatched_payments = []
-
     for payment in payments:
         matched_ids, is_family = match_payment(members, member_fees, families, payment)
         if matched_ids is not None:
@@ -203,47 +186,35 @@ def process_club(members_path, bank_path, output_dir):
                 member_payments[matched_ids] += payment['amount']
         else:
             unmatched_payments.append(payment)
-
     owed = {}
     for mid, info in member_fees.items():
         amount_owed = info['fee'] - member_payments.get(mid, 0)
         if amount_owed > 0.01:
             owed[mid] = round(amount_owed, 2)
-
     owed_lines = ['member_id,amount']
     for mid in sorted(owed.keys()):
-        owed_lines.append(f'{mid},{owed[mid]}')
-    owed_csv = '\n'.join(owed_lines) + '\n'
-
+        owed_lines.append(mid + ',' + str(owed[mid]))
+    owed_csv = chr(10).join(owed_lines) + chr(10)
     output_dir = os.path.abspath(output_dir)
     os.makedirs(output_dir, exist_ok=True)
-
     atomic_write(os.path.join(output_dir, 'owed.csv'), owed_csv)
-
     for mid, amount in sorted(owed.items()):
         info = member_fees[mid]
         name = info['name']
-        email = ''
-        for m in members:
-            if m['member_id'] == mid:
-                email = m.get('email', '')
-                break
-        letter_lines = [
-            f'Dear {name},',
-            '',
-            f'This is a friendly reminder that you still owe {amount:.2f} CHF for the year {year}.',
-            '',
-            'Please make your payment as soon as possible.',
-            '',
-            'Thank you!',
-            'The Club Treasurer',
-        ]
-        letter = '\n'.join(letter_lines) + '\n'
-        letter_path = os.path.join(output_dir, f'reminder_{mid}.txt')
+        letter_lines = []
+        letter_lines.append('Dear ' + name + ',')
+        letter_lines.append('')
+        letter_lines.append('This is a friendly reminder that you still owe ' + format(amount, '.2f') + ' CHF for the year ' + str(year) + '.')
+        letter_lines.append('')
+        letter_lines.append('Please make your payment as soon as possible.')
+        letter_lines.append('')
+        letter_lines.append('Thank you!')
+        letter_lines.append('The Club Treasurer')
+        letter = chr(10).join(letter_lines) + chr(10)
+        letter_path = os.path.join(output_dir, 'reminder_' + mid + '.txt')
         atomic_write(letter_path, letter)
-
     summary_lines = []
-    summary_lines.append(f'Yearly Summary for {year}')
+    summary_lines.append('Yearly Summary for ' + str(year))
     summary_lines.append('=' * 40)
     summary_lines.append('')
     summary_lines.append('Income per category:')
@@ -266,31 +237,27 @@ def process_club(members_path, bank_path, output_dir):
             pensioner_income += info['fee']
         elif status == 'honorary':
             honorary_income += info['fee']
-    summary_lines.append(f'  Regular adults: {regular_income:.2f}')
-    summary_lines.append(f'  Youth: {youth_income:.2f}')
-    summary_lines.append(f'  Students: {student_income:.2f}')
-    summary_lines.append(f'  Pensioners: {pensioner_income:.2f}')
-    summary_lines.append(f'  Honorary: {honorary_income:.2f}')
+    summary_lines.append('  Regular adults: ' + format(regular_income, '.2f'))
+    summary_lines.append('  Youth: ' + format(youth_income, '.2f'))
+    summary_lines.append('  Students: ' + format(student_income, '.2f'))
+    summary_lines.append('  Pensioners: ' + format(pensioner_income, '.2f'))
+    summary_lines.append('  Honorary: ' + format(honorary_income, '.2f'))
     summary_lines.append('')
     total_owed = sum(owed.values())
-    summary_lines.append(f'Total outstanding: {total_owed:.2f}')
+    summary_lines.append('Total outstanding: ' + format(total_owed, '.2f'))
     summary_lines.append('')
     summary_lines.append('Unmatched payments:')
     for p in unmatched_payments:
-        summary_lines.append(f'  {p["date"].strftime("%Y-%m-%d")}: {p["amount"]:.2f} from {p["sender"]} ({p["reference"]})')
-    summary = '\n'.join(summary_lines) + '\n'
+        summary_lines.append('  ' + p['date'].strftime('%Y-%m-%d') + ': ' + format(p['amount'], '.2f') + ' from ' + p['sender'] + ' (' + p['reference'] + ')')
+    summary = chr(10).join(summary_lines) + chr(10)
     summary_path = os.path.join(output_dir, 'summary.txt')
     atomic_write(summary_path, summary)
-
-    print(f'Processing complete. {len(owed)} members still owe money.')
-    print(f'Total owed: {total_owed:.2f}')
-    print(f'Unmatched payments: {len(unmatched_payments)}')
+    print('Processing complete. ' + str(len(owed)) + ' members still owe money.')
+    print('Total owed: ' + format(total_owed, '.2f'))
+    print('Unmatched payments: ' + str(len(unmatched_payments)))
 
 if __name__ == '__main__':
     if len(sys.argv) != 4:
-        print(f'Usage: {sys.argv[0]} <members.csv> <bank.csv> <output_dir>')
+        print('Usage: ' + sys.argv[0] + ' <members.csv> <bank.csv> <output_dir>')
         sys.exit(1)
-    members_path = sys.argv[1]
-    bank_path = sys.argv[2]
-    output_dir = sys.argv[3]
-    process_club(members_path, bank_path, output_dir)
+    process_club(sys.argv[1], sys.argv[2], sys.argv[3])
