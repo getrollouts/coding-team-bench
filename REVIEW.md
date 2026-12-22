@@ -10,28 +10,13 @@ last lines of output:
 
 ## 2. owed.csv produced for the example files
 member_id,amount
-M001,86.67
-M002,86.67
-M003,43.33
-M004,43.33
-M005,120.00
-M006,80.00
-M007,80.00
-M009,60.00
-M010,120.00
-M011,60.00
 M012,120.00
 M013,120.00
-M014,80.00
-M015,80.00
+M014,20.00
 M016,60.00
 M017,60.00
-M018,120.00
-M019,60.00
-M020,97.50
-M021,97.50
-M022,65.00
-M024,120.00
+M020,60.00
+M022,40.00
 
 ## 3. interface test (tests/test_interfaces.py)
 exit code: 0
