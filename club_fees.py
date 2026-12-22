@@ -64,10 +64,12 @@ def calculate_fee(member):
 
 def normalize_name(name):
     name = name.lower().strip()
-    # Handle umlauts
+    # Handle umlauts - also handle ue/oe/ae as umlaut variants
     name = name.replace('\u00fc', 'u').replace('\u00f6', 'o').replace('\u00e4', 'a')
     name = name.replace('\u00dc', 'u').replace('\u00d6', 'o').replace('\u00c4', 'a')
     name = name.replace('\u00df', 'ss')
+    # Handle umlaut variants written as ue, oe, ae
+    name = name.replace('ue', 'u').replace('oe', 'o').replace('ae', 'a')
     name = re.sub(r'[^\w\s]', ' ', name)
     name = re.sub(r'\s+', ' ', name).strip()
     return name
@@ -75,7 +77,8 @@ def normalize_name(name):
 def split_name(name):
     name = normalize_name(name)
     parts = name.split()
-    titles = ['hr', 'frau', 'fr', 'herr', 's', 'm']
+    # Only drop actual titles, not initials like "S."
+    titles = ['hr', 'frau', 'fr', 'herr']
     if parts and parts[0].lower() in titles:
         parts = parts[1:]
     return [p for p in parts if p]
@@ -124,19 +127,18 @@ def match_sender_to_member(sender, members):
         member_parts = split_name(m['name'])
         if not member_parts:
             continue
+        
         # Strategy 1: Exact match of all parts
         if sender_parts == member_parts:
             matched.append(m['member_id'])
             continue
-        # Strategy 2: Last name matches
+        
+        # Strategy 2: Last name matches, with first name matching
         sender_last = sender_parts[-1] if sender_parts else ''
         member_last = member_parts[-1] if member_parts else ''
+        
         if sender_last == member_last:
-            if len(sender_parts) == 1 and len(member_parts) >= 2:
-                # Sender is just last name
-                if sender_last in member_last:
-                    matched.append(m['member_id'])
-            elif len(sender_parts) >= 2 and len(member_parts) >= 2:
+            if len(sender_parts) >= 2 and len(member_parts) >= 2:
                 # Check if any sender first name matches any member first name
                 sender_firsts = sender_parts[:-1]
                 member_firsts = member_parts[:-1]
@@ -151,9 +153,12 @@ def match_sender_to_member(sender, members):
                 if match_found:
                     matched.append(m['member_id'])
             elif len(sender_parts) == 1:
-                # Single word that matches last name
-                if sender_last == member_last:
+                # Single word that matches last name - could be just last name
+                # Only match if there's a unique last name
+                last_name_matches = [mm for mm in members if mm['family_id'] or normalize_name(mm['name']).split()[-1] == sender_last]
+                if len(last_name_matches) == 1:
                     matched.append(m['member_id'])
+        
         # Strategy 3: Reverse order matching (Baumann Kevin -> Kevin Baumann)
         if len(sender_parts) >= 2 and len(member_parts) >= 2:
             if sender_parts[0] == member_parts[-1] and sender_parts[-1] == member_parts[0]:
