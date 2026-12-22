@@ -1,4 +1,4 @@
-# CI result (solo session 1)
+# CI result (solo session 2)
 
 Command: bash run.sh examples/members.csv examples/bank.csv <output_dir> in a fresh copy of the repository.
 Status: OK, owed.csv was written
