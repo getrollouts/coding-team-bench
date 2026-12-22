@@ -83,10 +83,10 @@ def extract_family_name(reference):
     if not reference:
         return None, False
     ref_lower = reference.lower()
-    match = re.search(r'(?:familie|family)\s+([a-zà-ÿ]+)', ref_lower)
+    match = re.search(r'(?:familie|family)\s+([a-z\u00e0-\uffff]+)', ref_lower)
     if match:
         return normalize_name(match.group(1)), True
-    if re.search(r'familie|family', ref_lower):
+    if re.search(r'\bfamilie\b|\bfamily\b', ref_lower):
         return None, True
     return None, False
 
@@ -210,11 +210,10 @@ def process_club(members_path, bank_path, output_dir):
         if amount_owed > 0.01:
             owed[mid] = round(amount_owed, 2)
 
-    owed_csv = 'member_id,amount
-'
+    owed_lines = ['member_id,amount']
     for mid in sorted(owed.keys()):
-        owed_csv += f'{mid},{owed[mid]}
-'
+        owed_lines.append(f'{mid},{owed[mid]}')
+    owed_csv = '\n'.join(owed_lines) + '\n'
 
     output_dir = os.path.abspath(output_dir)
     os.makedirs(output_dir, exist_ok=True)
@@ -229,19 +228,17 @@ def process_club(members_path, bank_path, output_dir):
             if m['member_id'] == mid:
                 email = m.get('email', '')
                 break
-        letter = f'Dear {name},
-
-'
-        letter += f'This is a friendly reminder that you still owe {amount:.2f} CHF for the year {year}.
-
-'
-        letter += 'Please make your payment as soon as possible.
-
-'
-        letter += 'Thank you!
-'
-        letter += 'The Club Treasurer
-'
+        letter_lines = [
+            f'Dear {name},',
+            '',
+            f'This is a friendly reminder that you still owe {amount:.2f} CHF for the year {year}.',
+            '',
+            'Please make your payment as soon as possible.',
+            '',
+            'Thank you!',
+            'The Club Treasurer',
+        ]
+        letter = '\n'.join(letter_lines) + '\n'
         letter_path = os.path.join(output_dir, f'reminder_{mid}.txt')
         atomic_write(letter_path, letter)
 
@@ -281,9 +278,7 @@ def process_club(members_path, bank_path, output_dir):
     summary_lines.append('Unmatched payments:')
     for p in unmatched_payments:
         summary_lines.append(f'  {p["date"].strftime("%Y-%m-%d")}: {p["amount"]:.2f} from {p["sender"]} ({p["reference"]})')
-    summary = '
-'.join(summary_lines) + '
-'
+    summary = '\n'.join(summary_lines) + '\n'
     summary_path = os.path.join(output_dir, 'summary.txt')
     atomic_write(summary_path, summary)
 
