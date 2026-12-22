@@ -5,7 +5,7 @@ import sys
 import os
 import re
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 
 def parse_members(filepath):
     members = []
@@ -13,7 +13,7 @@ def parse_members(filepath):
         reader = csv.DictReader(f)
         for row in reader:
             row['birth_date'] = datetime.strptime(row['birth_date'], '%Y-%m-%d')
-            row['joined'] = datetime.strptime(row['birth_date'], '%Y-%m-%d')
+            row['joined'] = datetime.strptime(row['joined'], '%Y-%m-%d')
             members.append(row)
     return members
 
@@ -48,6 +48,8 @@ def calculate_individual_fee(member, fee_year):
     return base_fee
 
 def normalize_name(name):
+    if not name:
+        return ''
     name = name.lower().strip()
     name = name.replace('\u00fc', 'ue').replace('\u00f6', 'oe').replace('\u00e4', 'ae')
     name = name.replace('\u00dc', 'UE').replace('\u00d6', 'OE').replace('\u00c4', 'AE')
@@ -58,6 +60,8 @@ def normalize_name(name):
     return ' '.join(name.split())
 
 def extract_last_name(name):
+    if not name:
+        return ''
     parts = name.strip().split()
     if len(parts) >= 2:
         return parts[-1].lower()
@@ -150,6 +154,7 @@ def main():
     for m in members:
         print(f"  {m['member_id']} ({m['name']}, status={m['status']}): {individual_fees[m['member_id']]:.2f}")
     member_payments = {m['member_id']: 0.0 for m in members}
+    member_payment_dates = {m['member_id']: [] for m in members}
     matched_payments = []
     unmatched_payments = []
     for pay in payments:
@@ -162,6 +167,7 @@ def main():
         mid, method = try_match_by_member_id(ref, member_payments)
         if mid:
             member_payments[mid] += pay['amount']
+            member_payment_dates[mid].append(pay['date'])
             matched = True
             matched_payments.append((pay, mid, method))
         if not matched:
@@ -172,6 +178,7 @@ def main():
                 for fm in fam_members:
                     share = (individual_fees[fm['member_id']] / family_total_fee) * pay['amount']
                     member_payments[fm['member_id']] += share
+                    member_payment_dates[fm['member_id']].append(pay['date'])
                 matched = True
                 matched_payments.append((pay, fam_rep['member_id'], f'family_{fid}'))
         if not matched:
@@ -179,6 +186,7 @@ def main():
             best_match, best_score = try_match_by_sender(sender, members, member_payments)
             if best_match and best_score > 0:
                 member_payments[best_match['member_id']] += pay['amount']
+                member_payment_dates[best_match['member_id']].append(pay['date'])
                 matched = True
                 matched_payments.append((pay, best_match['member_id'], f'sender(score={best_score})'))
         if not matched:
@@ -189,13 +197,29 @@ def main():
     print("\nUnmatched payments:")
     for pay in unmatched_payments:
         print(f"  {pay['amount']:.2f} from {pay['sender']}: {pay['reference']}")
+    # Calculate amounts owed, considering second reminder fee
+    # First reminder is sent at end of fee year (Dec 31 of fee_year)
+    # Second reminder is sent 30 days later
+    first_reminder_date = datetime(fee_year, 12, 31)
+    second_reminder_date = first_reminder_date + timedelta(days=30)
+    
     owed = {}
+    second_reminder_fee = 10.0
     for m in members:
         mid = m['member_id']
         fee = individual_fees[mid]
         paid = member_payments[mid]
         remaining = fee - paid
+        # Check if member has paid any amount by second reminder date
+        has_paid_by_second = False
+        for pay_date in member_payment_dates[mid]:
+            if pay_date <= second_reminder_date:
+                has_paid_by_second = True
+                break
+        # If no payment received by second reminder date, add 10 CHF fee
         if remaining > 0.01:
+            if not has_paid_by_second:
+                remaining += second_reminder_fee
             owed[mid] = round(remaining, 2)
     print("\nAmounts owed:")
     for mid, amt in sorted(owed.items()):
@@ -220,6 +244,8 @@ def main():
                 f.write(f"This is a reminder that your membership fee for {fee_year} is {fee:.2f} CHF.\n")
                 f.write(f"You have paid {paid:.2f} CHF so far.\n")
                 f.write(f"You still owe {rem:.2f} CHF.\n\n")
+                if rem > fee - paid:
+                    f.write(f"Note: A late fee of {second_reminder_fee:.2f} CHF has been added.\n")
                 f.write(f"Please send your payment as soon as possible.\n\n")
                 f.write(f"Best regards,\n")
                 f.write(f"The Club Treasurer\n")
