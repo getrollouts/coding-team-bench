@@ -1,6 +1,6 @@
 """Reminder letter generation for unpaid members."""
 
-from datetime import date
+from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -23,7 +23,19 @@ def identify_reminder_candidates(balances: dict[str, "MemberBalance"],
     Returns:
         List of MemberBalance objects that need reminders.
     """
-    raise NotImplementedError
+    candidates = []
+    for balance in balances.values():
+        if balance.amount_owed > 0:
+            if balance.reminders_sent == 0:
+                # First reminder
+                candidates.append(balance)
+            elif len(balance.reminder_dates) > 0:
+                last_reminder_date = balance.reminder_dates[-1]
+                days_since_last = (reference_date - last_reminder_date).days
+                if days_since_last >= 30:
+                    # Second reminder
+                    candidates.append(balance)
+    return candidates
 
 
 def send_reminders(balances: dict[str, "MemberBalance"], output_dir: str,
@@ -41,4 +53,30 @@ def send_reminders(balances: dict[str, "MemberBalance"], output_dir: str,
     Returns:
         List of MemberBalance objects that were reminded.
     """
-    raise NotImplementedError
+    import os
+    from kasse.storage import write_reminder_letter
+
+    candidates = identify_reminder_candidates(balances, reference_date)
+    reminded = []
+
+    for balance in candidates:
+        member = balance.member
+        reminder_number = balance.reminders_sent + 1
+
+        # Write the reminder letter
+        letter_filename = f"reminder_{member.member_id}_{reminder_number}.txt"
+        letter_path = os.path.join(output_dir, letter_filename)
+        write_reminder_letter(letter_path, balance, reminder_number, reference_date)
+
+        # Update balance
+        balance.reminders_sent = reminder_number
+        balance.reminder_dates.append(reference_date)
+
+        # For second reminder, add 10 fee
+        if reminder_number == 2:
+            balance.total_fee += 10.0
+            balance.amount_owed += 10.0
+
+        reminded.append(balance)
+
+    return reminded
