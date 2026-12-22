@@ -1,4 +1,4 @@
-# CI result (after lead round 1)
+# CI result (after merge round 2)
 
 Command: bash run.sh examples/members.csv examples/bank.csv <output_dir> in a fresh copy of the repository.
 Status: OK, owed.csv was written
