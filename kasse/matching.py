@@ -11,6 +11,9 @@ from kasse.models import (
     UnmatchedPayment,
 )
 
+# Minimum similarity score for fuzzy name matching
+FUZZY_MATCH_THRESHOLD = 0.6
+
 
 def _normalize(text: str) -> str:
     """Normalize a string for comparison: lowercase, remove umlauts, extra spaces."""
@@ -76,12 +79,12 @@ def _match_name(sender: str, member_name: str) -> bool:
     if reversed_sender_no_titles_norm == member_norm:
         return True
 
-    # Fuzzy matching with high threshold
-    if SequenceMatcher(None, sender_norm, member_norm).ratio() >= 0.85:
+    # Fuzzy matching with higher threshold to avoid false positives
+    if SequenceMatcher(None, sender_norm, member_norm).ratio() >= FUZZY_MATCH_THRESHOLD:
         return True
 
     # Fuzzy match after removing titles
-    if SequenceMatcher(None, sender_no_titles_norm, member_norm).ratio() >= 0.85:
+    if SequenceMatcher(None, sender_no_titles_norm, member_norm).ratio() >= FUZZY_MATCH_THRESHOLD:
         return True
 
     return False
@@ -114,7 +117,10 @@ def _find_family_in_reference(reference: str, family_fees: dict, members: list[M
 
 
 def _find_member_by_sender(sender: str, members: list[Member]) -> str | None:
-    """Find a member by fuzzy matching the sender name."""
+    """Find a member by fuzzy matching the sender name.
+
+    Returns the member_id if a reasonable match is found, None otherwise.
+    """
     sender_normalized = _normalize(sender)
     sender_no_titles = _remove_titles(sender)
 
@@ -135,13 +141,16 @@ def _find_member_by_sender(sender: str, members: list[Member]) -> str | None:
         if _match_name(reversed_sender, member.name):
             return member.member_id
 
-        # Track best fuzzy match
+        # Track best fuzzy match, but only if above threshold
         score = SequenceMatcher(None, sender_normalized, _normalize(member.name)).ratio()
         if score > best_score:
             best_score = score
             best_match = member.member_id
 
-    return best_match
+    # Only return a match if the score is above the threshold
+    if best_match and best_score >= FUZZY_MATCH_THRESHOLD:
+        return best_match
+    return None
 
 
 def match_payments(
