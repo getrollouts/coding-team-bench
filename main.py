@@ -51,14 +51,14 @@ def calculate_fee(member, year=2026):
 
 def normalize_name(name):
     name = name.lower().strip()
-    name = name.replace('\u00e4', 'ae').replace('\u00f6', 'oe').replace('\u00fc', 'ue')
-    name = name.replace('\u00c4', 'Ae').replace('\u00d6', 'Oe').replace('\u00dc', 'Ue')
-    name = name.replace('\u00df', 'ss')
+    name = name.replace('ä', 'ae').replace('ö', 'oe').replace('ü', 'ue')
+    name = name.replace('Ä', 'Ae').replace('Ö', 'Oe').replace('Ü', 'Ue')
+    name = name.replace('ß', 'ss')
     return name
 
 def get_name_parts(name):
     name = name.lower().strip()
-    name = re.sub(r'^(?:hr\s*\.?|fr\s*\.?|dr\s*\.?|prof\s*\.?|herr\s*\.?|frau\s*\.?|sehr\s*\.?)\s*', '', name)
+    name = re.sub(r'^(?:hr\.?|fr\.?|dr\.?|prof\.?|herr\.?|frau\.?|sehr\.?)\s*', '', name)
     name = re.sub(r'^[a-z]\.\s*', '', name)
     name = name.strip()
     parts = name.split()
@@ -87,9 +87,9 @@ def find_member_by_id(reference, members):
     return []
 
 def find_member_by_family(reference, members):
-    match = re.search(r'(familie\s+|\sfamilie\s+)([A-Za-z\u00e4\u00f6\u00fc\u00c4\u00d6\u00dc\u00df]+)', reference)
+    match = re.search(r'familie\s+(\w+)', reference, re.IGNORECASE)
     if match:
-        family_name = match.group(2).lower()
+        family_name = match.group(1).lower()
         family_members = []
         for m in members:
             if m['family_id']:
@@ -105,51 +105,54 @@ def find_member_by_name(sender, reference, members):
     sender_parts = get_name_parts(sender)
     ref_parts = get_name_parts(reference)
     all_parts = sender_parts + ref_parts
-    
     sender_has_initial = has_initial(sender)
     initial_char = get_initial(sender) if sender_has_initial else None
-    
     normalized_all = [normalize_name(p) for p in all_parts]
-    
     candidates = []
-    for m in members:
-        m_parts = get_name_parts(m['name'])
-        normalized_m_parts = [normalize_name(p) for p in m_parts]
-        
-        matches = 0
-        for nmp in normalized_m_parts:
-            if nmp in normalized_all:
-                matches += 1
-        
-        if matches >= 2:
-            candidates.append(m)
-        elif matches == 1 and len(m_parts) == 1:
-            candidates.append(m)
-        elif sender_has_initial and initial_char and matches == 1:
-            for mp in m_parts:
-                if normalize_name(mp) in normalized_all:
-                    if mp and mp[0].lower() == initial_char.lower():
-                        candidates.append(m)
-                        break
-    
+
+    if sender_has_initial and initial_char:
+        if len(sender_parts) >= 1:
+            last_name_normalized = normalize_name(sender_parts[-1])
+            for m in members:
+                m_parts = get_name_parts(m['name'])
+                if len(m_parts) >= 2:
+                    if normalize_name(m_parts[-1]) == last_name_normalized:
+                        if m_parts[0] and m_parts[0][0].lower() == initial_char.lower():
+                            candidates.append(m)
+                            break
+
+    if not candidates:
+        for m in members:
+            m_parts = get_name_parts(m['name'])
+            normalized_m_parts = [normalize_name(p) for p in m_parts]
+            matches = 0
+            for nmp in normalized_m_parts:
+                if nmp in normalized_all:
+                    matches += 1
+            if matches >= 2:
+                candidates.append(m)
+            elif matches == 1 and len(m_parts) == 1:
+                candidates.append(m)
+            elif sender_has_initial and initial_char and matches == 1:
+                for mp in m_parts:
+                    if normalize_name(mp) in normalized_all:
+                        if mp and mp[0].lower() == initial_char.lower():
+                            candidates.append(m)
+                            break
     return candidates
 
 def match_payment(payment, members):
     ref = payment['reference']
     sender = payment['sender']
-    
     by_id = find_member_by_id(ref, members)
     if by_id:
         return by_id
-    
     by_family = find_member_by_family(ref, members)
     if by_family and len(by_family) > 1:
         return by_family
-    
     by_name = find_member_by_name(sender, ref, members)
     if by_name:
         return by_name
-    
     ref_lower = ref.lower()
     for m in members:
         m_parts = get_name_parts(m['name'])
@@ -165,7 +168,6 @@ def match_payment(payment, members):
                             break
                 if candidates:
                     return candidates
-    
     return []
 
 def process_payments(members, payments):
@@ -225,22 +227,22 @@ def generate_reminder_letters(members, member_fees, member_payments, output_dir)
         paid = member_payments.get(mid, 0)
         owes = fee - paid
         if owes > 0.01:
-            letter_path = os.path.join(output_dir, f'reminder_{mid}.txt')
+            letter_path = os.path.join(output_dir, 'reminder_{}.txt'.format(mid))
             with open(letter_path, 'w') as f:
-                f.write("Dear {},\n\n".format(m['name']))
-                f.write("This is a friendly reminder that you still owe {:.2f} for the year 2026.\n".format(owes))
-                f.write("Total fee: {:.2f}, Paid: {:.2f}, Outstanding: {:.2f}\n\n".format(fee, paid, owes))
-                f.write("Please make your payment as soon as possible.\n\n")
-                f.write("Best regards,\n")
-                f.write("Your Sports Club Treasurer\n")
+                f.write('Dear {},\n\n'.format(m['name']))
+                f.write('This is a friendly reminder that you still owe {:.2f} for the year 2026.\n'.format(owes))
+                f.write('Total fee: {:.2f}, Paid: {:.2f}, Outstanding: {:.2f}\n\n'.format(fee, paid, owes))
+                f.write('Please make your payment as soon as possible.\n\n')
+                f.write('Best regards,\n')
+                f.write('Your Sports Club Treasurer\n')
 
 def generate_summary(members, member_fees, member_payments, unmatched_payments, output_dir):
     summary_path = os.path.join(output_dir, 'summary.txt')
     with open(summary_path, 'w') as f:
-        f.write("YEARLY SUMMARY 2026\n")
-        f.write("=" * 40 + "\n\n")
-        f.write("INCOME PER CATEGORY\n")
-        f.write("-" * 20 + "\n")
+        f.write('YEARLY SUMMARY 2026\n')
+        f.write('=' * 40 + '\n\n')
+        f.write('INCOME PER CATEGORY\n')
+        f.write('-' * 20 + '\n')
         categories = defaultdict(float)
         for m in members:
             status = m['status']
@@ -254,10 +256,10 @@ def generate_summary(members, member_fees, member_payments, unmatched_payments, 
             elif status == 'honorary':
                 categories['honorary'] += fee
         for cat, amount in sorted(categories.items()):
-            f.write("  {}: {:.2f}\n".format(cat, amount))
-        f.write("\n  Total expected: {:.2f}\n".format(sum(categories.values())))
-        f.write("\nSTILL OPEN\n")
-        f.write("-" * 20 + "\n")
+            f.write('  {}: {:.2f}\n'.format(cat, amount))
+        f.write('\n  Total expected: {:.2f}\n'.format(sum(categories.values())))
+        f.write('\nSTILL OPEN\n')
+        f.write('-' * 20 + '\n')
         total_outstanding = 0
         for m in members:
             mid = m['member_id']
@@ -266,15 +268,15 @@ def generate_summary(members, member_fees, member_payments, unmatched_payments, 
             owes = fee - paid
             if owes > 0.01:
                 total_outstanding += owes
-        f.write("  Total outstanding: {:.2f}\n".format(total_outstanding))
-        f.write("\nUNMATCHED PAYMENTS\n")
-        f.write("-" * 20 + "\n")
+        f.write('  Total outstanding: {:.2f}\n'.format(total_outstanding))
+        f.write('\nUNMATCHED PAYMENTS\n')
+        f.write('-' * 20 + '\n')
         for p in unmatched_payments:
-            f.write("  {}: {:.2f} from {} - {}\n".format(p['date'], p['amount'], p['sender'], p['reference']))
+            f.write('  {}: {:.2f} from {} - {}\n'.format(p['date'], p['amount'], p['sender'], p['reference']))
 
 def main():
     if len(sys.argv) != 4:
-        print("Usage: python main.py <members.csv> <bank.csv> <output_dir>")
+        print('Usage: python main.py <members.csv> <bank.csv> <output_dir>')
         sys.exit(1)
     members_path = sys.argv[1]
     bank_path = sys.argv[2]
@@ -287,7 +289,7 @@ def main():
     generate_owed_csv(members, member_fees, member_payments, output_dir)
     generate_reminder_letters(members, member_fees, member_payments, output_dir)
     generate_summary(members, member_fees, member_payments, unmatched_payments, output_dir)
-    print("Processing complete. Output written to {}".format(output_dir))
+    print('Processing complete. Output written to {}'.format(output_dir))
 
 if __name__ == '__main__':
     main()
