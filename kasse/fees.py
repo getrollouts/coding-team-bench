@@ -15,7 +15,8 @@ def compute_member_fee(member: Member, reference_year: int) -> MemberFee:
     - Regular adult: 120
     - If joined on or after July 1 of reference_year: halve the fee
 
-    Returns MemberFee with base_fee, half_year flag, effective_fee, and category.
+    Returns MemberFee with base_fee (before half-year), half_year flag,
+    effective_fee (after half-year and family cap), and category.
     """
     if member.status == "honorary":
         base_fee = 0.0
@@ -44,10 +45,11 @@ def compute_member_fee(member: Member, reference_year: int) -> MemberFee:
     if member.joined >= date(reference_year, 7, 1):
         half_year = True
 
+    # effective_fee after half-year (before family cap)
     if half_year:
-        base_fee = base_fee / 2.0
-
-    effective_fee = base_fee
+        effective_fee = base_fee / 2.0
+    else:
+        effective_fee = base_fee
 
     fee = MemberFee(
         member_id=member.member_id,
