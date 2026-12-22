@@ -210,28 +210,41 @@ def match_payment(payment, members):
     if by_family_id and len(by_family_id) > 1:
         return by_family_id
     
-    # 3. If reference starts with "Familie [Name]", match to the family
-    if re.match(r'^Familie\s+', ref, re.IGNORECASE):
-        by_family = find_family_by_name_in_reference(ref, members)
-        if by_family and len(by_family) > 1:
-            return by_family
-        return []
+    # 3. If reference contains "Familie [Name]", match to the family
+    #    This handles both "Familie Huber" at the start and "Mitgliederbeitrag Familie Huber 2026"
+    m = re.search(r'\bfamilie\s+(\w+)', ref, re.IGNORECASE)
+    if m:
+        family_name = m.group(1).lower()
+        family_map = defaultdict(list)
+        for member in members:
+            if member['family_id']:
+                name_parts = get_name_parts(member['name'])
+                if name_parts:
+                    last_name = normalize_name(name_parts[-1])
+                    family_map[member['family_id']].append(member)
+        for fid, fam_members in family_map.items():
+            for mm in fam_members:
+                name_parts = get_name_parts(mm['name'])
+                if name_parts:
+                    last_name = normalize_name(name_parts[-1])
+                    if last_name == family_name:
+                        if len(fam_members) > 1:
+                            return fam_members
+                        else:
+                            # Single member family, match by name instead
+                            pass
     
-    # 4. If reference contains "Familie" but doesn't start with it, don't match by name
-    if re.search(r'\bfamilie\b', ref, re.IGNORECASE):
-        return []
-    
-    # 5. Match by name
+    # 4. Match by name
     by_name = find_member_by_name(sender, ref, members)
     if by_name:
         return by_name
     
-    # 6. Try matching by sender name directly
+    # 5. Try matching by sender name directly
     by_sender = find_member_by_sender_name(sender, members)
     if by_sender:
         return by_sender
     
-    # 7. Fallback: substring matching
+    # 6. Fallback: substring matching
     ref_lower = ref.lower()
     for m in members:
         m_parts = get_name_parts(m['name'])
