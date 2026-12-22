@@ -17,6 +17,14 @@ def main(members_path: str, bank_path: str, output_dir: str) -> None:
     members = read_members(members_path)
     payments = read_payments(bank_path)
 
+    # Build a family_members_map: family_id -> list of member_ids
+    family_members_map = {}
+    for member in members:
+        if member.family_id:
+            if member.family_id not in family_members_map:
+                family_members_map[member.family_id] = []
+            family_members_map[member.family_id].append(member.member_id)
+
     # 2. Compute all obligations
     obligations = compute_all_obligations(members, reference_year=2026)
 
@@ -28,7 +36,24 @@ def main(members_path: str, bank_path: str, output_dir: str) -> None:
         if matched.member_id is not None:
             distribute_individual_payment(matched, obligations)
         elif matched.family_id is not None:
-            distribute_family_payment(matched, obligations)
+            # For family payments, distribute proportionally among family members
+            total_payment = matched.payment.amount
+            family_member_ids = family_members_map.get(matched.family_id, [])
+            
+            if family_member_ids:
+                # Calculate total obligation for the family
+                family_total_obligation = sum(
+                    obligations[mid].final_obligation 
+                    for mid in family_member_ids 
+                    if mid in obligations
+                )
+                
+                if family_total_obligation > 0:
+                    for mid in family_member_ids:
+                        if mid in obligations:
+                            proportion = obligations[mid].final_obligation / family_total_obligation
+                            payment_share = total_payment * proportion
+                            obligations[mid].total_paid += payment_share
 
     # 5. Generate reminders
     reminders = generate_reminders(obligations)
