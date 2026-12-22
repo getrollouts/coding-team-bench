@@ -1,26 +1,37 @@
-# CI result (after merge round 0)
+# CI result (after merge round 1)
 
 Command: bash run.sh examples/members.csv examples/bank.csv <output_dir> in a fresh copy of the repository.
-Status: FAILED
+Status: OK, owed.csv was written
 
 ```
-rc=1
+rc=0
 --- output files:
+M013_reminder1.txt
+M013_reminder2.txt
+M014_reminder1.txt
+M014_reminder2.txt
+M016_reminder1.txt
+M016_reminder2.txt
+M017_reminder1.txt
+M017_reminder2.txt
+M020_reminder1.txt
+M020_reminder2.txt
+M021_reminder1.txt
+M021_reminder2.txt
+M022_reminder1.txt
+M022_reminder2.txt
+owed.csv
+summary.txt
 --- owed.csv:
-head: cannot open '/tmp/ci_out/owed.csv' for reading: No such file or directory
+member_id,amount
+M013,120
+M014,20
+M016,60
+M017,60
+M020,60
+M021,60
+M022,40
 --- log (last lines):
-Traceback (most recent call last):
-  File "<frozen runpy>", line 203, in _run_module_as_main
-  File "<frozen runpy>", line 88, in _run_code
-  File "/work/repo/kasse/cli.py", line 169, in <module>
-    main()
-    ~~~~^^
-  File "/work/repo/kasse/cli.py", line 141, in main
-    write_owed_csv(os.path.join(output_dir, 'owed.csv'), owed_balances)
-    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/work/repo/kasse/storage.py", line 95, in write_owed_csv
-    amount = b['amount']
-             ~^^^^^^^^^^
-KeyError: 'amount'
+Processing complete. Output written to /tmp/ci_out
 
 ```
