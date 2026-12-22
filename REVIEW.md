@@ -17,14 +17,14 @@ last lines of output:
 
 ## 2. owed.csv produced for the example files
 member_id,amount
-M012,120.00
-M013,120.00
-M014,20.00
-M015,80.00
-M016,60.00
-M017,60.00
-M020,60.00
-M022,40.00
+M012,120
+M013,120
+M014,20
+M015,80
+M016,60
+M017,60
+M020,60
+M022,40
 
 ## 3. interface test (tests/test_interfaces.py)
 MISSING: tests/test_interfaces.py does not exist (architect)
