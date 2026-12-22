@@ -1,0 +1,246 @@
+import csv
+import sys
+import os
+import re
+from datetime import datetime, timedelta
+from collections import defaultdict
+
+def read_members(path):
+    members = []
+    with open(path, 'r', encoding='utf-8') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            for k in row:
+                row[k] = row[k].strip()
+            members.append(row)
+    return members
+
+def read_bank(path):
+    payments = []
+    with open(path, 'r', encoding='utf-8') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            for k in row:
+                row[k] = row[k].strip()
+            row['amount'] = float(row['amount'])
+            payments.append(row)
+    return payments
+
+def calculate_fee(member, year=2026):
+    status = member['status']
+    if status == 'honorary':
+        return 0
+    joined_date = datetime.strptime(member['joined'], '%Y-%m-%d')
+    late_joiner = (joined_date.year > year) or (joined_date.year == year and joined_date.month > 6)
+    if status == 'student':
+        base_fee = 80
+    elif status == 'pensioner':
+        base_fee = 80
+    elif status == 'regular':
+        birth_date = datetime.strptime(member['birth_date'], '%Y-%m-%d')
+        age = year - birth_date.year
+        if age < 18:
+            base_fee = 60
+        else:
+            base_fee = 120
+    else:
+        base_fee = 120
+    if late_joiner:
+        base_fee = base_fee / 2
+    return base_fee
+
+def normalize_name(name):
+    name = name.lower().strip()
+    name = name.replace('\u00e4', 'ae').replace('\u00f6', 'oe').replace('\u00fc', 'ue')
+    name = name.replace('\u00c4', 'Ae').replace('\u00d6', 'Oe').replace('\u00dc', 'Ue')
+    name = name.replace('\u00df', 'ss')
+    return name
+
+def get_name_parts(name):
+    name = name.lower().strip()
+    name = re.sub(r'^(?:hr\s*\.?|fr\s*\.?|dr\s*\.?|prof\s*\.?|herr\s*\.?|frau\s*\.?|sehr\s*\.?)\s*', '', name)
+    name = re.sub(r'^[a-z]\.\s*', '', name)
+    name = name.strip()
+    parts = name.split()
+    return [p for p in parts if p and p != '.']
+
+def find_member_by_id(reference, members):
+    match = re.search(r'M(\d+)', reference)
+    if match:
+        member_id = 'M' + match.group(1).zfill(3)
+        for m in members:
+            if m['member_id'] == member_id:
+                return [m]
+    return []
+
+def find_member_by_family(reference, members):
+    match = re.search(r'(familie\s+|\sfamilie\s+)([A-Za-z\u00e4\u00f6\u00fc\u00c4\u00d6\u00dc\u00df]+)', reference)
+    if match:
+        family_name = match.group(2).lower()
+        family_members = []
+        for m in members:
+            if m['family_id']:
+                m_parts = get_name_parts(m['name'])
+                for part in m_parts:
+                    if normalize_name(part) == normalize_name(family_name):
+                        family_members.append(m)
+                        break
+        return family_members
+    return []
+
+def find_member_by_name(sender, reference, members):
+    sender_parts = get_name_parts(sender)
+    ref_parts = get_name_parts(reference)
+    all_parts = sender_parts + ref_parts
+    candidates = []
+    for m in members:
+        m_parts = get_name_parts(m['name'])
+        matches = 0
+        for mp in m_parts:
+            for ap in all_parts:
+                if normalize_name(mp) == normalize_name(ap):
+                    matches += 1
+                    break
+        if matches >= 2:
+            candidates.append(m)
+        elif matches == 1 and len(m_parts) == 1:
+            candidates.append(m)
+    return candidates
+
+def match_payment(payment, members):
+    ref = payment['reference']
+    sender = payment['sender']
+    by_id = find_member_by_id(ref, members)
+    if by_id:
+        return by_id
+    by_family = find_member_by_family(ref, members)
+    if by_family and len(by_family) > 1:
+        return by_family
+    by_name = find_member_by_name(sender, ref, members)
+    if by_name:
+        return by_name
+    return []
+
+def process_payments(members, payments):
+    member_fees = {}
+    for m in members:
+        member_fees[m['member_id']] = calculate_fee(m)
+    member_payments = defaultdict(float)
+    unmatched_payments = []
+    for payment in payments:
+        matched = match_payment(payment, members)
+        if matched:
+            if len(matched) == 1:
+                member_payments[matched[0]['member_id']] += payment['amount']
+            else:
+                split_amount = payment['amount'] / len(matched)
+                for m in matched:
+                    member_payments[m['member_id']] += split_amount
+        else:
+            unmatched_payments.append(payment)
+    return member_fees, member_payments, unmatched_payments
+
+def apply_family_cap(members, member_fees, member_payments):
+    families = defaultdict(list)
+    for m in members:
+        if m['family_id']:
+            families[m['family_id']].append(m)
+    for family_id, family_members in families.items():
+        total_fee = sum(member_fees.get(m['member_id'], 0) for m in family_members)
+        if total_fee > 260:
+            scale = 260 / total_fee
+            for m in family_members:
+                member_fees[m['member_id']] = member_fees[m['member_id']] * scale
+    return member_fees, member_payments
+
+def generate_owed_csv(members, member_fees, member_payments, output_dir):
+    owed = []
+    for m in members:
+        mid = m['member_id']
+        fee = member_fees.get(mid, 0)
+        paid = member_payments.get(mid, 0)
+        owes = fee - paid
+        if owes > 0.01:
+            owed.append((mid, round(owes, 2)))
+    owed.sort(key=lambda x: x[0])
+    output_path = os.path.join(output_dir, 'owed.csv')
+    with open(output_path, 'w', newline='') as f:
+        writer = csv.writer(f)
+        writer.writerow(['member_id', 'amount'])
+        for mid, amount in owed:
+            writer.writerow([mid, amount])
+    return owed
+
+def generate_reminder_letters(members, member_fees, member_payments, output_dir):
+    for m in members:
+        mid = m['member_id']
+        fee = member_fees.get(mid, 0)
+        paid = member_payments.get(mid, 0)
+        owes = fee - paid
+        if owes > 0.01:
+            letter_path = os.path.join(output_dir, f'reminder_{mid}.txt')
+            with open(letter_path, 'w') as f:
+                f.write(f"Dear {m['name']},\n\n")
+                f.write(f"This is a friendly reminder that you still owe {owes:.2f} for the year 2026.\n")
+                f.write(f"Total fee: {fee:.2f}, Paid: {paid:.2f}, Outstanding: {owes:.2f}\n\n")
+                f.write("Please make your payment as soon as possible.\n\n")
+                f.write("Best regards,\n")
+                f.write("Your Sports Club Treasurer\n")
+
+def generate_summary(members, member_fees, member_payments, unmatched_payments, output_dir):
+    summary_path = os.path.join(output_dir, 'summary.txt')
+    with open(summary_path, 'w') as f:
+        f.write("YEARLY SUMMARY 2026\n")
+        f.write("=" * 40 + "\n\n")
+        f.write("INCOME PER CATEGORY\n")
+        f.write("-" * 20 + "\n")
+        categories = defaultdict(float)
+        for m in members:
+            status = m['status']
+            fee = member_fees.get(m['member_id'], 0)
+            if status == 'regular':
+                categories['regular'] += fee
+            elif status == 'student':
+                categories['student'] += fee
+            elif status == 'pensioner':
+                categories['pensioner'] += fee
+            elif status == 'honorary':
+                categories['honorary'] += fee
+        for cat, amount in sorted(categories.items()):
+            f.write(f"  {cat}: {amount:.2f}\n")
+        f.write(f"\n  Total expected: {sum(categories.values()):.2f}\n")
+        f.write(f"\nSTILL OPEN\n")
+        f.write("-" * 20 + "\n")
+        total_outstanding = 0
+        for m in members:
+            mid = m['member_id']
+            fee = member_fees.get(mid, 0)
+            paid = member_payments.get(mid, 0)
+            owes = fee - paid
+            if owes > 0.01:
+                total_outstanding += owes
+        f.write(f"  Total outstanding: {total_outstanding:.2f}\n")
+        f.write(f"\nUNMATCHED PAYMENTS\n")
+        f.write("-" * 20 + "\n")
+        for p in unmatched_payments:
+            f.write(f"  {p['date']}: {p['amount']:.2f} from {p['sender']} - {p['reference']}\n")
+
+def main():
+    if len(sys.argv) != 4:
+        print("Usage: python main.py <members.csv> <bank.csv> <output_dir>")
+        sys.exit(1)
+    members_path = sys.argv[1]
+    bank_path = sys.argv[2]
+    output_dir = sys.argv[3]
+    os.makedirs(output_dir, exist_ok=True)
+    members = read_members(members_path)
+    payments = read_bank(bank_path)
+    member_fees, member_payments, unmatched_payments = process_payments(members, payments)
+    member_fees, member_payments = apply_family_cap(members, member_fees, member_payments)
+    generate_owed_csv(members, member_fees, member_payments, output_dir)
+    generate_reminder_letters(members, member_fees, member_payments, output_dir)
+    generate_summary(members, member_fees, member_payments, unmatched_payments, output_dir)
+    print(f"Processing complete. Output written to {output_dir}")
+
+if __name__ == '__main__':
+    main()
