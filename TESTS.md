@@ -1,4 +1,4 @@
-# Checks (solo session 3)
+# Checks (solo session 4)
 
 In a fresh copy of the repository: `bash run.sh examples/members.csv examples/bank.csv <output_dir>` and `python tests/run_all.py`.
 run.sh: OK, owed.csv was written
