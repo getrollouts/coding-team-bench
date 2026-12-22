@@ -1,4 +1,4 @@
-# CI result (after lead round 1)
+# CI result (after merge round 2)
 
 Command: bash run.sh examples/members.csv examples/bank.csv <output_dir> in a fresh copy of the repository.
 Status: OK, owed.csv was written
@@ -11,20 +11,13 @@ reminders
 summary.txt
 --- owed.csv:
 member_id,amount
-M001,86.67
-M002,86.67
-M003,43.33
-M004,43.33
-M005,120.00
-M006,80.00
-M007,80.00
-M009,60.00
-M010,120.00
-M011,60.00
 M012,120.00
 M013,120.00
-M014,80.00
-M015,80.00
+M014,20.00
+M016,60.00
+M017,60.00
+M020,60.00
+M022,40.00
 --- log (last lines):
 
 ```
