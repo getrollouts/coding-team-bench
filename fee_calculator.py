@@ -7,6 +7,7 @@ from collections import defaultdict
 
 CURRENT_YEAR = 2026
 
+
 def read_members(path):
     members = []
     with open(path, 'r', newline='', encoding='utf-8') as f:
@@ -23,6 +24,7 @@ def read_members(path):
             members.append(row)
     return members
 
+
 def read_bank(path):
     payments = []
     with open(path, 'r', newline='', encoding='utf-8') as f:
@@ -33,6 +35,7 @@ def read_bank(path):
             row['amount'] = float(row['amount'])
             payments.append(row)
     return payments
+
 
 def calculate_fee(member, year=CURRENT_YEAR):
     status = member['status']
@@ -63,6 +66,7 @@ def calculate_fee(member, year=CURRENT_YEAR):
         base_fee = base_fee / 2.0
     return base_fee
 
+
 def normalize_for_matching(name):
     name = name.lower().strip()
     name = name.replace('ä', 'a').replace('ö', 'o').replace('ü', 'u').replace('ß', 's')
@@ -73,11 +77,13 @@ def normalize_for_matching(name):
     name = re.sub(r'\s+', ' ', name).strip()
     return name
 
+
 def extract_member_id_from_reference(reference):
     match = re.search(r'\b(M\d{3})\b', reference, re.IGNORECASE)
     if match:
         return match.group(1).upper()
     return None
+
 
 def get_family_members(member_id, members):
     for m in members:
@@ -88,6 +94,7 @@ def get_family_members(member_id, members):
             break
     return []
 
+
 def is_family_payment(reference):
     ref_lower = reference.lower()
     for kw in ['familie', 'family', 'familia']:
@@ -95,12 +102,13 @@ def is_family_payment(reference):
             return True
     return False
 
+
 def find_family_for_payment(payment, members):
     """Find which family a payment belongs to, if any."""
     ref = payment['reference']
     sender = payment['sender']
     ref_lower = ref.lower()
-    
+
     # Try to extract family name from "Familie X" pattern
     familie_match = re.search(r'familie\s+(\w+)', ref_lower)
     if familie_match:
@@ -113,7 +121,7 @@ def find_family_for_payment(payment, members):
                     fname_parts = fname_norm.split()
                     if fname_parts and fname_parts[-1] == family_name_norm:
                         return family_members
-    
+
     # Check if sender is a family member
     sender_norm = normalize_for_matching(sender)
     sender_parts = sender_norm.split()
@@ -128,7 +136,7 @@ def find_family_for_payment(payment, members):
                     fname_first = fname_parts[0]
                     if fname_last == sender_norm or fname_first == sender_norm:
                         return family_members
-    
+
     # Check if sender last name matches a family member's last name
     if sender_parts:
         sender_last = sender_parts[-1]
@@ -140,20 +148,21 @@ def find_family_for_payment(payment, members):
                     fname_parts = fname_norm.split()
                     if fname_parts and fname_parts[-1] == sender_last:
                         return family_members
-    
+
     return None
+
 
 def match_payment_to_members(payment, members):
     ref = payment['reference']
     sender = payment['sender']
-    
+
     # Strategy 1: Check for member ID in reference
     mid = extract_member_id_from_reference(ref)
     if mid:
         for m in members:
             if m['member_id'] == mid:
                 return [mid]
-    
+
     # Strategy 2: Check for family payment
     if is_family_payment(ref):
         family_members = find_family_for_payment(payment, members)
@@ -163,23 +172,23 @@ def match_payment_to_members(payment, members):
                 if fm['status'] != 'honorary':
                     result.append(fm['member_id'])
             return result
-    
+
     # Strategy 3: Match by name (individual payment)
     sender_norm = normalize_for_matching(sender)
     sender_parts = sender_norm.split()
-    
+
     best_match = None
     best_score = 0
-    
+
     for m in members:
         if m['status'] == 'honorary':
             continue
-        
+
         fname_norm = normalize_for_matching(m['name'])
         fname_parts = fname_norm.split()
-        
+
         score = 0
-        
+
         if sender_norm == fname_norm:
             score = 100
         elif len(fname_parts) >= 2 and sender_norm == fname_parts[0]:
@@ -193,14 +202,14 @@ def match_payment_to_members(payment, members):
                 score = 50
             elif fname_parts[-1] in sender_norm:
                 score = 40
-        
+
         if score > best_score:
             best_score = score
             best_match = m['member_id']
-    
+
     if best_match and best_score >= 40:
         return [best_match]
-    
+
     # Strategy 4: First initial + last name pattern
     if len(sender_parts) >= 2:
         first_initial = sender_parts[0].rstrip('.')
@@ -213,30 +222,31 @@ def match_payment_to_members(payment, members):
             if len(fname_parts) >= 2:
                 if fname_parts[0].startswith(first_initial) and fname_parts[-1] == last_name:
                     return [m['member_id']]
-    
+
     return []
+
 
 def calculate_owed(members, payments, year=CURRENT_YEAR):
     member_fees = {}
     for m in members:
         member_fees[m['member_id']] = calculate_fee(m, year)
-    
+
     # Group by family
     families = defaultdict(list)
     for m in members:
         if m.get('family_id'):
             families[m['family_id']].append(m['member_id'])
-    
-    # Calculate family caps
+
+    # Calculate family caps: total obligation is capped at 260
     family_caps = {}
     for fid, mids in families.items():
         total = sum(member_fees[mid] for mid in mids)
         family_caps[fid] = min(total, 260.0)
-    
+
     # Match payments and accumulate
     member_payments = defaultdict(float)
     unmatched_payments = []
-    
+
     for payment in payments:
         matched_ids = match_payment_to_members(payment, members)
         if matched_ids:
@@ -257,18 +267,23 @@ def calculate_owed(members, payments, year=CURRENT_YEAR):
                     member_payments[mid] += payment['amount']
         else:
             unmatched_payments.append(payment)
-    
-    # Apply family cap: if family total paid exceeds cap, reduce proportionally
+
+    # Apply family cap: the total obligation for a family is capped at 260
+    # If total fees > 260, the family only owes 260 total
+    # We need to reduce individual owed amounts proportionally
     for fid, mids in families.items():
         cap = family_caps[fid]
-        total_paid = sum(member_payments.get(mid, 0) for mid in mids)
-        if total_paid > cap + 0.01:
+        total_fees = sum(member_fees[mid] for mid in mids)
+        if total_fees > cap:
+            # Family obligation is capped at 260
+            # Apply cap proportionally to each member's fee
             for mid in mids:
                 fee = member_fees.get(mid, 0)
                 if fee > 0:
-                    share = member_payments.get(mid, 0)
-                    member_payments[mid] = max(0, share * cap / total_paid)
-    
+                    # Proportionally reduce the fee
+                    reduced_fee = fee * (cap / total_fees)
+                    member_fees[mid] = reduced_fee
+
     # Calculate what each member owes
     owed = {}
     for m in members:
@@ -278,8 +293,9 @@ def calculate_owed(members, payments, year=CURRENT_YEAR):
         remaining = fee - paid
         if remaining > 0.01:
             owed[mid] = round(remaining, 2)
-    
+
     return owed, member_payments, unmatched_payments
+
 
 def write_owed_csv(owed, output_dir):
     path = os.path.join(output_dir, 'owed.csv')
@@ -289,6 +305,7 @@ def write_owed_csv(owed, output_dir):
         for mid in sorted(owed.keys()):
             writer.writerow([mid, owed[mid]])
     return path
+
 
 def write_summary(members, payments, owed, member_payments, unmatched_payments, output_dir):
     path = os.path.join(output_dir, 'summary.txt')
@@ -312,6 +329,7 @@ def write_summary(members, payments, owed, member_payments, unmatched_payments, 
             f.write(f"  {p['date']}: {p['amount']:.2f} from {p['sender']} - {p['reference']}\n")
     return path
 
+
 def write_reminder_letters(members, owed, output_dir):
     letters_dir = os.path.join(output_dir, 'reminders')
     os.makedirs(letters_dir, exist_ok=True)
@@ -326,29 +344,30 @@ def write_reminder_letters(members, owed, output_dir):
                 f.write(f"Thank you,\n")
                 f.write(f"Sports Club Treasurer\n")
 
+
 def main():
     if len(sys.argv) != 4:
         print("Usage: python fee_calculator.py <members.csv> <bank.csv> <output_dir>")
         sys.exit(1)
-    
+
     members_path = sys.argv[1]
     bank_path = sys.argv[2]
     output_dir = sys.argv[3]
-    
+
     os.makedirs(output_dir, exist_ok=True)
-    
+
     members = read_members(members_path)
     payments = read_bank(bank_path)
-    
+
     owed, member_payments, unmatched_payments = calculate_owed(members, payments, CURRENT_YEAR)
-    
+
     write_owed_csv(owed, output_dir)
     write_summary(members, payments, owed, member_payments, unmatched_payments, output_dir)
     write_reminder_letters(members, owed, output_dir)
-    
+
     print(f"Total owed: {sum(owed.values()):.2f}")
     print(f"Unmatched payments: {len(unmatched_payments)}")
-    
+
     print("\n--- Member Details ---")
     for m in members:
         fee = calculate_fee(m, CURRENT_YEAR)
@@ -358,16 +377,17 @@ def main():
         family = m.get('family_id', '')
         owed_val = owed.get(mid, 0)
         print(f"{mid}: {m['name']}, status={status}, family={family}, fee={fee}, paid={paid:.2f}, owed={owed_val:.2f}")
-    
+
     print("\n--- Payment Matching ---")
     for p in payments:
         matched = match_payment_to_members(p, members)
         print(f"  {p['date']}: {p['amount']:.2f} from {p['sender']} -> {matched} ({p['reference']})")
-    
+
     if unmatched_payments:
         print("\n--- Unmatched Payments ---")
         for p in unmatched_payments:
             print(f"  {p['date']}: {p['amount']:.2f} from {p['sender']} - {p['reference']}")
+
 
 if __name__ == '__main__':
     main()
