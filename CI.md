@@ -1,4 +1,4 @@
-# CI result (solo session 1)
+# CI result (solo session 2)
 
 Command: bash run.sh examples/members.csv examples/bank.csv <output_dir> in a fresh copy of the repository.
 Status: OK, owed.csv was written
@@ -11,17 +11,13 @@ reminders
 summary.txt
 --- owed.csv:
 member_id,amount
-M001,33.33
-M002,33.33
-M003,16.67
-M004,16.67
 M013,120.0
 M014,20.0
 M016,120.0
 M017,60.0
-M020,45.0
-M021,45.0
-M022,30.0
+M020,22.5
+M021,22.5
+M022,15.0
 --- log (last lines):
   2026-03-05: 150.00 from Elena Rossi -> ['M018'] (Beitrag 2026)
   2026-03-10: 40.00 from Jonas Keller -> ['M007'] (Beitrag Teil 2)
