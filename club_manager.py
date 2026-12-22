@@ -34,7 +34,7 @@ def normalize_name(name):
     if pd.isna(name):
         return ""
     name = str(name).strip()
-    name = re.sub(r'^(Hr|Hr\.|Frau|Fr\.)\.?\s*', '', name, flags=re.IGNORECASE)
+    name = re.sub(r'^(Hr|Hr\.\.|Frau|Fr\.)\.?\s*', '', name, flags=re.IGNORECASE)
     name = ' '.join(name.lower().split())
     name = unicodedata.normalize('NFD', name)
     name = name.encode('ascii', 'ignore').decode('ascii')
@@ -62,15 +62,23 @@ def find_family_by_name(family_name, members_df):
 
 
 def match_payment_to_member(payment, members_df, year):
+    """Match a bank payment to a member or family.
+    Returns:
+        - member_id string if matched to an individual
+        - list of member_ids if matched to a family
+        - None if unmatched
+    """
     reference = str(payment['reference']) if pd.notna(payment['reference']) else ''
     sender = str(payment['sender']) if pd.notna(payment['sender']) else ''
 
+    # Step 1: Try to extract member ID from reference (M###)
     member_id = extract_member_id_from_reference(reference)
     if member_id:
         mask = members_df['member_id'] == member_id
         if mask.any():
             return member_id
 
+    # Step 2: Try to match family name from reference ("Familie XXX")
     family_name_match = re.search(r'Familie\s+(\w+)', reference, re.IGNORECASE)
     if family_name_match:
         family_name = family_name_match.group(1).lower()
@@ -78,36 +86,57 @@ def match_payment_to_member(payment, members_df, year):
         if family_members:
             return family_members
 
+    # Step 3: If reference contains "Familie" and sender is a known family member,
+    # treat as family payment
     normalized_sender = normalize_name(sender)
-    if normalized_sender:
-        best_match = None
-        best_score = 0
-        sender_parts = normalized_sender.split()
+    if normalized_sender and 'familie' in reference.lower():
+        for _, m in members_df.iterrows():
+            mname = normalize_name(m['name'])
+            if normalized_sender == mname and pd.notna(m['family_id']):
+                fid = str(m['family_id'])
+                family_members = members_df[members_df['family_id'] == m['family_id']]
+                return list(family_members['member_id'])
 
-        for _, member in members_df.iterrows():
-            if pd.notna(member['status']) and str(member['status']).strip().lower() == 'honorary':
-                continue
-            member_name = normalize_name(member['name'])
-            member_parts = member_name.split()
+    # Step 4: Try name matching
+    best_match = None
+    best_score = 0
+    sender_parts = normalized_sender.split()
 
-            if normalized_sender == member_name:
-                score = 100
-                if score > best_score:
-                    best_score = score
-                    best_match = member['member_id']
-                continue
+    for _, member in members_df.iterrows():
+        if pd.notna(member['status']) and str(member['status']).strip().lower() == 'honorary':
+            continue
+        member_name = normalize_name(member['name'])
+        member_parts = member_name.split()
 
-            if normalized_sender in member_name or member_name in normalized_sender:
-                score = min(len(normalized_sender), len(member_name))
-                if score > best_score:
-                    best_score = score
-                    best_match = member['member_id']
-                continue
+        # Exact match
+        if normalized_sender == member_name:
+            score = 100
+            if score > best_score:
+                best_score = score
+                best_match = member['member_id']
+            continue
 
-            if sender_parts and member_parts:
-                last_name_sender = sender_parts[-1]
-                last_name_member = member_parts[-1]
+        # Last name matching
+        if sender_parts and member_parts:
+            last_name_sender = sender_parts[-1]
+            last_name_member = member_parts[-1]
 
+            # First name check (if sender has 2+ parts)
+            if len(sender_parts) >= 2 and len(member_parts) >= 2:
+                first_name_sender = sender_parts[0]
+                first_name_member = member_parts[0]
+                if len(first_name_sender) == 1 and first_name_member.startswith(first_name_sender):
+                    score = 30
+                    if score > best_score:
+                        best_score = score
+                        best_match = member['member_id']
+                elif first_name_sender == first_name_member:
+                    score = 80
+                    if score > best_score:
+                        best_score = score
+                        best_match = member['member_id']
+
+                # First name == last name of sender (e.g., "Baumann Kevin" -> Kevin Baumann)
                 if len(sender_parts) == 2 and len(member_parts) >= 2:
                     if sender_parts[0] == member_parts[-1]:
                         score = 50
@@ -115,38 +144,27 @@ def match_payment_to_member(payment, members_df, year):
                             best_score = score
                             best_match = member['member_id']
 
-                if last_name_sender == last_name_member:
-                    score = 50
-                    if len(sender_parts) == 1:
-                        score = 40
-                    if score > best_score:
-                        best_score = score
-                        best_match = member['member_id']
+            # Last name match
+            if last_name_sender == last_name_member:
+                score = 50
+                if len(sender_parts) == 1:
+                    score = 40
+                if score > best_score:
+                    best_score = score
+                    best_match = member['member_id']
 
-                if len(sender_parts) >= 2 and len(member_parts) >= 2:
-                    first_name_sender = sender_parts[0]
-                    first_name_member = member_parts[0]
-                    if len(first_name_sender) == 1 and first_name_member.startswith(first_name_sender):
-                        score = 30
-                        if score > best_score:
-                            best_score = score
-                            best_match = member['member_id']
-                    elif first_name_sender == first_name_member:
-                        score = 80
-                        if score > best_score:
-                            best_score = score
-                            best_match = member['member_id']
+            # Common words
+            common = set(sender_parts) & set(member_parts)
+            if len(common) >= 2:
+                score = 60
+                if score > best_score:
+                    best_score = score
+                    best_match = member['member_id']
 
-                common = set(sender_parts) & set(member_parts)
-                if len(common) >= 2:
-                    score = 60
-                    if score > best_score:
-                        best_score = score
-                        best_match = member['member_id']
+    if best_match:
+        return best_match
 
-        if best_match:
-            return best_match
-
+    # Step 5: Try matching from reference words (e.g., "Beitrag Urs" -> match "Urs")
     ref_words = reference.split()
     for word in reversed(ref_words):
         word_clean = normalize_name(word)
@@ -253,17 +271,20 @@ def process_payments(members_df, bank_df, year):
                 'reference': payment['reference']
             })
 
+    # Calculate owed amounts
+    member_owed = {}
+
+    # Process family members
     family_ids = set()
     for mid, info in member_fees.items():
         if get_family_id(member_fees, mid):
             family_ids.add(get_family_id(member_fees, mid))
 
-    member_owed = {}
-
     for fid in family_ids:
         family_members_list = [mid for mid, info in member_fees.items() if get_family_id(member_fees, mid) == fid]
         total_individual_fees = sum(member_fees[m]['fee'] for m in family_members_list)
         family_cap = min(total_individual_fees, 260.0)
+        family_total_paid = family_payments.get(fid, 0.0)
 
         for mid in family_members_list:
             fee = member_fees[mid]['fee']
@@ -273,15 +294,13 @@ def process_payments(members_df, bank_df, year):
                 proportion = 0
 
             effective_fee = min(fee, family_cap * proportion)
-            effective_paid = min(
-                member_payments.get(mid, 0.0) + family_payments.get(fid, 0.0) * proportion,
-                family_cap * proportion
-            )
+            effective_paid = min(family_total_paid * proportion, family_cap * proportion)
 
             owed = max(0, effective_fee - effective_paid)
             if owed > 0:
                 member_owed[mid] = round(owed, 2)
 
+    # Process non-family members
     for mid, info in member_fees.items():
         if get_family_id(member_fees, mid):
             continue
