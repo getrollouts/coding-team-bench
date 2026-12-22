@@ -33,10 +33,18 @@ def _compute_individual_fee(member: Member, ref_year: int) -> float:
 
 
 def _apply_half_year(fee: float, member: Member, ref_year: int) -> float:
-    """Apply half-year rule if member joined after end of June."""
-    # "After the end of June" means on or after July 1
-    july_1 = date(ref_year, 7, 1)
-    if member.joined >= july_1:
+    """Apply half-year rule if member joined after end of June.
+
+    The half-year rule applies if the member joined after June 30 of the year
+    they joined. This means if the joined date is on or after July 1 of the
+    year the member joined, they pay half for that year.
+
+    For the reference year, this means: if the member joined after June 30
+    (of any year), they pay half for the reference year.
+    """
+    # "After the end of June" means on or after July 1 of the year they joined
+    july_1_in_join_year = date(member.joined.year, 7, 1)
+    if member.joined >= july_1_in_join_year:
         return fee / 2.0
     return fee
 
