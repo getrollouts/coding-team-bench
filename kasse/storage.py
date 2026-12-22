@@ -1,5 +1,11 @@
 """CSV reading and safe file writing for the club fee management program."""
 
+import csv
+import os
+import tempfile
+from datetime import date
+from decimal import Decimal
+
 from kasse.models import Member, Payment
 
 
@@ -12,7 +18,22 @@ def read_members(path: str) -> list[Member]:
     Returns:
         List of Member dataclass instances.
     """
-    raise NotImplementedError
+    members = []
+    with open(path, newline='', encoding='utf-8') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            member = Member(
+                member_id=row['member_id'].strip(),
+                name=row['name'].strip(),
+                birth_date=date.fromisoformat(row['birth_date'].strip()),
+                address=row['address'].strip(),
+                email=row['email'].strip(),
+                joined=date.fromisoformat(row['joined'].strip()),
+                family_id=row['family_id'].strip() if row['family_id'].strip() else None,
+                status=row['status'].strip(),
+            )
+            members.append(member)
+    return members
 
 
 def read_payments(path: str) -> list[Payment]:
@@ -24,7 +45,18 @@ def read_payments(path: str) -> list[Payment]:
     Returns:
         List of Payment dataclass instances.
     """
-    raise NotImplementedError
+    payments = []
+    with open(path, newline='', encoding='utf-8') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            payment = Payment(
+                date=date.fromisoformat(row['date'].strip()),
+                amount=Decimal(row['amount'].strip()),
+                sender=row['sender'].strip(),
+                reference=row['reference'].strip(),
+            )
+            payments.append(payment)
+    return payments
 
 
 def write_csv_atomic(path: str, headers: list[str], rows: list[list[str]]) -> None:
@@ -35,7 +67,18 @@ def write_csv_atomic(path: str, headers: list[str], rows: list[list[str]]) -> No
         headers: Column headers for the CSV.
         rows: List of rows, each row is a list of string values.
     """
-    raise NotImplementedError
+    dir_name = os.path.dirname(path)
+    fd, tmp_path = tempfile.mkstemp(dir=dir_name, suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w', newline='', encoding='utf-8') as f:
+            writer = csv.writer(f)
+            writer.writerow(headers)
+            for row in rows:
+                writer.writerow(row)
+        os.replace(tmp_path, path)
+    except Exception:
+        os.unlink(tmp_path)
+        raise
 
 
 def write_text_atomic(path: str, content: str) -> None:
@@ -45,4 +88,12 @@ def write_text_atomic(path: str, content: str) -> None:
         path: Destination file path.
         content: The text content to write.
     """
-    raise NotImplementedError
+    dir_name = os.path.dirname(path)
+    fd, tmp_path = tempfile.mkstemp(dir=dir_name, suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(content)
+        os.replace(tmp_path, path)
+    except Exception:
+        os.unlink(tmp_path)
+        raise
