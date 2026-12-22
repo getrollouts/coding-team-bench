@@ -1,4 +1,4 @@
-# CI result (after merge round 0)
+# CI result (after lead round 0)
 
 Command: bash run.sh examples/members.csv examples/bank.csv <output_dir> in a fresh copy of the repository.
 Status: FAILED
