@@ -274,7 +274,7 @@ elif MODE == "team":
     log("Merge-Konflikte gesamt:", conflicts)
 
 # --- Abschluss: Logs filtern, run.json, Push
-pat = [(re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "<ip>"), (re.compile(r"<path>[^\s\"']*"), "<path>")]
+pat = [(re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "<ip>"), (re.compile(r"/(?:root|home|etc|var)/[^\s\"']*"), "<path>")]
 os.makedirs(f"{REPO}/logs", exist_ok=True)
 for f in glob.glob(f"{RUN}/logs/*.log"):
     s = open(f, errors="replace").read()
