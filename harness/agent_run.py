@@ -81,9 +81,25 @@ def run(command: str, timeout: int = 120) -> str:
 
 
 model = OpenAIServerModel(model_id=T["model"], api_base=T["base_url"], api_key="none", temperature=T.get("temperature", 0.7),
-                          max_tokens=8192, extra_body={"chat_template_kwargs": {"enable_thinking": False}})
+                          max_tokens=T.get("max_tokens", 8192), extra_body={"chat_template_kwargs": {"enable_thinking": False}})
+CAP = T.get("usd_cap")
+capped = []
+
+
+def cost_guard(step, agent=None):
+    # Budget pro Rolle: Agent stoppt, sobald seine Token-Kosten (Listenpreis) die Grenze erreichen
+    if CAP is None:
+        return
+    tin = sum(getattr(getattr(s, "token_usage", None), "input_tokens", 0) or 0 for s in AGENT.memory.steps)
+    tout = sum(getattr(getattr(s, "token_usage", None), "output_tokens", 0) or 0 for s in AGENT.memory.steps)
+    if tin * 0.06e-6 + tout * 0.75e-6 >= CAP and not capped:
+        capped.append(True)
+        AGENT.interrupt()
+
+
 agent = CodeAgent(tools=[list_files, read_file, write_file, run], model=model, max_steps=T["max_steps"],
-                  additional_authorized_imports=["json", "re", "csv", "datetime", "math"])
+                  additional_authorized_imports=["json", "re", "csv", "datetime", "math"], step_callbacks=[cost_guard])
+AGENT = agent
 t = time.time(); err = None; final = None
 try:
     final = agent.run(T["prompt"])
@@ -94,6 +110,6 @@ tin = sum(getattr(getattr(s, "token_usage", None), "input_tokens", 0) or 0 for s
 tout = sum(getattr(getattr(s, "token_usage", None), "output_tokens", 0) or 0 for s in agent.memory.steps)
 step_errors = sum(1 for s in steps if getattr(s, "error", None))
 json.dump({"role": T["role"], "final": str(final)[:4000] if final is not None else None, "steps": len(steps), "step_errors": step_errors,
-           "in_tok": tin, "out_tok": tout, "seconds": round(time.time() - t, 1), "error": err, "writes_blocked": blocked},
+           "in_tok": tin, "out_tok": tout, "seconds": round(time.time() - t, 1), "error": err, "writes_blocked": blocked, "capped": bool(capped)},
           open(T["out"], "w"), indent=1)
 print("AGENT_DONE", T["role"], len(steps), tin, tout, err)
