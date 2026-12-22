@@ -1,31 +1,35 @@
 # Review packet (collected by the orchestrator)
 
 ## 1. run.sh on the example files
-exit code: 1
+exit code: 0
 output files:
+owed.csv
+reminder_M012.txt
+reminder_M013.txt
+reminder_M014.txt
+reminder_M015.txt
+reminder_M016.txt
+reminder_M017.txt
+reminder_M020.txt
+reminder_M022.txt
+summary.txt
 last lines of output:
-Traceback (most recent call last):
-  File "<frozen runpy>", line 203, in _run_module_as_main
-  File "<frozen runpy>", line 88, in _run_code
-  File "/work/repo/kasse/cli.py", line 61, in <module>
-    main()
-    ~~~~^^
-  File "/work/repo/kasse/cli.py", line 48, in main
-    reminders: List[ReminderLetter] = generate_reminders(owed, members)
-                                      ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^
-  File "/work/repo/kasse/reminders.py", line 26, in generate_reminders
-    raise NotImplementedError
-NotImplementedError
 
 ## 2. owed.csv produced for the example files
-cat: /tmp/out/owed.csv: No such file or directory
+member_id,amount
+M012,120.00
+M013,120.00
+M014,20.00
+M015,80.00
+M016,60.00
+M017,60.00
+M020,60.00
+M022,40.00
 
 ## 3. interface test (tests/test_interfaces.py)
 MISSING: tests/test_interfaces.py does not exist (architect)
 
 ## 4. functions that are still empty stubs
-kasse/reminders.py: generate_reminders() is still an empty stub
-kasse/report.py: generate_yearly_summary() is still an empty stub
 done
 
 ## 5. python syntax check of all modules
