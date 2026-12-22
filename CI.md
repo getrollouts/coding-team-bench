@@ -1,14 +1,24 @@
-# CI result (solo session 1)
+# CI result (solo session 2)
 
 Command: bash run.sh examples/members.csv examples/bank.csv <output_dir> in a fresh copy of the repository.
-Status: FAILED
+Status: OK, owed.csv was written
 
 ```
-rc=127
+rc=0
 --- output files:
+owed.csv
+reminder_M013.txt
+reminder_M014.txt
+reminder_M016.txt
+reminder_M017.txt
+summary.txt
 --- owed.csv:
-head: cannot open '/tmp/ci_out/owed.csv' for reading: No such file or directory
+member_id,amount
+M013,120.00
+M014,20.00
+M016,120.00
+M017,60.00
 --- log (last lines):
-bash: run.sh: No such file or directory
+Done. Results in /tmp/ci_out
 
 ```
