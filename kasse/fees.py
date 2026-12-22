@@ -15,7 +15,7 @@ def calculate_fee(member: Member, fee_year: int) -> float:
     - Students: 80
     - Regular members under 18: 60
     - Regular members 18 or older: 120
-    - Half fee if the member joined after June 30 of the fee year
+    - Half fee if the member joined after June 30
 
     Age is calculated as of January 1st of the fee year.
 
@@ -33,9 +33,9 @@ def calculate_fee(member: Member, fee_year: int) -> float:
     # Calculate age as of January 1st of the fee year
     birth_date = member.birth_date
 
-    # Age = fee_year - birth year, minus 1 if birthday hasn't occurred yet
+    # Age = fee_year - birth year, minus 1 if birthday hasn't occurred yet on Jan 1
     if birth_date.month > 1 or (birth_date.month == 1 and birth_date.day > 1):
-        # Birthday is after Jan 1, so they haven't had their birthday yet
+        # Birthday is after Jan 1, so they haven't had their birthday yet on Jan 1
         age = fee_year - birth_date.year - 1
     else:
         # Born on or before Jan 1 of fee year
@@ -54,9 +54,9 @@ def calculate_fee(member: Member, fee_year: int) -> float:
     else:
         base_fee = 0.0
 
-    # Check if member joined after June 30 of the fee year
+    # Check if member joined after June 30 (month > 6)
     joined_date = member.joined
-    if joined_date.year == fee_year and joined_date.month > 6:
+    if joined_date.month > 6:
         # Joined after June 30 -> half fee
         base_fee = base_fee / 2.0
 
