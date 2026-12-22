@@ -46,7 +46,7 @@ def calculate_fee(member, current_year=CURRENT_YEAR):
     age = current_year - birth_date.year
     birthday_this_year = datetime(current_year, birth_date.month, birth_date.day)
     reference_date = datetime(current_year, 12, 31)
-    if birthday_this_year > reference_date:
+    if birthday_this_year >= reference_date:
         age -= 1
     if status == 'student':
         base_fee = 80.0
@@ -89,15 +89,7 @@ def words_similar(w1, w2):
     return False
 
 def match_name(sender, member_name):
-    """Match a sender name to a member name.
-    
-    Priority:
-    1. Exact match after normalization
-    2. Both parts match (position-aware)
-    3. Parts reversed match
-    4. Sender is 2 parts, member has 2+ parts: last name + first name/initial match
-    5. Sender is 1 part: only matches if member has exactly 1 part, or if it's a family name that uniquely identifies
-    """
+    """Match a sender name to a member name."""
     sender_parts = split_name_for_match(sender)
     member_parts = split_name_for_match(member_name)
     if not sender_parts or not member_parts:
@@ -115,25 +107,28 @@ def match_name(sender, member_name):
             return True
     
     # 3. Sender is 2 parts (first+last), member has 2+ parts
-    #    Check if last name matches AND first name/initial matches
     if len(sender_parts) == 2 and len(member_parts) >= 2:
         last_match = words_similar(sender_parts[-1], member_parts[-1])
         first_match = words_similar(sender_parts[0], member_parts[0])
-        # If sender has a 1-letter part (initial), only require last name match
-        if last_match and len(sender_parts[0]) == 1:
+        # If sender has a 1-letter part (initial like "S." or "P."), only require last name match
+        if last_match and len(sender_parts[0]) <= 2 and '.' in sender_parts[0]:
             return True
         # If both first and last match, it's a good match
         if last_match and first_match:
             return True
-        # If sender is like "Claudia Mueller" and member is "Claudia Müller", both parts match
-        if last_match and words_similar(sender_parts[0], member_parts[0]):
-            return True
     
     # 4. Sender is 1 part (just last name or single name)
     if len(sender_parts) == 1:
-        # Only match if member has exactly 1 part (single name member)
-        # OR if the sender name is a common family name that appears in reference
-        # For now, only match single-part members
+        # Check if sender matches the last name of any member
+        matches = []
+        for member_part in member_parts:
+            if words_similar(sender_parts[0], member_part):
+                matches.append(member_part)
+        # If the sender matches exactly the last name and there's only one member
+        # with that last name, it's a definite match
+        if len(matches) == 1 and matches[0] == member_parts[-1]:
+            return True
+        # Also check if the single name is the first name of a single-name member
         if len(member_parts) == 1:
             if words_similar(sender_parts[0], member_parts[0]):
                 return True
@@ -148,10 +143,12 @@ def match_by_member_id(reference, members_by_id):
             return [member_id]
     return []
 
-def match_by_family_reference(reference, members):
+def match_by_family_reference(reference, members, members_by_id):
+    """Match by family reference in the payment reference field."""
     ref_lower = reference.lower()
     if 'familie' in ref_lower or 'family' in ref_lower:
-        match = re.search(r'(?:familie|family)\s+(\w+)', ref_lower)
+        # Try to extract family name after "Familie" or "Family"
+        match = re.search(r'(?:familie|family)[\s_]*(\w+)', ref_lower)
         if match:
             family_name = match.group(1)
             family_members = []
@@ -159,15 +156,66 @@ def match_by_family_reference(reference, members):
                 member_name_lower = normalize_for_match(member['name'])
                 if family_name in member_name_lower:
                     family_members.append(member['member_id'])
-            return family_members
+            if family_members:
+                return family_members
     return []
 
-def match_by_sender_name(sender, members):
+def find_family_by_sender(sender, members, members_by_id):
+    """If sender is a known family member and reference hints at family, find all family members."""
+    name_matches = []
+    for member in members:
+        if match_name(sender, member['name']):
+            name_matches.append(member['member_id'])
+    
+    if len(name_matches) == 1:
+        mid = name_matches[0]
+        member = members_by_id[mid]
+        family_id = member.get('family_id', '')
+        if family_id:
+            # Check if reference hints at family payment
+            ref_lower = normalize_for_match(sender)  # This is wrong, need reference
+            return None  # We'll handle this in match_payment
+    return None
+
+def match_by_sender_name(sender, members, members_by_id):
+    """Match by sender name to member names."""
     matches = []
     for member in members:
         if match_name(sender, member['name']):
             matches.append(member['member_id'])
     return matches
+
+def refine_by_reference(reference, matched_ids, members, members_by_id):
+    """Refine matched member IDs using reference text."""
+    if len(matched_ids) <= 1:
+        return matched_ids
+    
+    ref_lower = reference.lower()
+    common_words = {'beitrag', 'jahr', 'mitglied', 'familie', 'family', 'teil', 'zahlung',
+                    'rest', 'spende', 'grillfest', 'kuchenstand', 'dorffest', 'sammelkonto',
+                    'jahresbeitrag', 'mitgliederbeitrag', 'mitgliedschaft', 'beitrag'}
+    
+    ref_words = set(ref_lower.split())
+    candidate_names = [w for w in ref_words if w not in common_words and len(w) > 1]
+    
+    if not candidate_names:
+        return matched_ids
+    
+    refined = []
+    for mid in matched_ids:
+        member = members_by_id[mid]
+        member_name_lower = normalize_for_match(member['name'])
+        member_parts = member_name_lower.split()
+        if len(member_parts) >= 1:
+            first_name = member_parts[0]
+            for candidate in candidate_names:
+                if words_similar(first_name, candidate) or candidate.startswith(first_name) or first_name.startswith(candidate):
+                    refined.append(mid)
+                    break
+    
+    if refined:
+        return refined
+    return matched_ids
 
 def match_payment(payment, members, members_by_id):
     reference = payment['reference']
@@ -175,12 +223,48 @@ def match_payment(payment, members, members_by_id):
     member_ids = match_by_member_id(reference, members_by_id)
     if member_ids:
         return member_ids
-    family_ids = match_by_family_reference(reference, members)
+    
+    # Check family reference first
+    family_ids = match_by_family_reference(reference, members, members_by_id)
     if family_ids:
         return family_ids
-    name_matches = match_by_sender_name(sender, members)
+    
+    # Try name matching
+    name_matches = match_by_sender_name(sender, members, members_by_id)
     if name_matches:
+        # If only one member matched by name, check if they have a family_id
+        # and the reference hints at family payment
+        if len(name_matches) == 1:
+            mid = name_matches[0]
+            member = members_by_id[mid]
+            family_id = member.get('family_id', '')
+            ref_lower = reference.lower()
+            # If the reference contains "familie" or "family" and the member is in a family,
+            # the payment might be for the whole family
+            if family_id and ('familie' in ref_lower or 'family' in ref_lower):
+                # Find all members in this family
+                family_members = [m['member_id'] for m in members if m.get('family_id') == family_id]
+                if family_members:
+                    return family_members
+        
+        # Refine using reference if multiple members matched
+        name_matches = refine_by_reference(reference, name_matches, members, members_by_id)
+        if name_matches and len(name_matches) > 1:
+            # Check if all matched members belong to the same family
+            families_checked = set()
+            all_same_family = True
+            for mid in name_matches:
+                member = members_by_id.get(mid)
+                if member and member['family_id']:
+                    if member['family_id'] in families_checked:
+                        continue
+                    families_checked.add(member['family_id'])
+                else:
+                    all_same_family = False
+            if len(families_checked) == 1 and all_same_family:
+                return name_matches
         return name_matches
+    
     return []
 
 def process_members(members, payments):
