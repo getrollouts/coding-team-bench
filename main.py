@@ -31,7 +31,7 @@ def calculate_fee(member, year=2026):
     if status == 'honorary':
         return 0
     joined_date = datetime.strptime(member['joined'], '%Y-%m-%d')
-    late_joiner = (joined_date.year > year) or (joined_date.year == year and joined_date.month > 6)
+    late_joiner = (joined_date.year == year and joined_date.month > 6)
     if status == 'student':
         base_fee = 80
     elif status == 'pensioner':
@@ -86,19 +86,17 @@ def find_member_by_id(reference, members):
                 return [m]
     return []
 
-def find_member_by_family(reference, members):
-    match = re.search(r'familie\s+(\w+)', reference, re.IGNORECASE)
+def find_member_by_family_id(reference, members):
+    """Match by family_id like F01, F02, etc."""
+    match = re.search(r'(F\d+)', reference)
     if match:
-        family_name = match.group(1).lower()
+        family_id = match.group(1)
         family_members = []
         for m in members:
-            if m['family_id']:
-                m_parts = get_name_parts(m['name'])
-                for part in m_parts:
-                    if normalize_name(part) == normalize_name(family_name):
-                        family_members.append(m)
-                        break
-        return family_members
+            if m['family_id'] == family_id:
+                family_members.append(m)
+        if family_members:
+            return family_members
     return []
 
 def find_member_by_name(sender, reference, members):
@@ -147,12 +145,15 @@ def match_payment(payment, members):
     by_id = find_member_by_id(ref, members)
     if by_id:
         return by_id
-    by_family = find_member_by_family(ref, members)
-    if by_family and len(by_family) > 1:
-        return by_family
-    by_name = find_member_by_name(sender, ref, members)
-    if by_name:
-        return by_name
+    by_family_id = find_member_by_family_id(ref, members)
+    if by_family_id and len(by_family_id) > 1:
+        return by_family_id
+    # For family references (containing 'Familie'), only match by family_id
+    # Do not use name matching for family references
+    if not re.search(r'familie', ref, re.IGNORECASE):
+        by_name = find_member_by_name(sender, ref, members)
+        if by_name:
+            return by_name
     ref_lower = ref.lower()
     for m in members:
         m_parts = get_name_parts(m['name'])
