@@ -90,7 +90,6 @@ def find_member_by_id(reference, members):
     return []
 
 def find_member_by_family_id(reference, members):
-    """Match by family_id like F01, F02, etc."""
     match = re.search(r'(F\d+)', reference)
     if match:
         family_id = match.group(1)
@@ -103,9 +102,7 @@ def find_member_by_family_id(reference, members):
     return []
 
 def find_family_by_name_in_reference(reference, members):
-    """If reference starts with 'Familie [Name]', find the family by that name."""
-    ref_stripped = reference.strip()
-    m = re.match(r'^Familie\s+(\w+)', ref_stripped, re.IGNORECASE)
+    m = re.search(r'\bfamilie\s+(\w+)', reference, re.IGNORECASE)
     if m:
         family_name = m.group(1).lower()
         family_map = defaultdict(list)
@@ -165,7 +162,6 @@ def find_member_by_name(sender, reference, members):
     return candidates
 
 def find_member_by_sender_name(sender, members):
-    """Match payment sender to a single member by name."""
     sender_parts = get_name_parts(sender)
     if not sender_parts:
         return []
@@ -210,29 +206,10 @@ def match_payment(payment, members):
     if by_family_id and len(by_family_id) > 1:
         return by_family_id
     
-    # 3. If reference contains "Familie [Name]", match to the family
-    #    This handles both "Familie Huber" at the start and "Mitgliederbeitrag Familie Huber 2026"
-    m = re.search(r'\bfamilie\s+(\w+)', ref, re.IGNORECASE)
-    if m:
-        family_name = m.group(1).lower()
-        family_map = defaultdict(list)
-        for member in members:
-            if member['family_id']:
-                name_parts = get_name_parts(member['name'])
-                if name_parts:
-                    last_name = normalize_name(name_parts[-1])
-                    family_map[member['family_id']].append(member)
-        for fid, fam_members in family_map.items():
-            for mm in fam_members:
-                name_parts = get_name_parts(mm['name'])
-                if name_parts:
-                    last_name = normalize_name(name_parts[-1])
-                    if last_name == family_name:
-                        if len(fam_members) > 1:
-                            return fam_members
-                        else:
-                            # Single member family, match by name instead
-                            pass
+    # 3. If reference contains 'Familie [Name]', match to the family
+    family_match = find_family_by_name_in_reference(ref, members)
+    if family_match:
+        return family_match
     
     # 4. Match by name
     by_name = find_member_by_name(sender, ref, members)
@@ -267,28 +244,38 @@ def process_payments(members, payments):
     for m in members:
         member_fees[m['member_id']] = calculate_fee(m)
     member_payments = defaultdict(float)
+    family_payments_total = defaultdict(float)
     unmatched_payments = []
+    
     for payment in payments:
         matched = match_payment(payment, members)
         if matched:
             if len(matched) == 1:
                 member_payments[matched[0]['member_id']] += payment['amount']
             else:
-                split_amount = payment['amount'] / len(matched)
-                for m in matched:
-                    member_payments[m['member_id']] += split_amount
+                # Family payment - track by family_id, don't attribute to individuals
+                family_id = matched[0]['family_id']
+                if family_id:
+                    family_payments_total[family_id] += payment['amount']
+                else:
+                    # Multiple members without family_id - split equally
+                    split_amount = payment['amount'] / len(matched)
+                    for m in matched:
+                        member_payments[m['member_id']] += split_amount
         else:
             unmatched_payments.append(payment)
-    return member_fees, member_payments, unmatched_payments
+    return member_fees, member_payments, family_payments_total, unmatched_payments
 
-def apply_family_cap(members, member_fees, member_payments):
+def apply_family_cap(members, member_fees, member_payments, family_payments_total):
     families = defaultdict(list)
     for m in members:
         if m['family_id']:
             families[m['family_id']].append(m)
     for family_id, family_members in families.items():
         total_fee = sum(member_fees.get(m['member_id'], 0) for m in family_members)
+        
         if total_fee > 260:
+            # Scale fees down to cap
             scale = 260 / total_fee
             for m in family_members:
                 member_fees[m['member_id']] = member_fees[m['member_id']] * scale
@@ -376,8 +363,8 @@ def main():
     os.makedirs(output_dir, exist_ok=True)
     members = read_members(members_path)
     payments = read_bank(bank_path)
-    member_fees, member_payments, unmatched_payments = process_payments(members, payments)
-    member_fees, member_payments = apply_family_cap(members, member_fees, member_payments)
+    member_fees, member_payments, family_payments_total, unmatched_payments = process_payments(members, payments)
+    member_fees, member_payments = apply_family_cap(members, member_fees, member_payments, family_payments_total)
     generate_owed_csv(members, member_fees, member_payments, output_dir)
     generate_reminder_letters(members, member_fees, member_payments, output_dir)
     generate_summary(members, member_fees, member_payments, unmatched_payments, output_dir)
