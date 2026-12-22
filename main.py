@@ -64,6 +64,19 @@ def get_name_parts(name):
     parts = name.split()
     return [p for p in parts if p and p != '.']
 
+def has_initial(sender):
+    parts = sender.strip().split()
+    if len(parts) >= 1 and re.match(r'^[a-z]\.\s*$', parts[0].lower()):
+        return True
+    return False
+
+def get_initial(sender):
+    parts = sender.strip().split()
+    for part in parts:
+        if re.match(r'^[a-z]\.\s*$', part.lower()):
+            return part.lower().rstrip('.')
+    return None
+
 def find_member_by_id(reference, members):
     match = re.search(r'M(\d+)', reference)
     if match:
@@ -92,33 +105,67 @@ def find_member_by_name(sender, reference, members):
     sender_parts = get_name_parts(sender)
     ref_parts = get_name_parts(reference)
     all_parts = sender_parts + ref_parts
+    
+    sender_has_initial = has_initial(sender)
+    initial_char = get_initial(sender) if sender_has_initial else None
+    
+    normalized_all = [normalize_name(p) for p in all_parts]
+    
     candidates = []
     for m in members:
         m_parts = get_name_parts(m['name'])
+        normalized_m_parts = [normalize_name(p) for p in m_parts]
+        
         matches = 0
-        for mp in m_parts:
-            for ap in all_parts:
-                if normalize_name(mp) == normalize_name(ap):
-                    matches += 1
-                    break
+        for nmp in normalized_m_parts:
+            if nmp in normalized_all:
+                matches += 1
+        
         if matches >= 2:
             candidates.append(m)
         elif matches == 1 and len(m_parts) == 1:
             candidates.append(m)
+        elif sender_has_initial and initial_char and matches == 1:
+            for mp in m_parts:
+                if normalize_name(mp) in normalized_all:
+                    if mp and mp[0].lower() == initial_char.lower():
+                        candidates.append(m)
+                        break
+    
     return candidates
 
 def match_payment(payment, members):
     ref = payment['reference']
     sender = payment['sender']
+    
     by_id = find_member_by_id(ref, members)
     if by_id:
         return by_id
+    
     by_family = find_member_by_family(ref, members)
     if by_family and len(by_family) > 1:
         return by_family
+    
     by_name = find_member_by_name(sender, ref, members)
     if by_name:
         return by_name
+    
+    ref_lower = ref.lower()
+    for m in members:
+        m_parts = get_name_parts(m['name'])
+        for part in m_parts:
+            part_lower = part.lower()
+            if len(part_lower) >= 3 and part_lower in ref_lower:
+                candidates = []
+                for mm in members:
+                    mm_parts = get_name_parts(mm['name'])
+                    for mm_part in mm_parts:
+                        if normalize_name(mm_part) == normalize_name(part):
+                            candidates.append(mm)
+                            break
+                if candidates:
+                    return candidates
+    
     return []
 
 def process_payments(members, payments):
@@ -180,9 +227,9 @@ def generate_reminder_letters(members, member_fees, member_payments, output_dir)
         if owes > 0.01:
             letter_path = os.path.join(output_dir, f'reminder_{mid}.txt')
             with open(letter_path, 'w') as f:
-                f.write(f"Dear {m['name']},\n\n")
-                f.write(f"This is a friendly reminder that you still owe {owes:.2f} for the year 2026.\n")
-                f.write(f"Total fee: {fee:.2f}, Paid: {paid:.2f}, Outstanding: {owes:.2f}\n\n")
+                f.write("Dear {},\n\n".format(m['name']))
+                f.write("This is a friendly reminder that you still owe {:.2f} for the year 2026.\n".format(owes))
+                f.write("Total fee: {:.2f}, Paid: {:.2f}, Outstanding: {:.2f}\n\n".format(fee, paid, owes))
                 f.write("Please make your payment as soon as possible.\n\n")
                 f.write("Best regards,\n")
                 f.write("Your Sports Club Treasurer\n")
@@ -207,9 +254,9 @@ def generate_summary(members, member_fees, member_payments, unmatched_payments, 
             elif status == 'honorary':
                 categories['honorary'] += fee
         for cat, amount in sorted(categories.items()):
-            f.write(f"  {cat}: {amount:.2f}\n")
-        f.write(f"\n  Total expected: {sum(categories.values()):.2f}\n")
-        f.write(f"\nSTILL OPEN\n")
+            f.write("  {}: {:.2f}\n".format(cat, amount))
+        f.write("\n  Total expected: {:.2f}\n".format(sum(categories.values())))
+        f.write("\nSTILL OPEN\n")
         f.write("-" * 20 + "\n")
         total_outstanding = 0
         for m in members:
@@ -219,11 +266,11 @@ def generate_summary(members, member_fees, member_payments, unmatched_payments, 
             owes = fee - paid
             if owes > 0.01:
                 total_outstanding += owes
-        f.write(f"  Total outstanding: {total_outstanding:.2f}\n")
-        f.write(f"\nUNMATCHED PAYMENTS\n")
+        f.write("  Total outstanding: {:.2f}\n".format(total_outstanding))
+        f.write("\nUNMATCHED PAYMENTS\n")
         f.write("-" * 20 + "\n")
         for p in unmatched_payments:
-            f.write(f"  {p['date']}: {p['amount']:.2f} from {p['sender']} - {p['reference']}\n")
+            f.write("  {}: {:.2f} from {} - {}\n".format(p['date'], p['amount'], p['sender'], p['reference']))
 
 def main():
     if len(sys.argv) != 4:
@@ -240,7 +287,7 @@ def main():
     generate_owed_csv(members, member_fees, member_payments, output_dir)
     generate_reminder_letters(members, member_fees, member_payments, output_dir)
     generate_summary(members, member_fees, member_payments, unmatched_payments, output_dir)
-    print(f"Processing complete. Output written to {output_dir}")
+    print("Processing complete. Output written to {}".format(output_dir))
 
 if __name__ == '__main__':
     main()
