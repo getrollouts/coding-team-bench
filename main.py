@@ -85,7 +85,7 @@ def extract_family_name(reference):
     match = re.search(r'(?:familie|family)\s+([a-zà-￿]+)', ref_lower)
     if match:
         return normalize_name(match.group(1)), True
-    if re.search(r'familie|family', ref_lower):
+    if re.search(r'\bfamilie\b|\bfamily\b', ref_lower):
         return None, True
     return None, False
 
