@@ -50,6 +50,19 @@ def read_bank_payments(path: str) -> List[BankPayment]:
     return payments
 
 
+def _format_amount(amount: float) -> str:
+    """Format a float amount for CSV output.
+    
+    Strips trailing zeros after the decimal point.
+    Examples: 120.00 -> '120', 22.50 -> '22.5', 22.55 -> '22.55'
+    """
+    amount = round(amount, 2)
+    formatted = f"{amount:.2f}"
+    if '.' in formatted:
+        formatted = formatted.rstrip('0').rstrip('.')
+    return formatted
+
+
 def write_owed_csv(path: str, owed: Dict[str, float]) -> None:
     """Write owed.csv with columns member_id, amount. Sorted by member_id.
     Only includes members with amount > 0."""
@@ -59,7 +72,7 @@ def write_owed_csv(path: str, owed: Dict[str, float]) -> None:
         for member_id in sorted(owed.keys()):
             amount = owed[member_id]
             if amount > 0:
-                writer.writerow([member_id, f"{amount:.2f}"])
+                writer.writerow([member_id, _format_amount(amount)])
 
 
 def write_reminder_letter(path: str, letter: ReminderLetter) -> None:
