@@ -118,3 +118,16 @@ def compute_all_obligations(members: List[Member], reference_year: int = 2026) -
         obligations[member.member_id] = obligation
 
     return obligations
+
+
+def recalculate_amounts_owed(obligations: Dict[str, MemberObligation]) -> None:
+    """Recalculate amount_owed for all members based on their final_obligation and total_paid.
+    
+    This should be called after payments have been distributed to update the
+    amount_owed field in each MemberObligation.
+    
+    Args:
+        obligations: Dict of member_id -> MemberObligation
+    """
+    for member_id, obligation in obligations.items():
+        obligation.amount_owed = max(0.0, obligation.final_obligation - obligation.total_paid)
