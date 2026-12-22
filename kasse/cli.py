@@ -3,13 +3,25 @@ import os
 import sys
 from kasse.storage import read_members, read_payments, write_owed_csv, write_reminder_letters, write_summary
 from kasse.fees import compute_all_obligations
-from kasse.matching import match_all_payments, distribute_individual_payment, distribute_family_payment
+from kasse.matching import match_all_payments, distribute_individual_payment, distribute_family_payment, update_amounts_owed
 from kasse.reminders import generate_reminders
 from kasse.report import compute_summary
 
 
 def main(members_path: str, bank_path: str, output_dir: str) -> None:
-    """Main entry point. Called from run.sh."""
+    """Main entry point. Called from run.sh.
+
+    Call order (per DESIGN.md section 4):
+    1. Read members
+    2. Read payments
+    3. Compute obligations
+    4. Match payments
+    5. Distribute payments (individual and family)
+    6. Recalculate amount_owed
+    7. Generate reminders
+    8. Compute summary
+    9. Write outputs
+    """
     # Ensure output directory exists
     os.makedirs(output_dir, exist_ok=True)
 
@@ -17,51 +29,29 @@ def main(members_path: str, bank_path: str, output_dir: str) -> None:
     members = read_members(members_path)
     payments = read_payments(bank_path)
 
-    # Build a family_members_map: family_id -> list of member_ids
-    family_members_map = {}
-    for member in members:
-        if member.family_id:
-            if member.family_id not in family_members_map:
-                family_members_map[member.family_id] = []
-            family_members_map[member.family_id].append(member.member_id)
-
     # 2. Compute all obligations
     obligations = compute_all_obligations(members, reference_year=2026)
 
     # 3. Match all payments
     matched_payments = match_all_payments(payments, members)
 
-    # 4. Distribute payments to obligations
+    # 4. Distribute payments to obligations using the matching module's functions
     for matched in matched_payments:
         if matched.member_id is not None:
             distribute_individual_payment(matched, obligations)
         elif matched.family_id is not None:
-            # For family payments, distribute proportionally among family members
-            total_payment = matched.payment.amount
-            family_member_ids = family_members_map.get(matched.family_id, [])
-            
-            if family_member_ids:
-                # Calculate total obligation for the family
-                family_total_obligation = sum(
-                    obligations[mid].final_obligation 
-                    for mid in family_member_ids 
-                    if mid in obligations
-                )
-                
-                if family_total_obligation > 0:
-                    for mid in family_member_ids:
-                        if mid in obligations:
-                            proportion = obligations[mid].final_obligation / family_total_obligation
-                            payment_share = total_payment * proportion
-                            obligations[mid].total_paid += payment_share
+            distribute_family_payment(matched, obligations, members)
 
-    # 5. Generate reminders
+    # 5. Recalculate amount_owed after payments are distributed
+    update_amounts_owed(obligations)
+
+    # 6. Generate reminders
     reminders = generate_reminders(obligations)
 
-    # 6. Compute summary
+    # 7. Compute summary
     summary = compute_summary(obligations, matched_payments, reference_year=2026)
 
-    # 7. Build owed_data from obligations where amount_owed > 0, sorted by member_id
+    # 8. Build owed_data from obligations where amount_owed > 0, sorted by member_id
     owed_data = []
     for member_id, obligation in sorted(obligations.items()):
         if obligation.amount_owed > 0:
@@ -70,7 +60,7 @@ def main(members_path: str, bank_path: str, output_dir: str) -> None:
                 'amount': round(obligation.amount_owed, 2),
             })
 
-    # 8. Write output files
+    # 9. Write output files
     write_owed_csv(os.path.join(output_dir, 'owed.csv'), owed_data)
     write_reminder_letters(output_dir, reminders)
     write_summary(os.path.join(output_dir, 'summary.txt'), summary)
