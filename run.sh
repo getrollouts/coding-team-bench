@@ -10,4 +10,4 @@ MEMBERS_CSV="$1"
 BANK_CSV="$2"
 OUTPUT_DIR="$3"
 
-python -m kasse "$MEMBERS_CSV" "$BANK_CSV" "$OUTPUT_DIR"
+python -m kasse.cli "$MEMBERS_CSV" "$BANK_CSV" "$OUTPUT_DIR"
