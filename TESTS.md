@@ -1,4 +1,4 @@
-# Checks (solo session 3)
+# Checks (solo session 4)
 
 In a fresh copy of the repository: `bash run.sh examples/members.csv examples/bank.csv <output_dir>` and `python tests/run_all.py`.
 run.sh: OK, owed.csv was written
@@ -16,6 +16,7 @@ M014,20.0
 M016,120
 M017,60.0
 M020,64.17
+M021,64.17
 M022,31.67
 --- run.sh log (last lines):
 Processing complete. Output written to /tmp/ci_out
