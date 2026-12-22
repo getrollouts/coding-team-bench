@@ -11,9 +11,9 @@ from kasse.models import BankPayment, Member
 
 def read_members(path: str) -> list[Member]:
     """Read and validate members.csv. Returns list of Member objects."""
-    required_columns = {'member_id', 'name', 'birth_date', 'address', 'email', 'joined', 'family_id', 'status'}
+    required_columns = {"member_id", "name", "birth_date", "address", "email", "joined", "family_id", "status"}
     members = []
-    with open(path, 'r', newline='', encoding='utf-8') as f:
+    with open(path, "r", newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         if reader.fieldnames is None:
             raise ValueError("members.csv is empty or has no header")
@@ -22,14 +22,14 @@ def read_members(path: str) -> list[Member]:
         if missing:
             raise ValueError(f"members.csv missing columns: {missing}")
         for row in reader:
-            member_id = row['member_id'].strip()
-            name = row['name'].strip()
-            birth_date = date.fromisoformat(row['birth_date'].strip())
-            address = row['address'].strip()
-            email = row['email'].strip()
-            joined = date.fromisoformat(row['joined'].strip())
-            family_id = row['family_id'].strip() if row['family_id'].strip() else None
-            status = row['status'].strip()
+            member_id = row["member_id"].strip()
+            name = row["name"].strip()
+            birth_date = date.fromisoformat(row["birth_date"].strip())
+            address = row["address"].strip()
+            email = row["email"].strip()
+            joined = date.fromisoformat(row["joined"].strip())
+            family_id = row["family_id"].strip() if row["family_id"].strip() else None
+            status = row["status"].strip()
             members.append(Member(
                 member_id=member_id,
                 name=name,
@@ -45,9 +45,9 @@ def read_members(path: str) -> list[Member]:
 
 def read_bank(path: str) -> list[BankPayment]:
     """Read and validate bank.csv. Returns list of BankPayment objects."""
-    required_columns = {'date', 'amount', 'sender', 'reference'}
+    required_columns = {"date", "amount", "sender", "reference"}
     payments = []
-    with open(path, 'r', newline='', encoding='utf-8') as f:
+    with open(path, "r", newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         if reader.fieldnames is None:
             raise ValueError("bank.csv is empty or has no header")
@@ -56,10 +56,10 @@ def read_bank(path: str) -> list[BankPayment]:
         if missing:
             raise ValueError(f"bank.csv missing columns: {missing}")
         for row in reader:
-            date_val = date.fromisoformat(row['date'].strip())
-            amount = float(row['amount'].strip())
-            sender = row['sender'].strip()
-            reference = row['reference'].strip()
+            date_val = date.fromisoformat(row["date"].strip())
+            amount = float(row["amount"].strip())
+            sender = row["sender"].strip()
+            reference = row["reference"].strip()
             payments.append(BankPayment(
                 date=date_val,
                 amount=amount,
@@ -73,10 +73,10 @@ def _atomic_write(path: str, content: str) -> None:
     """Write content to path atomically using a temp file and rename."""
     output_dir = os.path.dirname(path)
     if not output_dir:
-        output_dir = '.'
-    fd, tmp_path = tempfile.mkstemp(dir=output_dir, suffix='.tmp')
+        output_dir = "."
+    fd, tmp_path = tempfile.mkstemp(dir=output_dir, suffix=".tmp")
     try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(content)
         os.replace(tmp_path, path)
     except Exception:
@@ -88,18 +88,23 @@ def _atomic_write(path: str, content: str) -> None:
 
 
 def write_owed_csv(path: str, balances: list[dict]) -> None:
-    """Write owed.csv atomically. One row per member who owes > 0."""
-    lines = ['member_id,amount']
+    """Write owed.csv atomically. One row per member who owes > 0.
+
+    Args:
+        path: Output file path for owed.csv
+        balances: List of dicts with keys 'member_id' and 'remaining' (the amount owed)
+    """
+    lines = ["member_id,amount"]
     for b in balances:
-        mid = b['member_id']
-        amount = b['amount']
+        mid = b["member_id"]
+        amount = b["remaining"]
         rounded = round(amount, 1)
         if rounded == int(rounded):
             amount_str = str(int(rounded))
         else:
             amount_str = f"{rounded:.1f}"
         lines.append(f"{mid},{amount_str}")
-    content = '\n'.join(lines) + '\n'
+    content = "\n".join(lines) + "\n"
     _atomic_write(path, content)
 
 
