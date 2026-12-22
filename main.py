@@ -35,10 +35,7 @@ def calculate_fee(member, year=2026):
     birth_date = datetime.strptime(member['birth_date'], '%Y-%m-%d')
     age = year - birth_date.year
     if status == 'student':
-        if age < 18:
-            base_fee = 60
-        else:
-            base_fee = 80
+        base_fee = 60
     elif status == 'pensioner':
         base_fee = 80
     elif status == 'regular':
