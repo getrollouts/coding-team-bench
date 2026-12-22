@@ -4,7 +4,6 @@
 exit code: 0
 output files:
 owed.csv
-reminder_M006.txt
 reminder_M012.txt
 reminder_M013.txt
 reminder_M014.txt
@@ -13,15 +12,15 @@ reminder_M016.txt
 reminder_M017.txt
 reminder_M020.txt
 reminder_M022.txt
+summary.txt
 last lines of output:
 Reference year: 2026
 Computed fees for 24 members
-Matched payments for 24 members, 6 unmatched
+Matched payments for 24 members, 4 unmatched
 Done. Output written to /tmp/out
 
 ## 2. owed.csv produced for the example files
 member_id,amount
-M006,80.00
 M012,120.00
 M013,120.00
 M014,20.00
@@ -30,7 +29,6 @@ M016,60.00
 M017,60.00
 M020,60.00
 M022,40.00
-M024,120.00
 
 ## 3. interface test (tests/test_interfaces.py)
 exit code: 0
