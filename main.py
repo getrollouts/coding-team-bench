@@ -87,6 +87,15 @@ def calculate_family_fees(members):
 
 def normalize_name(name):
     name = name.lower().strip()
+    # Normalize German umlauts: ae, oe, ue, ss
+    name = name.replace('\u00e4', 'ae')
+    name = name.replace('\u00f6', 'oe')
+    name = name.replace('\u00fc', 'ue')
+    name = name.replace('\u00df', 'ss')
+    name = name.replace('\u00c4', 'ae')
+    name = name.replace('\u00d6', 'oe')
+    name = name.replace('\u00dc', 'ue')
+    # Remove titles/abbreviations
     name = re.sub(r'^(hr|fr|s|p|t|n|b|c|d|e|j|l|m|o|r|u|v|w|a|k|z)\.\s*', '', name)
     name = unicodedata.normalize('NFKD', name)
     name = ''.join(c for c in name if not unicodedata.combining(c))
@@ -95,7 +104,6 @@ def normalize_name(name):
 
 
 def get_name_parts(name):
-    """Get sorted set of name parts (first and last name)."""
     name = normalize_name(name)
     parts = name.split()
     return set(parts)
@@ -143,29 +151,22 @@ def match_payment(payment, members, families):
         member_norm = normalize_name(m['name'])
         member_parts = get_name_parts(m['name'])
 
-        # Exact match
         if sender_norm == member_norm:
             return [m['member_id']]
 
-        # Sender is a single name (e.g., "Kunz", "Zimmermann") and it matches last name
         if len(sender_parts) == 1 and sender_parts & member_parts:
             return [m['member_id']]
 
-        # Sender has multiple parts, check if last names match and first name is in member parts
         if len(sender_parts) >= 2:
-            # Check if last name matches
             if sender_parts & member_parts:
-                # At least one part matches (likely last name)
                 sender_last = sender_parts - member_parts
                 if not sender_last or sender_last <= member_parts:
                     return [m['member_id']]
 
-        # Check reversed name order: "Baumann Kevin" vs "Kevin Baumann"
         if len(sender_parts) >= 2 and len(member_parts) >= 2:
             if sender_parts == member_parts:
                 return [m['member_id']]
 
-        # Partial match: sender name is contained in member name
         if sender_norm in member_norm or member_norm in sender_norm:
             return [m['member_id']]
 
