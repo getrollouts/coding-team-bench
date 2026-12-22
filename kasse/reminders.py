@@ -1,6 +1,7 @@
 """Reminder module: generates reminder letters and applies second reminder fees."""
 
 from datetime import date, timedelta
+from pathlib import Path
 
 from .models import Member
 
@@ -9,54 +10,60 @@ SECOND_REMINDER_FEE = 10.0
 DAYS_BEFORE_SECOND_REMINDER = 30
 
 
-def generate_first_reminder(member: Member, amount: float, output_dir: str) -> str:
-    """Generate a first reminder letter for a member.
-
-    Args:
-        member: The member who owes money.
-        amount: The amount owed.
-        output_dir: The output directory path.
-
-    Returns:
-        The path to the written reminder letter.
-    """
-    raise NotImplementedError
-
-
-def generate_second_reminder(member: Member, amount: float, output_dir: str) -> str:
-    """Generate a second reminder letter with additional fee for a member.
-
-    The second reminder is sent if the member has not paid within
-    DAYS_BEFORE_SECOND_REMINDER days after FIRST_REMINDER_DATE.
-
-    Args:
-        member: The member who owes money.
-        amount: The amount owed (before adding second reminder fee).
-        output_dir: The output directory path.
-
-    Returns:
-        The path to the written second reminder letter.
-    """
-    raise NotImplementedError
+def generate_first_reminder(member, amount, output_dir):
+    output_path = Path(output_dir) / ("reminder_" + member.member_id + ".txt")
+    lines = [
+        "Erinnerung 1",
+        "",
+        "Sehr geehrte(r) " + member.name + ",",
+        "",
+        "wir moechten Sie freundlich daran erinnern, dass noch ein Betrag von %.2f CHF offen ist." % amount,
+        "",
+        "Bitte überweisen Sie den offenen Betrag an die folgende Kontonummer:",
+        "CH99 0000 0000 0000 0000 0",
+        "",
+        "Vielen Dank für Ihre rasche Bearbeitung.",
+        "",
+        "Freundliche Gruesse",
+        "Der Sportverein",
+    ]
+    content = "\n".join(lines)
+    output_path.write_text(content)
+    return str(output_path)
 
 
-def apply_reminder_fees(
-    owed: dict,
-    payment_dates: dict,
-    first_reminder_date: date = FIRST_REMINDER_DATE,
-    days_before_second: int = DAYS_BEFORE_SECOND_REMINDER,
-    second_fee: float = SECOND_REMINDER_FEE,
-) -> dict:
-    """Apply second reminder fees to members who have not paid in time.
+def generate_second_reminder(member, amount, output_dir):
+    total_amount = amount + SECOND_REMINDER_FEE
+    output_path = Path(output_dir) / ("reminder2_" + member.member_id + ".txt")
+    lines = [
+        "Erinnerung 2",
+        "",
+        "Sehr geehrte(r) " + member.name + ",",
+        "",
+        "trotz unserer ersten Erinnerung haben wir keinen Zahlungseingang verzeichnet.",
+        "",
+        "Der offene Betrag betraegt nun %.2f CHF, inklusive einer Mahnung von %.2f CHF." % (total_amount, SECOND_REMINDER_FEE),
+        "",
+        "Bitte ueberweisen Sie den Gesamtbetrag an die folgende Kontonummer:",
+        "CH99 0000 0000 0000 0000 0",
+        "",
+        "Bitte beachten Sie, dass bei weiterer Verzögerung weitere Kosten anfallen koennen.",
+        "",
+        "Freundliche Gruesse",
+        "Der Sportverein",
+    ]
+    content = "\n".join(lines)
+    output_path.write_text(content)
+    return str(output_path)
 
-    Args:
-        owed: Dictionary of member_id -> amount owed.
-        payment_dates: Dictionary of member_id -> last payment date.
-        first_reminder_date: When the first reminder was sent.
-        days_before_second: Days after first reminder before second fee applies.
-        second_fee: The additional fee for the second reminder.
 
-    Returns:
-        Updated owed dictionary with second reminder fees applied.
-    """
-    raise NotImplementedError
+def apply_reminder_fees(owed, payment_dates, first_reminder_date=FIRST_REMINDER_DATE, days_before_second=DAYS_BEFORE_SECOND_REMINDER, second_fee=SECOND_REMINDER_FEE):
+    second_reminder_date = first_reminder_date + timedelta(days=days_before_second)
+    updated_owed = dict(owed)
+    for member_id, amount in owed.items():
+        if amount <= 0:
+            continue
+        last_payment_date = payment_dates.get(member_id)
+        if last_payment_date is None or last_payment_date < second_reminder_date:
+            updated_owed[member_id] = round(amount + second_fee, 2)
+    return updated_owed
