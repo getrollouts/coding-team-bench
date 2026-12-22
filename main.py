@@ -14,12 +14,10 @@ def normalize_for_match(name):
     if not name:
         return ""
     name = name.lower().strip()
-    # Remove umlauts and German variants
-    name = name.replace('\u00fc', 'u').replace('\u00e4', 'a').replace('\u00f6', 'o')
+    # Expand umlauts to their full German variants (ü->ue, ä->ae, ö->oe)
+    name = name.replace('\u00fc', 'ue').replace('\u00e4', 'ae').replace('\u00f6', 'oe')
     name = name.replace('\u00df', 'ss')
-    name = name.replace('\u00c4', 'A').replace('\u00d6', 'O').replace('\u00dc', 'U')
-    # Also normalize ue->u, ae->a, oe->o for German names
-    name = name.replace('ue', 'u').replace('ae', 'a').replace('oe', 'o')
+    name = name.replace('\u00c4', 'Ae').replace('\u00d6', 'Oe').replace('\u00dc', 'Ue')
     # Remove special chars, keep letters, digits, spaces
     name = re.sub(r'[^a-z0-9\s]', '', name)
     name = re.sub(r'\s+', ' ', name).strip()
