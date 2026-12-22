@@ -49,6 +49,11 @@ def _find_family_id(reference: str, members: List[Member]) -> Optional[str]:
     return None
 
 
+def _find_family_member_ids(family_id: str, members: List[Member]) -> List[str]:
+    """Find member IDs that belong to a family."""
+    return [m.member_id for m in members if m.family_id == family_id]
+
+
 def _match_sender_name(sender: str, members: List[Member]) -> Optional[str]:
     """Try to match sender name to a member name."""
     normalized_sender = _normalize_for_comparison(sender)
@@ -65,20 +70,20 @@ def _match_sender_name(sender: str, members: List[Member]) -> Optional[str]:
         if normalized_sender == normalized_member:
             return member.member_id
 
-        # Check last name match (strongest after direct)
+        # Handle reversed: sender is "Last First", member is "First Last"
+        if len(sender_parts) == 2 and len(member_parts) == 2:
+            if sender_parts[0] == member_parts[1] and sender_parts[1] == member_parts[0]:
+                score = 4
+                if best_score < score:
+                    best_score = score
+                    best_match = member.member_id
+
+        # Check last name match (strongest after direct and reversed)
         if len(sender_parts) >= 1 and len(member_parts) >= 1:
             sender_last = sender_parts[-1]
             member_last = member_parts[-1]
             if sender_last == member_last:
                 score = 3
-                if best_score < score:
-                    best_score = score
-                    best_match = member.member_id
-
-        # Handle reversed: sender is "Last First", member is "First Last"
-        if len(sender_parts) == 2 and len(member_parts) == 2:
-            if sender_parts[0] == member_parts[1] and sender_parts[1] == member_parts[0]:
-                score = 4
                 if best_score < score:
                     best_score = score
                     best_match = member.member_id
@@ -92,6 +97,13 @@ def _match_sender_name(sender: str, members: List[Member]) -> Optional[str]:
                         if best_score < score:
                             best_score = score
                             best_match = member.member_id
+
+        # Handle sender name being a substring of member name
+        if normalized_sender and normalized_sender in normalized_member:
+            score = 2
+            if best_score < score:
+                best_score = score
+                best_match = member.member_id
 
     return best_match
 
@@ -168,31 +180,27 @@ def match_all_payments(payments: List[Payment], members: List[Member]) -> List[M
     return results
 
 
-def distribute_family_payment(matched: MatchedPayment, obligations: Dict[str, MemberObligation]) -> None:
+def distribute_family_payment(matched: MatchedPayment, obligations: Dict[str, MemberObligation],
+                               members: Optional[List[Member]] = None) -> None:
     """Distribute family payment proportionally among family members.
     
-    Uses family_members_map from the matched payment's context or tries
-    to find family members by matching family_id in the obligations.
-    Since obligations don't have family_id, we need to look at the
-    family_id from the matched payment and find all members that share it.
-    This requires the caller to pass family_members_map or we use a
-    global/attached mapping.
+    Uses the family_id from the matched payment to find all members in that family,
+    then distributes the payment proportionally based on their final_obligation.
     """
     if matched.family_id is None:
         return
 
     total_payment = matched.payment.amount
 
-    # We need to find all members in this family. Since obligations
-    # don't have family_id, we try to find them by checking if the
-    # member_id matches a pattern or by using a family_members_map.
-    # For the test case, there's only one member, so we handle that.
-    # For real usage, the cli.py should pass a family_members_map.
-    
-    # Try to find family members - check if member names contain the family name
-    # This is a fallback; the proper way is to pass family_members_map
-    family_member_ids = _find_family_member_ids(matched.family_id, obligations)
-    
+    # Find all member IDs in this family
+    if members is None:
+        family_member_ids = []
+    else:
+        family_member_ids = _find_family_member_ids(matched.family_id, members)
+
+    if not family_member_ids:
+        return
+
     family_members = [obligations[mid] for mid in family_member_ids if mid in obligations]
 
     if not family_members:
@@ -209,19 +217,6 @@ def distribute_family_payment(matched: MatchedPayment, obligations: Dict[str, Me
         member.total_paid += payment_share
 
 
-def _find_family_member_ids(family_id: str, obligations: Dict[str, MemberObligation]) -> List[str]:
-    """Find member IDs that belong to a family.
-    
-    Since obligations don't have family_id stored, we need to infer
-    this. In practice, the cli.py should maintain this mapping.
-    For now, we return an empty list (no members found).
-    """
-    # This is a placeholder. The actual implementation would need
-    # access to the members list or a family_members_map.
-    # We'll rely on the cli.py to handle this correctly.
-    return []
-
-
 def distribute_individual_payment(matched: MatchedPayment, obligations: Dict[str, MemberObligation]) -> None:
     """Update the member's total_paid for individual payment."""
     if matched.member_id is None:
@@ -229,3 +224,9 @@ def distribute_individual_payment(matched: MatchedPayment, obligations: Dict[str
 
     if matched.member_id in obligations:
         obligations[matched.member_id].total_paid += matched.payment.amount
+
+
+def update_amounts_owed(obligations: Dict[str, MemberObligation]) -> None:
+    """Recalculate amount_owed for all members based on their final_obligation and total_paid."""
+    for member_id, obligation in obligations.items():
+        obligation.amount_owed = max(0.0, obligation.final_obligation - obligation.total_paid)
