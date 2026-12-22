@@ -1,4 +1,4 @@
-# CI result (solo session 4)
+# CI result (solo session 5)
 
 Command: bash run.sh examples/members.csv examples/bank.csv <output_dir> in a fresh copy of the repository.
 Status: OK, owed.csv was written
@@ -12,6 +12,7 @@ reminder_M014.txt
 reminder_M016.txt
 reminder_M017.txt
 reminder_M020.txt
+reminder_M021.txt
 reminder_M022.txt
 summary.txt
 --- owed.csv:
@@ -20,11 +21,12 @@ M013,120.0
 M014,20.0
 M016,60.0
 M017,60.0
-M020,60.0
-M022,40.0
+M020,22.5
+M021,22.5
+M022,15.0
 --- log (last lines):
-Processing complete. 6 members still owe money.
-Total owed: 360.00
+Processing complete. 7 members still owe money.
+Total owed: 320.00
 Unmatched payments: 2
 
 ```
