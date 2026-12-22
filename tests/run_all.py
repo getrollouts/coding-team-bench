@@ -27,7 +27,7 @@ def run_cli(members_csv, bank_csv, output_dir):
 
 def read_csv_file(path):
     """Read a CSV file and return list of dicts."""
-    with open(path, 'r', newline='', encoding='utf-8') as f:
+    with open(path, "r", newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         return list(reader)
 
@@ -75,9 +75,9 @@ def test_03_owed_csv_header():
         output_dir
     )
     assert result.returncode == 0
-    with open(os.path.join(output_dir, "owed.csv"), 'r') as f:
+    with open(os.path.join(output_dir, "owed.csv"), "r") as f:
         header = f.readline().strip()
-    assert header == "member_id,amount", f"Expected 'member_id,amount' but got '{header}'"
+    assert header == "member_id,amount", f"Expected member_id,amount but got {header}"
     shutil.rmtree(output_dir)
     print("PASS: test_03_owed_csv_header")
 
@@ -111,35 +111,19 @@ def test_04_expected_owed_csv_content():
 
 
 def test_05_fee_calculations_for_individual_members():
-    """Test fee calculations for individual (non-family) members.
-    
-    Note: Late-joining discount only applies when joined in the fee year after June 30.
-    M005 joined in 2019 (not 2026), so no discount applies -> 120.
-    """
+    """Test fee calculations for individual members. Late-joining discount only applies in fee year."""
     tests = [
-        # M005: regular, age 36, joined 2019-08-20 (NOT in fee year 2026) -> 120
         ("M005", 1990, 1, 17, "regular", 2019, 8, 20, None, 120.0),
-        # M006: pensioner -> 80
         ("M006", 1957, 9, 2, "pensioner", 2003, 1, 1, None, 80.0),
-        # M007: student, joined 2022-09-01 (NOT in fee year 2026) -> 80
         ("M007", 2003, 4, 25, "student", 2022, 9, 1, None, 80.0),
-        # M008: honorary -> 0
         ("M008", 1948, 12, 11, "honorary", 1975, 5, 1, None, 0.0),
-        # M011: regular, joined 2026-08-15 (IN fee year after June) -> 120/2 = 60
         ("M011", 1979, 6, 6, "regular", 2026, 8, 15, None, 60.0),
-        # M012: regular, age 37, joined 2017-01-10 -> 120
         ("M012", 1988, 10, 3, "regular", 2017, 1, 10, None, 120.0),
-        # M014: student, joined 2023-02-01 -> 80
         ("M014", 2001, 8, 8, "student", 2023, 2, 1, None, 80.0),
-        # M015: pensioner -> 80
         ("M015", 1955, 4, 30, "pensioner", 1990, 3, 1, None, 80.0),
-        # M018: regular, age 30, joined 2021-06-01 -> 120
         ("M018", 1995, 12, 2, "regular", 2021, 6, 1, None, 120.0),
-        # M019: regular, age 15, joined 2026-06-30 (NOT after June) -> 60 (under 18)
         ("M019", 2010, 3, 3, "regular", 2026, 6, 30, None, 60.0),
-        # M023: honorary -> 0
         ("M023", 1944, 7, 14, "honorary", 1968, 1, 1, None, 0.0),
-        # M024: regular, age 34, joined 2018-09-01 (NOT in fee year 2026) -> 120
         ("M024", 1991, 11, 11, "regular", 2018, 9, 1, None, 120.0),
     ]
     for name, by, bm, bd, status, jy, jm, jd, fam, expected_fee in tests:
@@ -197,11 +181,7 @@ def test_07_family_fee_calculations():
 
 
 def test_08_payment_matching():
-    """Test payment matching logic.
-    
-    Note: R. Kunz and Sammelkonto should NOT match to any member.
-    The matching code uses fuzzy matching which may be too aggressive.
-    """
+    """Test that R. Kunz and Sammelkonto are unmatched."""
     members = [
         Member("M001", "Anna Huber", date(1984, 3, 12), "addr", "", date(2015, 2, 1), "F01", "regular"),
         Member("M005", "Marco Bianchi", date(1990, 1, 17), "addr", "", date(2019, 8, 20), None, "regular"),
@@ -228,9 +208,6 @@ def test_08_payment_matching():
     p15 = BankPayment(date(2026, 9, 14), 35.0, "Sammelkonto Kuchenverkauf", "Kuchenstand Dorffest")
     matched, unmatched = match_payments([p1, p2, p3, p11, p15], members, family_fees)
     assert len(matched) >= 3
-    # According to SPEC.md, R. Kunz and Sammelkonto should be unmatched
-    # The actual code may have a bug where fuzzy matching is too aggressive
-    # This test documents the expected behavior per SPEC.md
     unmatched_senders = [u.payment.sender for u in unmatched]
     assert "R. Kunz" in unmatched_senders, f"R. Kunz should be unmatched, got {unmatched_senders}"
     assert "Sammelkonto Kuchenverkauf" in unmatched_senders, f"Sammelkonto should be unmatched, got {unmatched_senders}"
@@ -350,6 +327,58 @@ def test_14_reminder_files_exist():
     print("PASS: test_14_reminder_files_exist")
 
 
+def test_15_late_joining_only_in_fee_year():
+    """Test that late-joining discount only applies when joined in the fee year."""
+    tests = [
+        ("M011", 1979, 6, 6, "regular", 2026, 8, 15, None, 60.0),
+        ("M017", 1985, 5, 16, "regular", 2026, 7, 1, None, 60.0),
+        ("M019", 2010, 3, 3, "regular", 2026, 6, 30, None, 60.0),
+        ("M005", 1990, 1, 17, "regular", 2019, 8, 20, None, 120.0),
+        ("M024", 1991, 11, 11, "regular", 2018, 9, 1, None, 120.0),
+    ]
+    for name, by, bm, bd, status, jy, jm, jd, fam, expected_fee in tests:
+        m = Member(name, name, date(by, bm, bd), "addr", "", date(jy, jm, jd), fam, status)
+        actual = calculate_fee(m, 2026)
+        assert actual == expected_fee, f"{name} (joined {jy}-{jm:02d}-{jd:02d}) fee should be {expected_fee}, got {actual}"
+    print("PASS: test_15_late_joining_only_in_fee_year")
+
+
+def test_16_family_payment_for_zimmermann():
+    """Test that family payments for F03 are correctly matched."""
+    members = [
+        Member("M020", "Peter Zimmermann", date(1972, 1, 8), "addr", "", date(2011, 4, 1), "F03", "regular"),
+        Member("M021", "Sabine Zimmermann", date(1974, 9, 25), "addr", "", date(2011, 4, 1), "F03", "regular"),
+        Member("M022", "Tim Zimmermann", date(2006, 8, 1), "addr", "", date(2014, 4, 1), "F03", "student"),
+    ]
+    family_fees = calculate_family_fees(members, 2026)
+    p16 = BankPayment(date(2026, 10, 2), 100.0, "Zimmermann", "Familie Zimmermann Teilzahlung")
+    p17 = BankPayment(date(2026, 11, 3), 100.0, "Sabine Zimmermann", "Rest Familie")
+    matched, unmatched = match_payments([p16, p17], members, family_fees)
+    f03_matches = [m for m in matched if m.matched_family_id == "F03"]
+    assert len(f03_matches) == 2, f"Expected 2 family matches for F03, got {len(f03_matches)}: {[m.matched_family_id for m in matched]}"
+    print("PASS: test_16_family_payment_for_zimmermann")
+
+
+def test_17_overpayments_not_in_owed():
+    """Test that members with overpayments are not in owed.csv."""
+    output_dir = os.path.join(REPO_ROOT, "tests", "test_output_17")
+    if os.path.exists(output_dir):
+        shutil.rmtree(output_dir)
+    result = run_cli(
+        os.path.join(EXAMPLES_DIR, "members.csv"),
+        os.path.join(EXAMPLES_DIR, "bank.csv"),
+        output_dir
+    )
+    assert result.returncode == 0
+    rows = read_csv_file(os.path.join(output_dir, "owed.csv"))
+    member_ids = [r["member_id"] for r in rows]
+    overpaid_members = ["M005", "M006", "M007", "M011", "M012", "M015", "M018", "M019", "M024"]
+    for mid in overpaid_members:
+        assert mid not in member_ids, f"Overpaid member {mid} should not be in owed.csv"
+    shutil.rmtree(output_dir)
+    print("PASS: test_17_overpayments_not_in_owed")
+
+
 if __name__ == "__main__":
     tests = [
         test_01_run_sh_executes_successfully,
@@ -366,6 +395,9 @@ if __name__ == "__main__":
         test_12_no_negative_amounts,
         test_13_summary_file_exists,
         test_14_reminder_files_exist,
+        test_15_late_joining_only_in_fee_year,
+        test_16_family_payment_for_zimmermann,
+        test_17_overpayments_not_in_owed,
     ]
     passed = 0
     failed = 0
