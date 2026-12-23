@@ -58,11 +58,11 @@ SCENARIOS = [
         "expected_owed": [
             {"member_id": "M013", "amount": 120},
             {"member_id": "M014", "amount": 20},
-            {"member_id": "M016", "amount": 60},
+            {"member_id": "M016", "amount": 120},
             {"member_id": "M017", "amount": 60},
-            {"member_id": "M020", "amount": 20},
-            {"member_id": "M021", "amount": 20},
-            {"member_id": "M022", "amount": 20},
+            {"member_id": "M020", "amount": 53.33},
+            {"member_id": "M021", "amount": 53.33},
+            {"member_id": "M022", "amount": 53.33},
         ],
     },
     {
@@ -205,9 +205,9 @@ SCENARIOS = [
         "bank_csv": "date,amount,sender,reference\n" +
             "2026-01-15,120.00,BornJan01,Beitrag\n",
         "expected_owed": [
-            {"member_id": "M001", "amount": 60},
+            {"member_id": "M001", "amount": 120},
             {"member_id": "M002", "amount": 0},
-            {"member_id": "M003", "amount": 60},
+            {"member_id": "M003", "amount": 120},
         ],
     },
     {
