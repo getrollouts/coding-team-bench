@@ -94,3 +94,22 @@ def apply_second_reminder_fee(members: List[Member], member_fees: dict,
         member_fees[member_id] = current_fee + 10.0
     
     return member_fees
+
+
+def write_reminder_files(letters: List[ReminderLetter], output_dir: str) -> None:
+    """
+    Write individual reminder letter text files into output_dir.
+    Each file named: reminder_<member_id>.txt
+    """
+    os.makedirs(output_dir, exist_ok=True)
+    
+    for letter in letters:
+        output_path = os.path.join(output_dir, f"reminder_{letter.member_id}.txt")
+        with open(output_path, 'w', encoding='utf-8') as f:
+            f.write(f"Mahnbrief {letter.letter_number}\n")
+            f.write(f"An: {letter.name}\n")
+            f.write(f"Mitglied-ID: {letter.member_id}\n")
+            f.write(f"Datum: {letter.date_sent}\n")
+            f.write(f"Offener Betrag: {letter.amount_due:.2f} CHF\n\n")
+            f.write(letter.text)
+            f.write("\n")
