@@ -1,0 +1,37 @@
+{
+  "findings": [
+    {
+      "owner": "dev-a",
+      "file": "kasse/cli.py",
+      "function": "_compute_owed",
+      "severity": "BLOCKING",
+      "problem": "Late joiner logic is incorrect. The code applies half-fee if `joined_date.month > 6` regardless of the reference year. SPEC.md Section 3.1 implies the half-fee applies to the current reference year's obligation. If a member joined in 2022 (month 9) but the reference year is 2026, they joined long before the reference year and should pay the full fee. The code incorrectly halves the fee for all late joiners in any year.",
+      "fix": "Check if the member joined in the reference year after June. Add condition: `if joined_date.year == reference_year and joined_date.month > 6:`."
+    },
+    {
+      "owner": "dev-a",
+      "file": "kasse/cli.py",
+      "function": "_compute_owed",
+      "severity": "BLOCKING",
+      "problem": "Family payment allocation logic is flawed. The code uses `uncapped` total as denominator when `pay_count <= 1 and not has_individual`. This contradicts SPEC.md Section 2.3 which states payments are allocated proportionally based on individual fees relative to the *effective* family total (capped at 260). Using uncapped total over-allocates payments to members in families where the uncapped sum exceeds 260, leading to incorrect owed amounts.",
+      "fix": "Always use `effective_total` (capped at 260) as the denominator for proportional allocation of family payments, as per SPEC.md Section 2.3."
+    },
+    {
+      "owner": "dev-a",
+      "file": "tests/acceptance/test_all_fully_paid.py",
+      "function": "test_all_fully_paid",
+      "severity": "BLOCKING",
+      "problem": "Test expected values contradict SPEC.md. M007 (Jonas Keller) is a student who joined in 2022. In reference year 2026, he is not a late joiner (joined before 2026). He owes full student fee 80. He paid 40. He owes 40. The test expects `{'M007': 40.0}` which is correct, but the previous version expected `[]` (fully paid). The diff shows the test was *updated* to expect 40.0. However, the test failure log says `Expected owed: {'M007': 40.0}, got: {}`. This means the code is returning empty owed for M007. The code likely treats M007 as fully paid due to the family logic bug or late joiner bug. Wait, M007 has no family_id. The code path for non-family members is `owed = max(0.0, individual_fee - individual_paid)`. If `individual_fee` is 80 and `individual_paid` is 40, owed is 40. Why is it 0? The code skips members with `individual_fee == 0`. M007 is student, fee 80. The issue is likely that `matched_payments` is empty in `_compute_owed` because `match_payments` is not called or its result is ignored. In `cli.py`, `match_payments` is removed and replaced by inline logic. The inline logic finds M007 by name/reference. Reference is "    	, 	"fix": "Ensure `match_payments` or equivalent logic correctly identifies M007's payment of 40.0 and assigns it to M007."
+    },
+    {
+      "owner": "dev-a",
+      "file": "tests/acceptance/test_family_under_cap.py",
+      "function": "test_family_under_cap",
+      "severity": "BLOCKING",
+      "problem": "Test expected values contradict SPEC.md. The test expects `{'M001': 36.92, 'M002': 36.92, 'M003': 18.46}`. The code produces `{'M001': 48.0, 'M002': 48.0, 'M003': 24.0}`. The code's logic for family allocation is wrong. With 180 paid and effective total 300 (120+120+60), the allocation should be proportional. M001: 120/300 * 180 = 72. Owed: 120-72=48. M002: 120/300 * 180 = 72. Owed: 120-72=48. M003: 60/300 * 180 = 36. Owed: 60-36=24. The code's output (48, 48, 24) matches this calculation. The test's expected values (36.92, 36.92, 18.46) seem to imply a different denominator or cap. 36.92 * 3 = 110.76. 180 - 110.76 = 69.24. This doesn't match. Let's look at the test name `test_family_under_cap`. The family total is 300, cap is 260. Effective is 260. If we use effective cap 260: M001: 120/300 * 180 = 72. Owed 48. If we use effective cap 260 as denominator: 120/260 * 180 = 83.07. Owed 36.92. Ah, the test expects the denominator to be the *effective* total (260), not the uncapped total (300). SPEC.md Section 2.3 says "
+
+    	, 	"fix": "Update the test expected values to match the correct calculation based on SPEC.md. If SPEC.md says use effective total for allocation, the test is correct and code is wrong. If SPEC.md says use uncapped, code is correct and test is wrong. SPEC.md 2.3: "
+
+    	}
+  ]
+}
