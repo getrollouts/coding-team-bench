@@ -1,52 +1,44 @@
 {
  "findings": [
   {
+   "owner": "tester",
+   "file": "tests/acceptance/test_no_payments_any_owe.py",
+   "function": "test_no_payments_any_owe",
+   "severity": "BLOCKING",
+   "problem": "SyntaxError in test file due to unescaped quotes in the members_csv string literal. The string contains double quotes inside the value for the address field (e.g., \"Dorfstrasse 4, 5079 Zeihen\") but the string itself is delimited by double quotes without proper escaping or using single quotes for the outer string. This causes the Python interpreter to fail before the test can even run.",
+   "fix": "Escape the inner double quotes with backslashes (e.g., \\\"Dorfstrasse 4, 5079 Zeihen\\\") or use single quotes for the outer string delimiter if the content doesn't contain single quotes."
+  },
+  {
    "owner": "dev-b",
    "file": "kasse/fees.py",
    "function": "compute_member_fee",
    "severity": "BLOCKING",
-   "problem": "Late joiner check ignores reference_year. The code checks `joined_date.year == reference_year` in previous versions but the diff shows it was changed to `if joined_date.month > 6:` without checking the year. This means a member who joined in July 2020 will still get a half fee in 2026, which contradicts SPEC.md Section 3.1 ('Members who join after the end of June... pay half the standard fee' implies for the current reference year).",
-   "fix": "Revert to checking `joined_date.year == reference_year` in addition to `joined_date.month > 6`."
-  },
-  {
-   "owner": "dev-c",
-   "file": "tests/acceptance/test_no_payments_any_owe.py",
-   "function": "test_no_payments_any_owe",
-   "severity": "BLOCKING",
-   "problem": "Test expected value contradicts SPEC.md and scenarios.json. The test expects M003 (Jonas Keller, student, joined 2022-09-01) to owe 40. However, SPEC.md Section 3.1 states late joiners pay half fee. Jonas joined in September (month 9 > 6), so his fee should be 80 / 2 = 40. Wait, the test expects 40. Let's re-read the diff. The diff changed expected_owed for M003 from 80 to 40. The previous test expected 80. The current test expects 40. The SPEC says late joiners pay half. Jonas joined 2022-09-01. Reference year is 2026. The code bug (Finding 1) currently applies half fee regardless of year. If the code is fixed to check year, Jonas (joined 2022) should pay FULL fee 80. The test expects 40. This test is WRONG if the code is fixed. However, looking at the diff, the test was CHANGED from 80 to 40. This suggests the developer tried to fix the test to match the buggy code. The correct behavior per SPEC (if year check is enforced) is 80. If year check is NOT enforced, it is 40. The SPEC says 'Members who join after the end of June... pay half'. It does not explicitly restrict to the reference year, but Section 3.1 header is 'Half Fee for Late Joiners' and context is annual fees. Usually, late joiner status is determined at join time. If you join late in 2022, you pay half for 2022. Do you pay half for 2026? No, you are a continuing member. The fee is for the reference year. The 'Late Joining Rule' applies to members joining in the reference year. SPEC Section 3.2 'Joining on or before June 30' implies this applies to the current year's membership. Therefore, Jonas (joined 2022) should pay full fee 80 in 2026. The test expects 40. This is incorrect.",
-   "fix": "Change expected_owed for M003 back to 80.0 in the test."
-  },
-  {
-   "owner": "dev-a",
-   "file": "kasse/cli.py",
-   "function": "main",
-   "severity": "BLOCKING",
-   "problem": "Family payment allocation logic is broken. The code in `cli.py` (lines 210-220) calculates `owed` for family members as `individual_fee - matched_payments`. However, `matched_payments` from `match_payments` (in `matching.py`) allocates family payments proportionally based on `effective_total` (capped at 260). The SPEC Section 2.3 says: 'A family member's total owed = individual_fee - (individual_payments + proportional_family_payment)'. The `proportional_family_payment` should be based on the `effective_total` (capped). The `match_payments` function does this allocation. So `matched_payments[member_id]` contains `individual_payments + proportional_family_payment`. The calculation `individual_fee - matched_payments` is correct IF `matched_payments` contains the sum. However, the previous code in `cli.py` (removed) used `proportional_share` derived from `family_proportional_shares` which was based on `effective_total`. The new code relies on `matched_payments`. Let's look at `matching.py`. It allocates family payments proportionally by `effective_total`. So `matched_payments` has the correct sum. The issue is that `cli.py` no longer calculates `proportional_share` separately. It just subtracts `matched_payments` from `individual_fee`. This seems correct. BUT, look at the failing test: `test_family_under_cap`. Expected: M001: 48, M002: 48, M003: 24. Got: M001: 36.92, M002: 36.92, M003: 18.46. Scenario: Family Huber (M001, M002, M003). Fees: M001 (Adult, 120), M002 (Adult, 120), M003 (Child, 60). Total individual: 300. Cap: 260. Effective total: 260. Payment: 180. Proportional shares: M001: 120/300 * 260 = 104. M002: 120/300 * 260 = 104. M003: 60/300 * 260 = 52. Total allocated: 260. Payment received: 180. Allocated to members: M001: 180 * (120/300) = 72. M002: 180 * (120/300) = 72. M003: 180 * (60/300) = 36. Owed: M001: 120 - 72 = 48. M002: 120 - 72 = 48. M003: 60 - 36 = 24. The test expects 48, 48, 24. The code got 36.92, 36.92, 18.46. 36.92 is approx 120 * (180/260)? No. 120 * 180 / 260 = 83.07. 120 - 83.07 = 36.92. Aha! The code is dividing by `effective_total` (260) instead of `family_total_individuals` (300) for the allocation of the payment amount. SPEC Section 2.3: 'allocated to family members proportionally based on their individual fees'. The denominator for the proportion should be the sum of individual fees (300), not the effective total (260). The `matching.py` code uses `family_total = family_effective_totals[family_id]` (260) as the denominator. This is wrong. It should use the sum of individual fees.",
-   "fix": "In `matching.py`, `match_payments`, when allocating family payments, use the sum of individual member fees as the denominator, not the effective (capped) family total. The effective total is only used to cap the total family obligation, not the proportionality base for distributing a specific payment amount."
+   "problem": "Late joining rule is incorrectly restricted to the reference year. The code checks `if joined_date.year == reference_year and joined_date.month > 6`. According to SPEC.md Section 3.1, members who join after the end of June pay half the standard fee. It does not specify that the join year must match the reference year. A member who joined in July 2025 (before the reference year 2026) should still pay half fee for 2026 if they are still a member. The current code charges them full fee.",
+   "fix": "Remove the `joined_date.year == reference_year` check. The condition should only be `if joined_date.month > 6:`."
   },
   {
    "owner": "dev-c",
    "file": "kasse/matching.py",
    "function": "match_payments",
    "severity": "BLOCKING",
-   "problem": "Same as above. The allocation formula `share = payment.amount * individual_fee / family_total` uses `family_total` which is set to `family_effective_totals[family_id]` (capped at 260). This distorts the proportional allocation. It should use the sum of individual fees.",
-   "fix": "Calculate `family_total_individuals` as the sum of individual fees and use that as the divisor for proportional allocation."
+   "problem": "Family payment allocation uses sum of individual fees instead of effective family total. The code calculates `family_total_individuals = sum(member_fees[fm.member_id] for fm in family_members)` and uses this as the denominator. SPEC.md Section 2.3 and Section 6 state that family payments are allocated proportionally based on individual fees relative to the *effective* family total (which is capped at 260). Using the uncapped sum distorts the proportional allocation when the family cap is active.",
+   "fix": "Calculate the effective family total (capped at 260) as the denominator for proportional allocation, consistent with `compute_family_effective_total`."
   },
   {
    "owner": "dev-c",
    "file": "kasse/report.py",
    "function": "build_report",
    "severity": "BLOCKING",
-   "problem": "Same allocation bug in report generation. The report also allocates family payments proportionally using `family_effective_totals` as the denominator. This will produce incorrect income categorization and unmatched payment calculations if based on this logic.",
-   "fix": "Fix the proportional allocation in `build_report` to use the sum of individual fees as the denominator."
+   "problem": "Family payment allocation in report uses sum of individual fees instead of effective family total. Same issue as in matching.py. The report generation logic for `income_by_category` allocates family payments based on the sum of individual fees, ignoring the family cap. This leads to incorrect income categorization when the family cap applies.",
+   "fix": "Use the effective family total (capped at 260) as the denominator for proportional allocation in the report generation."
   },
   {
-   "owner": "dev-a",
-   "file": "kasse/cli.py",
-   "function": "main",
-   "severity": "MINOR",
-   "problem": "The code removes `_compute_correct_payments` and relies on `match_payments`. The logic in `cli.py` for calculating owed for family members was simplified to `individual_fee - matched_payments`. This is correct ONLY IF `matched_payments` includes the proportional family share. As identified in Finding 3, `matched_payments` currently allocates incorrectly. Once the allocation bug is fixed, this logic will be correct.",
-   "fix": "No code change needed once the allocation bug in `matching.py` is fixed."
+   "owner": "tester",
+   "file": "tests/acceptance/test_no_payments_any_owe.py",
+   "function": "test_no_payments_any_owe",
+   "severity": "BLOCKING",
+   "problem": "Test expected values contradict SPEC.md due to the late-joining bug in fees.py. The test expects M003 (Jonas Keller, student, joined 2022-09-01) to owe 80. However, since Jonas joined in September (month > 6), SPEC.md Section 3.1 dictates he pays half the student fee (80 / 2 = 40). The test expectation of 80 is correct for a full fee, but incorrect for a late joiner. Note: The test file also has the syntax error mentioned in finding 1.",
+   "fix": "Update the expected amount for M003 to 40.0 in the test case."
   }
  ]
 }
