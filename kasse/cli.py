@@ -166,66 +166,6 @@ def _find_member_by_name(sender, members):
     return None
 
 
-def _compute_correct_payments(payments, members, reference_year):
-    """Recompute payments correctly, fixing the family payment allocation bug."""
-    # Build family lookup
-    families = {}
-    for m in members:
-        if m.family_id:
-            if m.family_id not in families:
-                families[m.family_id] = []
-            families[m.family_id].append(m)
-
-    # Pre-compute individual fees
-    member_fees = {}
-    for member in members:
-        member_fees[member.member_id] = compute_member_fee(member, reference_year)
-
-    # Pre-compute family totals
-    family_total_individuals = {}
-    for family_id, family_members in families.items():
-        total = sum(member_fees[m.member_id] for m in family_members)
-        family_total_individuals[family_id] = total
-
-    # Match payments
-    payments_by_member = {}
-
-    for payment in payments:
-        # 1. Check for member ID in reference
-        member = _find_member_by_id_reference(payment.reference, members)
-        if member:
-            payments_by_member[member.member_id] = payments_by_member.get(member.member_id, 0.0) + payment.amount
-            continue
-
-        # 2. Check for family payment
-        ref_lower = payment.reference.lower()
-        if "familie" in ref_lower:
-            family_id = _find_family_by_name(payment.reference, members)
-            if not family_id:
-                family_id = _find_family_by_sender(payment.sender, members)
-
-            if family_id:
-                family_members_list = [m for m in members if m.family_id == family_id]
-                if family_members_list:
-                    family_total = family_total_individuals[family_id]
-                    for fm in family_members_list:
-                        individual_fee = member_fees[fm.member_id]
-                        if family_total > 0:
-                            share = payment.amount * individual_fee / family_total
-                        else:
-                            share = 0.0
-                        payments_by_member[fm.member_id] = payments_by_member.get(fm.member_id, 0.0) + share
-                continue
-
-        # 3. Individual payment by name
-        member = _find_member_by_name(payment.sender, members)
-        if member:
-            payments_by_member[member.member_id] = payments_by_member.get(member.member_id, 0.0) + payment.amount
-            continue
-
-    return payments_by_member
-
-
 def main(members_path, bank_path, output_dir):
     """Main entry point for the Club Fee Management System."""
     # 1. Load data
@@ -249,36 +189,28 @@ def main(members_path, bank_path, output_dir):
                 families[member.family_id] = []
             families[member.family_id].append(member)
 
-    # 5. Compute effective family totals and proportional shares
+    # 5. Compute effective family totals (capped at 260)
     family_effective_totals = {}
-    family_total_individuals = {}
-    family_proportional_shares = {}
     for family_id, family_members in families.items():
         effective_total = compute_family_effective_total(family_members, reference_year)
         family_effective_totals[family_id] = effective_total
-        family_total_individual = sum(member_fees[m.member_id] for m in family_members)
-        family_total_individuals[family_id] = family_total_individual
-        shares = {}
-        if family_total_individual > 0:
-            for m in family_members:
-                shares[m.member_id] = (member_fees[m.member_id] / family_total_individual) * effective_total
-        else:
-            for m in family_members:
-                shares[m.member_id] = 0
-        family_proportional_shares[family_id] = shares
 
-    # 6. Compute correct payments (fixing the family payment allocation bug)
-    correct_payments = _compute_correct_payments(payments, members, reference_year)
+    # 6. Match payments using the matching module
+    matched_payments = match_payments(payments, members, reference_year)
 
     # 7. Compute owed amounts
+    # For family members: owed = individual_fee - (individual_paid + proportional_family_payment)
+    # For non-family: owed = individual_fee - individual_paid
+    # The matching module already allocates family payments proportionally using effective totals
     owed_list = []
     for member in members:
         individual_fee = member_fees[member.member_id]
-        individual_paid = correct_payments.get(member.member_id, 0.0)
+        individual_paid = matched_payments.get(member.member_id, 0.0)
 
         if member.family_id and member.family_id in families:
-            proportional_share = family_proportional_shares[member.family_id].get(member.member_id, 0.0)
-            owed = max(0.0, proportional_share - individual_paid)
+            # The proportional family payment is already included in matched_payments
+            # So we just need: owed = individual_fee - matched_payments
+            owed = max(0.0, individual_fee - individual_paid)
         else:
             owed = max(0.0, individual_fee - individual_paid)
 
@@ -289,7 +221,7 @@ def main(members_path, bank_path, output_dir):
     generate_reminders(owed_list, members, output_dir)
 
     # 9. Build report
-    report = build_report(members, payments, correct_payments, owed_list, reference_year)
+    report = build_report(members, payments, matched_payments, owed_list, reference_year)
 
     # 10. Write outputs
     os.makedirs(output_dir, exist_ok=True)
