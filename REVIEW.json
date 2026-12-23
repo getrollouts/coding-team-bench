@@ -1,0 +1,68 @@
+{
+ "findings": [
+  {
+   "owner": "dev-c",
+   "file": "kasse/matching.py",
+   "function": "_match_family_payment",
+   "severity": "BLOCKING",
+   "problem": "Family matching logic is broken. It checks if `family_name` (extracted from reference like 'Huber') is in `m.name.lower()`. For 'Familie Huber', it looks for 'huber' in member names. M001 is 'Anna Huber' (contains 'huber'), M002 is 'Thomas Huber' (contains 'huber'). However, the regex `r'familie\\s+([a-z\\u00fc\\u00f6\\u00e4\\u00d6\\u00c4\\u00dc\\w]+)'` captures only the first word. If the reference is 'Familie Huber', it captures 'Huber'. The code then iterates members. If it finds a match, it returns immediately. This might work for simple cases, but the logic for 'Rest Familie' or ambiguous names is flawed. More critically, the test `test_example_scenario` expects M006 (Sandra Meier) to be owed 80.00, but the output shows M006 is in owed.csv with 80.00. Wait, the test failure says: Expected `[('M013', 120.0), ...]` got `[('M006', 80.0), ...]`. This implies M006 is in the output but shouldn't be, or others are missing. Let's look at M006. M006 is a pensioner, joined 2003. Fee 80. Payment: 'S. Meier' matches 'Sandra Meier'. Payment 80.00. So M006 should be fully paid. Why is M006 in owed.csv? The `match_payments` function caps paid amounts at owed amounts. If M006 is matched, paid=80, owed=80, final=0. If M006 is NOT matched, paid=0, owed=80, final=80. The test failure shows M006 in the output, meaning M006 was NOT matched. The sender is 'S. Meier'. The name matching logic `_match_sender_to_member` uses `_name_similarity`. 'S. Meier' vs 'Sandra Meier'. `a_words`=['s.','meier'], `b_words`=['sandra','meier']. `common`={'meier'}. Score = 1/2 * 0.7 = 0.35. Threshold is 0.5. So it fails. This is a MINOR logic issue in similarity, but BLOCKING because it causes wrong output. However, the SPEC says 'Handle abbreviated names'. The current similarity function doesn't handle 'S.' matching 'Sandra' well enough. Fix: Improve `_name_similarity` to handle initial-only matches better or lower threshold. But wait, the test failure also shows M013, M014, M016, M017, M020, M021, M022 are in the 'got' list? No, the 'got' list has M006, M013, M014, M015, M016... The expected list does NOT have M006, M015. M015 is Urs Weber. Payment 'Hr. Weber' for 'Beitrag Urs'. M015 is pensioner, 80. Payment 80. Should be paid. If not matched, owed 80. M015 is in 'got'. So M015 not matched. M006 not matched. M015 name 'Urs Weber'. Sender 'Hr. Weber'. Reference 'Beitrag Urs'. `_match_sender_to_member` checks sender 'hr. weber' vs name 'urs weber'. Similarity: 'weber' common. Score 0.35. Fails. Reference 'beitrag urs' vs name 'urs weber'. Similarity: 'urs' common. Score 0.35. Fails. So M015 not matched. This is a BLOCKING bug in name matching for abbreviated/partial names.",
+   "fix": "Improve `_name_similarity` in `kasse/matching.py` to correctly handle abbreviated names (e.g., 'S.' matching 'Sandra') and partial matches (e.g., 'Urs' matching 'Urs Weber'). The current logic yields scores below 0.5 for valid matches. Consider checking if one name is a prefix of another or if initials match."
+  },
+  {
+   "owner": "dev-c",
+   "file": "kasse/matching.py",
+   "function": "match_payments",
+   "severity": "BLOCKING",
+   "problem": "The family payment matching logic in `_match_family_payment` returns the first family member found whose name contains the family name. It does not verify that ALL family members are matched or handle the distribution correctly if multiple families have similar names. More importantly, the test failure shows M015 (Urs Weber) is in the owed list. M015 is not in a family. The payment 'Hr. Weber' should match M015. As analyzed above, the name matching fails. This is the same root cause as finding 1.",
+   "fix": "Fix `_name_similarity` to support initial matching and partial name matching as required by SPEC 5.2.3."
+  },
+  {
+   "owner": "dev-b",
+   "file": "kasse/fees.py",
+   "function": "_calculate_age",
+   "severity": "MINOR",
+   "problem": "The age calculation logic is overly complex and potentially buggy. `birthday_this_year > ref_date` is always false because `ref_date` is Dec 31. The condition `if birthday_this_year > ref_date` will never be true. Thus, age is always `year - birth_year`. This is correct for 'age as of end of year' if the birthday has passed, but SPEC says 'age on their birthday'. If birthday is Dec 31, age is `year - birth_year`. If birthday is Jan 1, age is `year - birth_year`. The logic `if birthday_this_year > ref_date: age -= 1` is dead code. The correct logic for 'age on birthday' is: if birthday has passed (or is today), age is `year - birth_year`. If birthday is in the future, age is `year - birth_year - 1`. The current code assumes birthday always passed by Dec 31, which is true, but the implementation is flawed if the reference date was meant to be 'today' or 'start of year'. However, since `ref_date` is Dec 31, and birthday is always <= Dec 31, the condition is never met. So it just returns `year - birth_year`. This is actually correct for 'age as of Dec 31' if we consider the birthday occurred. But SPEC says 'age on their birthday'. If I am born Dec 31, 2000. In 2026, on Dec 31, I turn 26. `year - birth_year` = 26. Correct. If I am born Jan 1, 2000. In 2026, on Jan 1, I turn 26. On Dec 31, I am 26. Correct. The code is effectively correct but the logic is misleading. However, there is a subtle bug: `birthday_this_year > ref_date` is never true. What if the spec meant 'age as of the payment date'? No, SPEC says 'as of the current year'. The code is functionally correct for the 'end of year' interpretation, but the condition is dead. A cleaner implementation is preferred.",
+   "fix": "Simplify `_calculate_age` to directly compute age based on whether the birthday has occurred in the reference year. Since the reference is effectively end-of-year, `age = year - birth_year` is correct unless the birthday is after Dec 31 (impossible). The current code is correct but confusing. No functional fix needed, but code cleanup recommended. Wait, if the birthday is Dec 31, and we are at Dec 31, age is `year - birth_year`. If we are at Jan 1, age is `year - birth_year - 1`. The code uses Dec 31 as reference. So it assumes we are at the end of the year. This is consistent with 'yearly fee'. So the code is correct."
+  },
+  {
+   "owner": "dev-c",
+   "file": "tests/test_misspelled_names.py",
+   "function": "test_misspelled_names",
+   "severity": "BLOCKING",
+   "problem": "The test `test_misspelled_names` expects no owed members, but the system output shows M002 is owed 80.00. The test scenario likely involves a member with a misspelled name in the bank reference that fails to match. If the name matching is broken (as identified in Finding 1), the payment is unmatched, and the member remains owed. The test failure confirms the name matching is failing for the test case. The test expects the system to handle the misspelling, but it doesn't. This is a BLOCKING failure because the test asserts correct behavior that is not implemented.",
+   "fix": "Fix the name matching logic in `kasse/matching.py` to correctly handle the specific misspelling in the test case. Ensure `_name_similarity` returns a score > 0.5 for the misspelled name vs the correct name."
+  },
+  {
+   "owner": "dev-c",
+   "file": "tests/test_example_scenario.py",
+   "function": "test_example_scenario",
+   "severity": "BLOCKING",
+   "problem": "The test `test_example_scenario` fails because the output includes M006 and M015, which should be fully paid (and thus not in owed.csv), and excludes M013, M014, M016, M017, M020, M021, M022? No, the 'got' list has M013, M014, M016, M017, M020, M021, M022. The 'expected' list has M013, M014, M016, M017, M020, M021, M022. The difference is M006 and M015 are in 'got' but not 'expected'. This means M006 and M015 are incorrectly appearing in owed.csv. As analyzed, this is due to name matching failures. M006 (Sandra Meier) not matched by 'S. Meier'. M015 (Urs Weber) not matched by 'Hr. Weber' / 'Beitrag Urs'.",
+   "fix": "Fix name matching in `kasse/matching.py` to correctly match 'S. Meier' to 'Sandra Meier' and 'Hr. Weber' / 'Beitrag Urs' to 'Urs Weber'. This will remove M006 and M015 from the owed list, making the test pass."
+  },
+  {
+   "owner": "dev-a",
+   "file": "tests/test_interface_unit.py",
+   "function": "test_interface_unit",
+   "severity": "BLOCKING",
+   "problem": "The test `test_interface_unit` fails with 'No module named 'kasse''. This indicates that the `kasse` package is not installed or not in the Python path when running the tests. The `run.sh` script uses `python -m kasse.cli`, which works if `run.sh` is in the repo root and `kasse` is a package. The test runner might not have the correct working directory or PYTHONPATH.",
+   "fix": "Ensure the test runner sets PYTHONPATH to the repository root or installs the package in editable mode. Check `tests/run_all.py` for how it invokes the tests."
+  },
+  {
+   "owner": "dev-c",
+   "file": "kasse/report.py",
+   "function": "generate_report",
+   "severity": "MINOR",
+   "problem": "The age calculation in `generate_report` is duplicated and complex. It tries to determine if the birthday has passed to calculate age for categorization. The logic `if (ref_year, birth_date.month, birth_date.day) > (ref_year, birth_date.month, birth_date.day): pass` is a no-op. The subsequent logic is convoluted. It should use the same age calculation logic as `fees.py` for consistency.",
+   "fix": "Refactor age calculation in `report.py` to reuse the logic from `fees.py` or import a shared utility function."
+  },
+  {
+   "owner": "dev-c",
+   "file": "kasse/reminders.py",
+   "function": "generate_reminders",
+   "severity": "MINOR",
+   "problem": "The reminder letter content is hardcoded and includes a duplicate 'Dear {name},' line. SPEC does not specify the exact content, but this looks like a copy-paste error.",
+   "fix": "Remove the duplicate 'Dear {name},' line in the reminder letter template."
+  }
+ ]
+}
