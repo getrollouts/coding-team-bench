@@ -4,20 +4,27 @@
   "dev-a": [],
   "dev-b": [
    {
-    "title": "Fix age calculation for M016 in fees.py",
-    "where": "kasse/fees.py, calculate_fees function",
-    "expected": "M016 (born 2008-12-31) should be 17 years old in 2026 (under 18), resulting in a 60 CHF fee. Currently calculates 120 CHF.",
-    "actual": "M016 is calculated as 18 years old, resulting in 120 CHF fee.",
-    "hint": "The age calculation logic likely uses `ref_year - birth_year` without checking if the birthday has occurred in the reference year. According to SPEC.md, age is determined 'as of the member's birthday in the reference year'. For a birthday on Dec 31, if the reference date is effectively before Dec 31 (or if the rule implies age at start of year), the member is under 18. The `report.py` change introduced `_calculate_age` which likely handles this correctly. `fees.py` should use `_calculate_age` or apply the same logic: `age = ref_year - birth_year - 1` if `date(ref_year, birth_month, birth_day) > reference_date`. Since no specific reference date is given for age, but the test expects 17, the logic must treat the member as under 18. Ensure `fees.py` uses the same age calculation helper as `report.py`."
+    "title": "Fix _calculate_age reference date logic in kasse/fees.py",
+    "where": "kasse/fees.py",
+    "expected": "The age calculation must correctly determine if the member has had their birthday in the current year. The previous logic using Dec 31 as reference effectively calculated 'age turning this year' for most cases. The new logic using Jan 1 is incorrect for members born after Jan 1. Restore the correct logic to match the test expectations and SPEC.md 'age on their birthday' rule.",
+    "actual": "Age calculation uses Jan 1 as reference, incorrectly subtracting 1 from age for anyone born after Jan 1.",
+    "hint": "Check the test `test_calculate_fees_family_cap` and `test_calculate_fees_family_no_cap_needed`. The expected values imply specific age-based fee assignments. The previous 'Dec 31' reference logic (`if birthday > Dec 31: age -= 1`) effectively meant age was always `year - birth_year` because no birthday is after Dec 31. This might be the intended 'age turning this year' or the tests expect the previous behavior. Revert to the previous logic or fix the comparison to use a proper 'today' or consistent reference."
+   },
+   {
+    "title": "Fix ZeroDivisionError in family cap logic in kasse/fees.py",
+    "where": "kasse/fees.py",
+    "expected": "Handle the case where family_total is 0 (e.g., all honorary members) to prevent ZeroDivisionError.",
+    "actual": "Code calculates `260 / family_total` without checking if family_total is 0.",
+    "hint": "Add a check: `if family_total == 0: return {m: Decimal('0') for m in family_members}` or similar safe handling before applying the reduction factor."
    }
   ],
   "dev-c": [
    {
-    "title": "Restore salutation in reminder letters",
-    "where": "kasse/reminders.py, generate_reminders function",
-    "expected": "Reminder letters should start with a friendly salutation like 'Dear {name}'.",
-    "actual": "The salutation line was removed from the generated reminder letters.",
-    "hint": "The diff for `reminders.py` shows the removal of the 'Dear {name}' line. This violates the 'friendly reminder letter' requirement in SPEC.md Section 7. Restore the salutation."
+    "title": "Update docstring in match_payments to reflect cap application in fees.py",
+    "where": "kasse/matching.py",
+    "expected": "Docstring should state that fee_map contains capped amounts and proportional distribution is based on these.",
+    "actual": "Docstring claims cap is applied in cli.py.",
+    "hint": "Update the docstring of `match_payments` in `kasse/matching.py` to accurately describe that `fee_map` already has the family cap applied."
    }
   ],
   "tester": []
