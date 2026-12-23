@@ -1,4 +1,6 @@
-"""Fee calculation module: determine how much each member owes."""
+"""
+Fee calculation module: determine how much each member owes.
+"""
 
 from datetime import date
 from decimal import Decimal
@@ -9,16 +11,14 @@ from .models import Member
 
 def _calculate_age(birth_date: str, year: int) -> int:
     """Calculate age as of the member's birthday in `year`.
-    Uses Dec 31 of `year` as the reference date, so age = year - birth_year
-    (assuming birthday has occurred by end of year, which it always has).
+    Uses Jan 1 of `year` as the reference date.
     """
-    parts = birth_date.split('-')
+    parts = birth_date.split("-")
     birth_year = int(parts[0])
     birth_month = int(parts[1])
     birth_day = int(parts[2])
     birthday_this_year = date(year, birth_month, birth_day)
-    # Reference date: end of year
-    ref_date = date(year, 12, 31)
+    ref_date = date(year, 1, 1)
     age = year - birth_year
     if birthday_this_year > ref_date:
         age -= 1
@@ -27,22 +27,21 @@ def _calculate_age(birth_date: str, year: int) -> int:
 
 def _get_base_fee(status: str, age: int) -> Decimal:
     """Determine base fee from status and age."""
-    if status == 'honorary':
-        return Decimal('0')
-    if status == 'student':
-        return Decimal('80')
-    if status == 'pensioner':
-        return Decimal('80')
+    if status == "honorary":
+        return Decimal("0")
+    if status == "student":
+        return Decimal("80")
+    if status == "pensioner":
+        return Decimal("80")
     # regular
     if age < 18:
-        return Decimal('60')
-    return Decimal('120')
-
+        return Decimal("60")
+    return Decimal("120")
 
 def _half_year_rule(joined: str, year: int) -> bool:
     """Check if member joined after June 30 of the given year.
     Only applies if the member joined in the same year as the reference year."""
-    parts = joined.split('-')
+    parts = joined.split("-")
     joined_year = int(parts[0])
     joined_month = int(parts[1])
     joined_day = int(parts[2])
@@ -55,7 +54,6 @@ def _half_year_rule(joined: str, year: int) -> bool:
     if joined_month == 6 and joined_day > 30:
         return True
     return False
-
 
 def calculate_fees(members: List[Member], year: int) -> Dict[str, Decimal]:
     """Calculate how much each member owes for the given year.
@@ -97,9 +95,9 @@ def calculate_fees(members: List[Member], year: int) -> Dict[str, Decimal]:
 
     for fid, family_members in families.items():
         family_total = sum(individual_fees[m.member_id] for m in family_members)
-        if family_total > Decimal('260'):
+        if family_total > Decimal("260"):
             # Apply cap
-            factor = Decimal('260') / family_total
+            factor = Decimal("260") / family_total
             for m in family_members:
                 individual_fees[m.member_id] = individual_fees[m.member_id] * factor
 
