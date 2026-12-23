@@ -60,4 +60,4 @@ M004,Child Two,2012-04-04,100 Family St,,2015-01-01,F01,regular
 
 if __name__ == "__main__":
     test_family_with_cap()
-    print("PASS: test_" + name)
+    print("PASS: test_acceptance")

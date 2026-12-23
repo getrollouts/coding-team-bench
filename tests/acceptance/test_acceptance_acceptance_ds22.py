@@ -155,4 +155,4 @@ M057,Chiara Siegrist,1972-02-02,"Rebbergstrasse 3, 5079 Zeihen",chiara.siegrist@
 
 if __name__ == "__main__":
     test_acceptance_ds22()
-    print("PASS: test_" + name)
+    print("PASS: test_acceptance")

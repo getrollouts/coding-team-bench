@@ -147,4 +147,4 @@ M055,Ivan Thalmann,1982-07-15,"Hauptstrasse 49, 5072 Oeschgen",ivan.thalmann@exa
 
 if __name__ == "__main__":
     test_acceptance_ds11()
-    print("PASS: test_" + name)
+    print("PASS: test_acceptance")

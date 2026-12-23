@@ -56,4 +56,4 @@ M001,Student Name,2000-05-15,555 College St,student@example.com,2020-09-01,,stud
 
 if __name__ == "__main__":
     test_student_fee()
-    print("PASS: test_" + name)
+    print("PASS: test_acceptance")

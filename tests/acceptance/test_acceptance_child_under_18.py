@@ -56,4 +56,4 @@ M001,Baby Doe,2015-06-20,456 Oak St,baby@example.com,2020-03-01,,regular
 
 if __name__ == "__main__":
     test_child_under_18()
-    print("PASS: test_" + name)
+    print("PASS: test_acceptance")

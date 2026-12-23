@@ -58,4 +58,4 @@ M001,Regular Member,1985-05-15,111 Regular St,regular@example.com,2020-01-01,,re
 
 if __name__ == "__main__":
     test_unmatched_payments()
-    print("PASS: test_" + name)
+    print("PASS: test_acceptance")

@@ -139,4 +139,4 @@ M050,Dominik Odermatt,1974-07-26,"Feldstrasse 45, 5072 Oeschgen",dominik.odermat
 
 if __name__ == "__main__":
     test_acceptance_ds33()
-    print("PASS: test_" + name)
+    print("PASS: test_acceptance")
