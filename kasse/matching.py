@@ -156,12 +156,15 @@ def match_payments(payments, members, reference_year):
 
             if family_id and family_id in families:
                 family_members = families[family_id]
-                family_total = family_effective_totals[family_id]
-                if family_total > 0:
-                    # Allocate family payment proportionally by effective fee
+                # Use sum of individual fees as the denominator for proportional allocation
+                family_total_individuals = sum(
+                    member_fees[fm.member_id] for fm in family_members
+                )
+                if family_total_individuals > 0:
+                    # Allocate family payment proportionally by individual fee
                     for fm in family_members:
                         individual_fee = member_fees[fm.member_id]
-                        share = payment.amount * individual_fee / family_total
+                        share = payment.amount * individual_fee / family_total_individuals
                         payments_by_member[fm.member_id] = payments_by_member.get(fm.member_id, 0.0) + share
                 continue
 
