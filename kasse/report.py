@@ -2,6 +2,7 @@
 
 from datetime import date
 from kasse.models import Member, Payment, SummaryData
+from kasse import fees
 
 
 def _get_category(member: Member) -> str:
@@ -13,9 +14,8 @@ def _get_category(member: Member) -> str:
     if member.status == "pensioner":
         return "pensioners"
     # regular status - check age
-    # A member is under 18 if they turn 18 after Dec 31 of 2026
-    # i.e., if birth_date > 2008-12-31, they are a child
-    cutoff = date(2008, 12, 31)
+    # Use the same constant as fees.py for consistency
+    cutoff = date(fees.CURRENT_YEAR - 18, 12, 31)
     if member.birth_date < cutoff:
         return "adults"
     else:
