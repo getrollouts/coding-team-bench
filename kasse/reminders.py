@@ -44,8 +44,6 @@ def generate_reminders(
         lines.append("")
         lines.append("Reminder: Outstanding Membership Fee")
         lines.append("")
-        lines.append(f"Dear {name},")
-        lines.append("")
         lines.append("We would like to remind you that your membership fee for the current year is still outstanding.")
         lines.append("")
         lines.append(f"Amount owed: {amount:.2f} CHF")

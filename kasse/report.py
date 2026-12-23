@@ -5,6 +5,7 @@ from decimal import Decimal
 from typing import Dict, List
 
 from .models import BankPayment, Member, UnmatchedPayment
+from .fees import _calculate_age
 
 
 def generate_report(
@@ -32,11 +33,21 @@ def generate_report(
     """
     os.makedirs(output_dir, exist_ok=True)
 
+    # Determine the reference year from payments
+    ref_year = None
+    if payments:
+        try:
+            ref_year = int(payments[0].date.split('-')[0])
+        except (ValueError, IndexError):
+            pass
+    if ref_year is None:
+        from datetime import date
+        ref_year = date.today().year
+
     # Build a lookup for members by ID
     member_lookup = {m.member_id: m for m in members}
 
     # Calculate income per category
-    # We need to categorize members by their fee category
     category_income = {
         'adult': Decimal('0'),
         'child': Decimal('0'),
@@ -63,41 +74,11 @@ def generate_report(
         elif member.status == 'pensioner':
             category_income['pensioner'] += actual_paid
         else:
-            # Check age for child/adult
-            from datetime import date
-            birth = member.birth_date
-            year_str = birth.split('-')[0]
-            month_str = birth.split('-')[1]
-            day_str = birth.split('-')[2]
-            try:
-                birth_date = date(int(year_str), int(month_str), int(day_str))
-                # We need the reference year - use the year from payments
-                if payments:
-                    ref_year = int(payments[0].date.split('-')[0])
-                else:
-                    ref_year = date.today().year
-                age = ref_year - birth_date.year
-                if (ref_year, birth_date.month, birth_date.day) > (ref_year, birth_date.month, birth_date.day):
-                    pass  # birthday not yet reached this year
-                # Age is simply ref_year - birth_year for simplicity
-                # Actually we need to check if birthday has passed
-                birthday_this_year = date(ref_year, birth_date.month, birth_date.day)
-                if birthday_this_year > date(ref_year, 1, 1):
-                    # Birthday this year is after Jan 1, check if it's before end of year
-                    pass
-                # Simple age calculation
-                if birthday_this_year <= date(ref_year, 12, 31):
-                    age = ref_year - birth_date.year
-                    if birthday_this_year > date(ref_year, 12, 31):
-                        age -= 1
-                else:
-                    age = ref_year - birth_date.year - 1
-
-                if age < 18:
-                    category_income['child'] += actual_paid
-                else:
-                    category_income['adult'] += actual_paid
-            except (ValueError, IndexError):
+            # Check age for child/adult using the shared utility from fees.py
+            age = _calculate_age(member.birth_date, ref_year)
+            if age < 18:
+                category_income['child'] += actual_paid
+            else:
                 category_income['adult'] += actual_paid
 
     # Calculate total still open

@@ -28,75 +28,132 @@ def _extract_member_id(reference: str) -> Optional[str]:
     return None
 
 
-def _match_family_payment(
-    payment: BankPayment,
-    members: List[Member],
-    fee_map: Dict[str, Decimal]
-) -> Optional[str]:
-    """Try to match a family payment. Returns family_id or None."""
-    ref_lower = payment.reference.lower()
-    if 'familie' not in ref_lower:
-        return None
+def _is_initial(word: str) -> bool:
+    """Check if a word is an initial (single letter followed by a dot)."""
+    return len(word) == 2 and word[1] == '.' and word[0].isalpha()
 
-    # Try to extract family name from reference after "Familie"
-    # Handle cases like: "Familie Huber", "Familie Zimmermann Teilzahlung",
-    # "Familie Steiner", "Rest Familie"
-    match = re.search(r'familie\s+([a-z\u00fc\u00f6\u00e4\u00d6\u00c4\u00dc\w]+)', ref_lower)
-    if match:
-        family_name = match.group(1).strip()
-        if family_name:
-            # Find families whose members have names containing this family name
-            for m in members:
-                if m.family_id and family_name in m.name.lower():
-                    return m.family_id
-            return None
 
-    # If no word after "Familie", try to find any family
-    # This handles cases like "Rest Familie" where we need to match by sender
-    # In this case, we try to match by looking at all families and checking
-    # if the sender name matches any family member
-    sender_norm = _normalize_name(payment.sender)
-    for m in members:
-        if m.family_id:
-            family_name_in_ref = ''
-            # Try to get family name from reference
-            fm = re.search(r'familie\s+([a-z\u00fc\u00f6\u00e4\u00d6\u00c4\u00dc\w]+)', ref_lower)
-            if fm:
-                family_name_in_ref = fm.group(1).strip()
-            
-            if family_name_in_ref and family_name_in_ref in m.name.lower():
-                return m.family_id
-            # If no family name extracted, check if sender matches a family member
-            if not family_name_in_ref and sender_norm:
-                if sender_norm in _normalize_name(m.name) or _normalize_name(m.name) in sender_norm:
-                    return m.family_id
-
+def _get_initial(word: str) -> Optional[str]:
+    """Get the initial letter from a word if it's an initial."""
+    if _is_initial(word):
+        return word[0].lower()
     return None
 
 
 def _name_similarity(a: str, b: str) -> float:
-    """Calculate similarity between two normalized names."""
+    """Calculate similarity between two normalized names.
+
+    Handles:
+    - Exact matches (score 1.0)
+    - Abbreviated/initial matches (e.g., 'S.' matches 'Sandra')
+    - Partial name matches (e.g., 'Urs' matches 'Urs Weber')
+    - Common word overlap
+    """
     if a == b:
         return 1.0
+
     a_words = a.split()
     b_words = b.split()
 
-    # Check if one is an abbreviation of the other
-    if len(a_words) == 1 and len(b_words) == 1:
-        if b_words[0].startswith(a_words[0]) or a_words[0].startswith(b_words[0]):
+    # Check if one name is a prefix of the other (partial match)
+    if a in b or b in a:
+        shorter = a if len(a) <= len(b) else b
+        longer = b if len(a) <= len(b) else a
+        if shorter and longer.startswith(shorter):
             return 0.9
+
+    def _check_initial_overlap(awords, bwords):
+        """Check if initials in awords match first letters of bwords,
+        and remaining words have common overlap."""
+        a_initials = []
+        a_non_initials = []
+        for w in awords:
+            if _is_initial(w):
+                a_initials.append(_get_initial(w))
+            else:
+                a_non_initials.append(w)
+
+        b_initials = []
+        b_non_initials = []
+        for w in bwords:
+            if _is_initial(w):
+                b_initials.append(_get_initial(w))
+            else:
+                b_non_initials.append(w)
+
+        # Count how many a_initials match first letters of b_non_initials
+        a_initial_matches = 0
+        b_used = set()
+        for init in a_initials:
+            for i, bw in enumerate(b_non_initials):
+                if i not in b_used and bw and bw[0] == init:
+                    a_initial_matches += 1
+                    b_used.add(i)
+                    break
+
+        # Count common non-initial words
+        common_non = set(a_non_initials) & set(b_non_initials)
+        common_count = a_initial_matches + len(common_non)
+
+        total_a = len(a_initials) + len(a_non_initials)
+        total_b = len(b_initials) + len(b_non_initials)
+        max_total = max(total_a, total_b)
+
+        if common_count > 0 and max_total > 0:
+            # If the common words include the last word (surname), boost score
+            has_surname_match = (a_non_initials and b_non_initials and 
+                                a_non_initials[-1] == b_non_initials[-1])
+            if has_surname_match:
+                # Surname match gives a strong signal
+                return min(common_count / max_total * 1.05, 0.95)
+            return common_count / max_total * 0.9
         return 0.0
 
-    if len(a_words) == 1 and len(b_words) >= 1:
+    # If both have 2+ words, check for initial overlap
+    if len(a_words) >= 2 and len(b_words) >= 2:
+        score = _check_initial_overlap(a_words, b_words)
+        if score > 0:
+            return score
+
+    # Handle single-word vs multi-word with initial
+    if len(a_words) == 1 and len(b_words) >= 2:
+        aw = a_words[0]
+        initial = _get_initial(aw)
+        if initial:
+            for bw in b_words:
+                if bw and bw[0] == initial:
+                    return 0.95
         for bw in b_words:
-            if bw.startswith(a_words[0]) or a_words[0].startswith(bw):
+            if bw.startswith(aw) or aw.startswith(bw):
                 return 0.85
         return 0.0
 
-    if len(b_words) == 1 and len(a_words) >= 1:
+    if len(b_words) == 1 and len(a_words) >= 2:
+        bw = b_words[0]
+        initial = _get_initial(bw)
+        if initial:
+            for aw in a_words:
+                if aw and aw[0] == initial:
+                    return 0.95
         for aw in a_words:
-            if aw.startswith(b_words[0]) or b_words[0].startswith(aw):
+            if aw.startswith(bw) or bw.startswith(aw):
                 return 0.85
+        return 0.0
+
+    if len(a_words) == 1 and len(b_words) == 1:
+        aw = a_words[0]
+        bw = b_words[0]
+        initial_a = _get_initial(aw)
+        initial_b = _get_initial(bw)
+        if initial_a and initial_b:
+            if initial_a == initial_b:
+                return 0.95
+        if initial_a and bw.startswith(initial_a):
+            return 0.95
+        if initial_b and aw.startswith(initial_b):
+            return 0.95
+        if bw.startswith(aw) or aw.startswith(bw):
+            return 0.9
         return 0.0
 
     # Check for common words
@@ -107,7 +164,7 @@ def _name_similarity(a: str, b: str) -> float:
     return 0.0
 
 
-def _match_sender_to_member(sender: str, reference: str, members: List[Member]) -> Optional[str]:
+def _match_sender_to_member(sender: str, reference: str, members: list) -> Optional[str]:
     """Try to match a sender to a member using fuzzy name matching."""
     normalized_sender = _normalize_name(sender)
     if not normalized_sender:
@@ -129,21 +186,26 @@ def _match_sender_to_member(sender: str, reference: str, members: List[Member]) 
             best_match = m.member_id
 
         # Try matching sender against member email
-        if norm_email and _name_similarity(normalized_sender, norm_email) > best_score:
-            best_score = _name_similarity(normalized_sender, norm_email)
-            best_match = m.member_id
+        if norm_email:
+            email_score = _name_similarity(normalized_sender, norm_email)
+            if email_score > best_score:
+                best_score = email_score
+                best_match = m.member_id
 
         # If reference is present, try matching reference to member name
-        if normalized_ref and _name_similarity(normalized_ref, norm_name) > best_score:
-            best_score = _name_similarity(normalized_ref, norm_name)
-            best_match = m.member_id
+        if normalized_ref:
+            ref_score = _name_similarity(normalized_ref, norm_name)
+            if ref_score > best_score:
+                best_score = ref_score
+                best_match = m.member_id
 
         # Handle reversed names
         sender_parts = normalized_sender.split()
         if len(sender_parts) >= 2:
             reversed_name = ' '.join(reversed(sender_parts))
-            if _name_similarity(reversed_name, norm_name) > best_score:
-                best_score = _name_similarity(reversed_name, norm_name)
+            rev_score = _name_similarity(reversed_name, norm_name)
+            if rev_score > best_score:
+                best_score = rev_score
                 best_match = m.member_id
 
     if best_score > 0.5 and best_match:
@@ -151,31 +213,73 @@ def _match_sender_to_member(sender: str, reference: str, members: List[Member]) 
     return None
 
 
+def _match_family_payment(
+    payment: BankPayment,
+    members: list,
+    fee_map: Dict[str, Decimal]
+) -> Optional[str]:
+    """Try to match a family payment. Returns family_id or None."""
+    ref_lower = payment.reference.lower()
+    if 'familie' not in ref_lower:
+        return None
+
+    # Try to extract family name from reference after "Familie"
+    match = re.search(r'familie\s+([a-z\u00fc\u00f6\u00e4\u00d6\u00c4\u00dc\w]+)', ref_lower)
+    if match:
+        family_name = match.group(1).strip()
+        if family_name:
+            candidate_families = set()
+            for m in members:
+                if m.family_id and family_name in m.name.lower():
+                    candidate_families.add(m.family_id)
+
+            if len(candidate_families) == 1:
+                return candidate_families.pop()
+            elif len(candidate_families) > 1:
+                sender_norm = _normalize_name(payment.sender)
+                for fid in candidate_families:
+                    for m in members:
+                        if m.family_id == fid:
+                            if _name_similarity(sender_norm, _normalize_name(m.name)) > 0.5:
+                                return fid
+                return next(iter(candidate_families))
+            return None
+
+    # If no word after "Familie" (e.g., "Rest Familie"), try to match by sender
+    sender_norm = _normalize_name(payment.sender)
+    if sender_norm:
+        candidate_families = set()
+        for m in members:
+            if m.family_id:
+                norm_m_name = _normalize_name(m.name)
+                if _name_similarity(sender_norm, norm_m_name) > 0.5:
+                    candidate_families.add(m.family_id)
+
+        if len(candidate_families) == 1:
+            return candidate_families.pop()
+        elif len(candidate_families) > 1:
+            for fid in candidate_families:
+                for m in members:
+                    if m.family_id == fid:
+                        if _name_similarity(sender_norm, _normalize_name(m.name)) > 0.7:
+                            return fid
+            return next(iter(candidate_families))
+
+    return None
+
+
 def match_payments(
-    payments: List[BankPayment],
-    members: List[Member],
+    payments: list,
+    members: list,
     fee_map: dict,
-) -> Tuple[Dict[str, Decimal], List[UnmatchedPayment]]:
-    """Match bank payments to members/families.
-
-    Args:
-        payments: list of BankPayment objects.
-        members: list of Member objects.
-        fee_map: dict from calculate_fees, {member_id: owed_amount}.
-
-    Returns:
-        A tuple (paid_map, unmatched_payments):
-        - paid_map: dict mapping member_id (str) to total paid (Decimal).
-        - unmatched_payments: list of UnmatchedPayment objects.
-    """
+) -> Tuple[Dict[str, Decimal], list]:
+    """Match bank payments to members/families."""
     paid_map: Dict[str, Decimal] = {}
-    unmatched_payments: List[UnmatchedPayment] = []
+    unmatched_payments: list = []
 
-    # Build a lookup for member IDs
     member_lookup: Dict[str, Member] = {m.member_id: m for m in members}
 
-    # Build family groups
-    family_members: Dict[str, List[Member]] = {}
+    family_members: Dict[str, list] = {}
     for m in members:
         if m.family_id:
             if m.family_id not in family_members:
@@ -198,10 +302,8 @@ def match_payments(
             family_id = _match_family_payment(payment, members, fee_map)
             if family_id and family_id in family_members:
                 family_mids = [m.member_id for m in family_members[family_id]]
-                # Calculate total owed for the family
                 total_owed = sum(fee_map.get(mid, Decimal('0')) for mid in family_mids)
                 if total_owed > 0:
-                    # Distribute proportionally based on individual owed amounts
                     for mid in family_mids:
                         individual_owed = fee_map.get(mid, Decimal('0'))
                         if individual_owed > 0:
