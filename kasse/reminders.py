@@ -15,7 +15,10 @@ def generate_reminders(
     Second reminder adds 10 CHF fee if applicable.
     """
     letters: list[ReminderLetter] = []
-    current_date = date(2026, 12, 15)  # Reference date for the current year
+    # Reference date: end of year (2026-12-31) is when first reminder is sent
+    first_reminder_date = date(2026, 12, 31)
+    # Second reminder is sent 30 days after the first reminder
+    second_reminder_date = first_reminder_date + timedelta(days=30)
 
     for member in members:
         fee = member_fees.get(member.member_id, 0.0)
@@ -25,14 +28,11 @@ def generate_reminders(
         if amount_owed <= 0:
             continue
 
-        # Check if a second reminder is needed
-        # Use the member's joined date as the reference for the 30-day period
-        # If the member joined more than 30 days before the current date,
-        # and they still owe money, they get a second reminder
+        # Second reminder is sent 30 days after the first reminder date
         letter_number = 1
         second_reminder_needed = False
 
-        if member.joined < current_date - timedelta(days=30):
+        if date(2026, 12, 31) >= second_reminder_date:
             second_reminder_needed = True
 
         if second_reminder_needed:
