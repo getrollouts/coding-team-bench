@@ -4,29 +4,28 @@
   "dev-a": [],
   "dev-b": [
    {
-    "title": "Fix _calculate_age reference date logic in kasse/fees.py",
+    "title": "Fix age calculation in _calculate_age to use Jan 1 reference date",
     "where": "kasse/fees.py",
-    "expected": "The age calculation must correctly determine if the member has had their birthday in the current year. The previous logic using Dec 31 as reference effectively calculated 'age turning this year' for most cases. The new logic using Jan 1 is incorrect for members born after Jan 1. Restore the correct logic to match the test expectations and SPEC.md 'age on their birthday' rule.",
-    "actual": "Age calculation uses Jan 1 as reference, incorrectly subtracting 1 from age for anyone born after Jan 1.",
-    "hint": "Check the test `test_calculate_fees_family_cap` and `test_calculate_fees_family_no_cap_needed`. The expected values imply specific age-based fee assignments. The previous 'Dec 31' reference logic (`if birthday > Dec 31: age -= 1`) effectively meant age was always `year - birth_year` because no birthday is after Dec 31. This might be the intended 'age turning this year' or the tests expect the previous behavior. Revert to the previous logic or fix the comparison to use a proper 'today' or consistent reference."
+    "expected": "Revert `_calculate_age` to use `ref_date = date(year, 1, 1)` so that members turning 18 in the current year are classified as children (under 18) until their birthday, matching the test expectations and previous implementation logic.",
+    "actual": "The current code uses Dec 31 as reference, causing members turning 18 in the current year to be classified as adults immediately, which contradicts the test suite's expected behavior for M016 and others.",
+    "hint": "The test `test_example_scenario` expects M016 (born 2008-12-31) to owe 60.00 (Child rate). The new code calculates age as 18 (Adult), resulting in 120.00. Reverting to Jan 1 reference makes M016 age 17 on Jan 1, thus paying 60.00."
    },
    {
-    "title": "Fix ZeroDivisionError in family cap logic in kasse/fees.py",
+    "title": "Fix family fee calculation cap application logic",
     "where": "kasse/fees.py",
-    "expected": "Handle the case where family_total is 0 (e.g., all honorary members) to prevent ZeroDivisionError.",
-    "actual": "Code calculates `260 / family_total` without checking if family_total is 0.",
-    "hint": "Add a check: `if family_total == 0: return {m: Decimal('0') for m in family_members}` or similar safe handling before applying the reduction factor."
-   }
-  ],
-  "dev-c": [
+    "expected": "Ensure that the family cap is applied correctly to all family members, resulting in the expected proportional reduction (e.g., 65 CHF for a 4-member family with total fee 480 CHF, capped at 260 CHF).",
+    "actual": "The test `test_calculate_fees_family_cap` expects 65 CHF but gets 86.66 CHF, indicating the cap is being applied as if there are only 3 members (260/3) instead of 4 (260/4). This suggests one member is being excluded from the family total or has a 0 fee incorrectly.",
+    "hint": "Investigate why one family member is excluded from the `family_total` calculation or has a 0 fee. Check if the age calculation change inadvertently affected fee calculation for a specific member, or if there is a bug in how the family sum is computed before applying the cap factor."
+   },
    {
-    "title": "Update docstring in match_payments to reflect cap application in fees.py",
-    "where": "kasse/matching.py",
-    "expected": "Docstring should state that fee_map contains capped amounts and proportional distribution is based on these.",
-    "actual": "Docstring claims cap is applied in cli.py.",
-    "hint": "Update the docstring of `match_payments` in `kasse/matching.py` to accurately describe that `fee_map` already has the family cap applied."
+    "title": "Fix family fee calculation for no-cap scenario",
+    "where": "kasse/fees.py",
+    "expected": "The test `test_calculate_fees_family_no_cap_needed` expects 86.666... CHF but gets 104.00 CHF. Ensure the fee calculation without cap matches the expected proportional distribution or base fees.",
+    "actual": "The discrepancy (86.66 vs 104.0) suggests a miscalculation in the base fees or the proportional distribution logic when the cap is not triggered.",
+    "hint": "Verify the base fee calculation for the members in this test case. Ensure that the half-year rule or age calculation is not incorrectly altering the base fees, leading to a higher total than expected."
    }
   ],
+  "dev-c": [],
   "tester": []
  }
 }
