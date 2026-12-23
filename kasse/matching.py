@@ -69,7 +69,12 @@ def _is_family_reference(reference: str) -> bool:
 
 
 def _match_by_sender(sender: str, members: List[Member], member_fees: dict) -> str:
-    """Try to match a payment by sender name to a member."""
+    """
+    Try to match a payment by sender name to a member.
+    Uses lenient matching with a lower threshold for misspellings.
+    Supports initials (e.g., 'S. Meier' matches 'Stefan Meier').
+    Handles both 'First Last' and 'Last First' name formats.
+    """
     norm_sender = _normalize_name(sender)
     if not norm_sender:
         return None
@@ -77,17 +82,72 @@ def _match_by_sender(sender: str, members: List[Member], member_fees: dict) -> s
     best_match = None
     best_score = 0.0
     
+    sender_words = norm_sender.split()
+    
     for m in members:
         if member_fees.get(m.member_id, 0) == 0:
             continue
         
         name_lower = m.name.lower()
+        name_parts = name_lower.split()
+        
+        # Try 1: Full name similarity (normal order)
         score = _similarity(norm_sender, name_lower)
-        if score > 0.85 and score > best_score:
+        if score > best_score:
             best_score = score
             best_match = m.member_id
+        
+        # Try 2: Reverse name order (last name first)
+        if len(name_parts) >= 2:
+            reversed_name = name_parts[-1] + ' ' + ' '.join(name_parts[:-1])
+            score = _similarity(norm_sender, reversed_name)
+            if score > best_score:
+                best_score = score
+                best_match = m.member_id
+        
+        # Try 3: Match sender against just the last name
+        if len(name_parts) >= 2:
+            last_name = name_parts[-1]
+            last_name_score = _similarity(norm_sender, last_name)
+            # If sender has only one word, it could be just the last name
+            if len(norm_sender.split()) == 1 and last_name_score > best_score:
+                best_score = last_name_score * 0.95
+                best_match = m.member_id
+        
+        # Try 4: Handle "Initial Lastname" format (e.g., "C. Siegrst" -> "Chiara Siegrist")
+        # When sender is "X. Lastname" and member is "Firstname Lastname"
+        if len(sender_words) == 2 and len(name_parts) >= 2:
+            # Check if sender first word looks like an initial (short, ends with .)
+            first_word = sender_words[0]
+            is_initial = len(first_word) <= 2 and first_word.endswith('.')
+            
+            if is_initial:
+                # Match sender's last word against member's last word
+                sender_last = sender_words[1]
+                member_last = name_parts[-1]
+                last_score = _similarity(sender_last, member_last)
+                
+                if last_score > 0.7:
+                    # Good last name match - this is likely an initial + last name format
+                    combined_score = last_score * 0.95
+                    if combined_score > best_score:
+                        best_score = combined_score
+                        best_match = m.member_id
+            else:
+                # Check if sender first word matches member last name and sender last word matches member first name
+                if (_similarity(sender_words[0], name_parts[-1]) > 0.85 and
+                    _similarity(sender_words[1], name_parts[0]) > 0.85):
+                    combined_score = (_similarity(sender_words[0], name_parts[-1]) +
+                                      _similarity(sender_words[1], name_parts[0])) / 2
+                    if combined_score > best_score:
+                        best_score = combined_score
+                        best_match = m.member_id
     
-    return best_match
+    # Use a lower threshold (0.75) for lenient handling of misspellings as per SPEC.md
+    if best_score >= 0.75 and best_match is not None:
+        return best_match
+    
+    return None
 
 
 def _is_unmatched_payment(reference: str) -> bool:

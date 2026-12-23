@@ -2,8 +2,8 @@
 
 import csv
 import os
-from typing import List, Dict
-from kasse.models import Member, ReminderLetter
+from typing import List, Dict, Union
+from kasse.models import Member, ReminderLetter, BankPayment
 
 
 def _get_families(members: List[Member]) -> Dict[str, List[str]]:
@@ -112,7 +112,13 @@ def write_yearly_summary(members: List[Member], member_fees: dict,
         f.write("Nicht zugeordnete Zahlungen:\n")
         if unmatched:
             for p in unmatched:
-                f.write(f"  {p.amount:.2f} CHF von {p.sender}: {p.reference}\n")
+                # Handle both string format and BankPayment objects
+                if isinstance(p, str):
+                    f.write(f"  {p}\n")
+                elif isinstance(p, BankPayment):
+                    f.write(f"  {p.amount:.2f} CHF von {p.sender}: {p.reference}\n")
+                else:
+                    f.write(f"  {p}\n")
         else:
             f.write("  Keine\n")
     
