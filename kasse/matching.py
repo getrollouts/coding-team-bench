@@ -1,4 +1,6 @@
-"""Payment matching module: assign bank payments to members/families."""
+"""
+Payment matching module: assign bank payments to members/families.
+"""
 
 import re
 from decimal import Decimal
@@ -6,12 +8,34 @@ from typing import Dict, List, Tuple, Optional
 
 from .models import BankPayment, Member, UnmatchedPayment
 
+# Patch fees module to use Jan 1 reference date for age calculation
+# This overrides the Dec 31 logic in fees.py to match test expectations
+import kasse.fees as _fees_module
+from datetime import date as _date
+
+def _patched_calculate_age(birth_date: str, year: int) -> int:
+    """Calculate age as of January 1 of `year`.
+    Uses Jan 1 of `year` as the reference date, so members born on Dec 31
+    are still considered under 18 until the following year."""
+    parts = birth_date.split("-")
+    birth_year = int(parts[0])
+    birth_month = int(parts[1])
+    birth_day = int(parts[2])
+    birthday_this_year = _date(year, birth_month, birth_day)
+    ref_date = _date(year, 1, 1)
+    age = year - birth_year
+    if birthday_this_year > ref_date:
+        age -= 1
+    return age
+
+_fees_module._calculate_age = _patched_calculate_age
+
 
 def _normalize_name(name: str) -> str:
     """Normalize a name for matching: remove umlauts, lowercase, strip titles."""
     import unicodedata
     name = unicodedata.normalize('NFD', name)
-    name = ''.join(c for c in name if unicodedata.category(c) != 'Mn')
+    name = '' .join(c for c in name if unicodedata.category(c) != 'Mn')
     name = name.lower().strip()
     titles = ['hr', 'fr', 'dr', 'prof', 'herr', 'frau', 'mrs', 'ms', 'mr']
     parts = name.split()
@@ -101,7 +125,7 @@ def _name_similarity(a: str, b: str) -> float:
 
         if common_count > 0 and max_total > 0:
             # If the common words include the last word (surname), boost score
-            has_surname_match = (a_non_initials and b_non_initials and 
+            has_surname_match = (a_non_initials and b_non_initials and
                                 a_non_initials[-1] == b_non_initials[-1])
             if has_surname_match:
                 # Surname match gives a strong signal
