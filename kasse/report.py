@@ -24,17 +24,35 @@ def build_report(members, payments, matched_payments, owed, reference_year):
     - total_outstanding: sum of all owed amounts
     - income_by_category: income grouped by fee category
     """
-    from kasse.fees import compute_member_fee
+    from kasse.fees import compute_member_fee, compute_family_effective_total
+    from kasse.matching import _find_member_by_id_reference, _find_member_by_name
+    from kasse.matching import _find_family_by_name, _find_family_by_sender
+    import re
+
+    # Build family lookup
+    families = {}
+    for m in members:
+        if m.family_id:
+            if m.family_id not in families:
+                families[m.family_id] = []
+            families[m.family_id].append(m)
+
+    # Pre-compute individual fees and family totals
+    member_fees = {}
+    for member in members:
+        member_fees[member.member_id] = compute_member_fee(member, reference_year)
+
+    # Pre-compute family total individual fees
+    family_total_individuals = {}
+    for family_id, family_members in families.items():
+        total = sum(member_fees[m.member_id] for m in family_members)
+        family_total_individuals[family_id] = total
 
     unmatched_payments = []
     income_by_category = {}
     total_income = 0.0
 
     # Re-run matching logic to identify matched vs unmatched payments
-    from kasse.matching import _find_member_by_id_reference, _find_member_by_name
-    from kasse.matching import _find_family_by_name, _find_family_by_sender
-    import re
-
     for payment in payments:
         # Priority 1: M### in reference
         member = _find_member_by_id_reference(payment.reference, members)
@@ -50,20 +68,20 @@ def build_report(members, payments, matched_payments, owed, reference_year):
             if not family_id:
                 family_id = _find_family_by_sender(payment.sender, members)
 
-            if family_id:
-                family_members = [m for m in members if m.family_id == family_id]
-                if family_members:
+            if family_id and family_id in families:
+                family_members = families[family_id]
+                family_total = family_total_individuals[family_id]
+                if family_total > 0:
+                    # Allocate family payment proportionally by individual fee
                     for fm in family_members:
+                        individual_fee = member_fees[fm.member_id]
+                        share = payment.amount * individual_fee / family_total
                         category = _get_category(fm)
-                        individual_fee = compute_member_fee(fm, reference_year)
-                        from kasse.fees import compute_family_effective_total
-                        effective_total = compute_family_effective_total(family_members, reference_year)
-                        if effective_total > 0:
-                            share = payment.amount * individual_fee / effective_total
-                        else:
-                            share = 0.0
                         income_by_category[category] = income_by_category.get(category, 0.0) + share
                     total_income += payment.amount
+                else:
+                    # If family total is 0 (e.g. all honorary), mark as unmatched
+                    unmatched_payments.append(payment)
                 continue
 
         member = _find_member_by_name(payment.sender, members)

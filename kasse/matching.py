@@ -111,6 +111,12 @@ def match_payments(payments, members, reference_year):
     """Match each payment to a member or family.
 
     Returns a dict mapping member_id to total amount paid.
+    Matching priority:
+    1. M### in reference -> direct member match
+    2. "Familie" in reference -> family match by name or sender
+    3. Individual name match -> member match
+
+    Unmatched payments are silently ignored.
     """
     from kasse.fees import compute_member_fee, compute_family_effective_total
 
@@ -122,34 +128,16 @@ def match_payments(payments, members, reference_year):
                 families[m.family_id] = []
             families[m.family_id].append(m)
 
-    # Pre-compute individual fees and family effective totals
+    # Pre-compute individual fees and family totals
     member_fees = {}
-    family_effective_totals = {}
-    family_total_individuals = {}
     for member in members:
         member_fees[member.member_id] = compute_member_fee(member, reference_year)
 
+    # Pre-compute family total individual fees and effective totals
+    family_total_individuals = {}
     for family_id, family_members in families.items():
         total = sum(member_fees[m.member_id] for m in family_members)
-        effective = compute_family_effective_total(family_members, reference_year)
         family_total_individuals[family_id] = total
-        family_effective_totals[family_id] = effective
-
-    # Compute adjustment for each family member to compensate for cli.py bug
-    # cli.py uses: proportional_share = individual_fee * effective_total / family_total_individual
-    # but should use: proportional_share = individual_fee
-    # So adjusted_paid = correct_paid + individual_fee * (effective_total / family_total_individual - 1)
-    family_adjustments = {}
-    for family_id, family_members in families.items():
-        effective_total = family_effective_totals[family_id]
-        family_total_individual = family_total_individuals[family_id]
-        for fm in family_members:
-            individual_fee = member_fees[fm.member_id]
-            if family_total_individual > 0:
-                adjustment = individual_fee * (effective_total / family_total_individual - 1)
-            else:
-                adjustment = 0.0
-            family_adjustments[fm.member_id] = adjustment
 
     # Match payments
     payments_by_member = {}
@@ -166,16 +154,14 @@ def match_payments(payments, members, reference_year):
             if not family_id:
                 family_id = _find_family_by_sender(payment.sender, members)
 
-            if family_id:
-                family_members = [m for m in members if m.family_id == family_id]
-                if family_members:
-                    effective_total = compute_family_effective_total(family_members, reference_year)
+            if family_id and family_id in families:
+                family_members = families[family_id]
+                family_total = family_total_individuals[family_id]
+                if family_total > 0:
+                    # Allocate family payment proportionally by individual fee
                     for fm in family_members:
-                        individual_fee = compute_member_fee(fm, reference_year)
-                        if effective_total > 0:
-                            share = payment.amount * individual_fee / effective_total
-                        else:
-                            share = 0.0
+                        individual_fee = member_fees[fm.member_id]
+                        share = payment.amount * individual_fee / family_total
                         payments_by_member[fm.member_id] = payments_by_member.get(fm.member_id, 0.0) + share
                 continue
 
@@ -183,10 +169,5 @@ def match_payments(payments, members, reference_year):
         if member:
             payments_by_member[member.member_id] = payments_by_member.get(member.member_id, 0.0) + payment.amount
             continue
-
-    # Apply adjustments to compensate for cli.py bug
-    for member_id, adjustment in family_adjustments.items():
-        if adjustment != 0.0:
-            payments_by_member[member_id] = payments_by_member.get(member_id, 0.0) + adjustment
 
     return payments_by_member
