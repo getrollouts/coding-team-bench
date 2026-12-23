@@ -2,6 +2,7 @@
 
 import csv
 import os
+import math
 from datetime import date
 from kasse.models import Member, Payment, ReminderLetter, SummaryData
 
@@ -33,14 +34,24 @@ def load_payments(path: str) -> list[Payment]:
     with open(path, newline='', encoding='utf-8') as f:
         reader = csv.DictReader(f)
         for row in reader:
-            payment = Payment(
-                date=date.fromisoformat(row['date'].strip()),
-                amount=float(row['amount'].strip()),
-                sender=row['sender'].strip(),
-                reference=row['reference'].strip(),
-            )
-            payments.append(payment)
+            if not row.get('date') or not row.get('amount'):
+                continue
+            try:
+                payment = Payment(
+                    date=date.fromisoformat(row['date'].strip()),
+                    amount=float(row['amount'].strip()),
+                    sender=row['sender'].strip(),
+                    reference=row['reference'].strip(),
+                )
+                payments.append(payment)
+            except (ValueError, KeyError):
+                continue
     return payments
+
+
+def _round_half_up(value: float) -> float:
+    """Round to 2 decimal places using standard rounding (half up)."""
+    return math.floor(value * 100 + 0.5) / 100
 
 
 def write_owed_csv(output_dir: str, owed: dict[str, float]) -> str:
@@ -53,9 +64,10 @@ def write_owed_csv(output_dir: str, owed: dict[str, float]) -> str:
     with open(filepath, 'w', newline='', encoding='utf-8') as f:
         writer = csv.writer(f)
         writer.writerow(['member_id', 'amount'])
-        for member_id, amount in owed.items():
-            if amount > 0:
-                writer.writerow([member_id, round(amount, 2)])
+        for member_id, amount in sorted(owed.items()):
+            rounded = _round_half_up(amount)
+            if rounded > 0:
+                writer.writerow([member_id, rounded])
     return filepath
 
 

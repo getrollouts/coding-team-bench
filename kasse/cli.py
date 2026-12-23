@@ -28,15 +28,20 @@ def main(members_path: str, bank_path: str, output_dir: str) -> None:
     )
 
     # Compute owed amounts
+    # Build family member counts for distribution
+    family_member_count: dict[str, int] = {}
+    for fid, ff in family_fees.items():
+        family_member_count[fid] = len(ff.members)
+
     owed: dict[str, float] = {}
     for m in members:
         fee = member_fees[m.member_id]
         paid = individual_paid.get(m.member_id, 0.0)
+        # Add family payment share if member has a family with family payments
         if m.family_id and m.family_id in family_paid:
-            paid += family_paid[m.family_id] / len(family_fees[m.family_id].members)
+            paid += family_paid[m.family_id] / family_member_count[m.family_id]
         remaining = max(0.0, round(fee - paid, 2))
-        if remaining > 0:
-            owed[m.member_id] = remaining
+        owed[m.member_id] = remaining
 
     storage.write_owed_csv(output_dir, owed)
     storage.write_reminder_letters(output_dir, letters)
