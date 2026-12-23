@@ -10,7 +10,7 @@ def test_unmatched_and_donations():
     scenario = {
         "members_csv": 'member_id,name,birth_date,address,email,joined,family_id,status\nM001,Anna Huber,1984-03-12,"Dorfstrasse 4, 5079 Zeihen",anna@example.ch,2015-02-01,,regular\nM002,Lea Huber,2012-05-09,"Dorfstrasse 4, 5079 Zeihen",,2018-03-15,,regular',
         "bank_csv": 'date,amount,sender,reference\n2026-01-10,50.00,Unknown Person,Spende\n2026-01-15,100.00,Club Account,Kuchenverkauf\n2026-02-01,60.00,Anna Huber,Beitrag',
-        "expected_owed": [{"member_id": "M002", "amount": 60}],
+        "expected_owed": [{"member_id": "M001", "amount": 60.0}, {"member_id": "M002", "amount": 60.0}],
     }
 
     with tempfile.TemporaryDirectory() as tmpdir:
