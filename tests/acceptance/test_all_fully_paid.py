@@ -10,7 +10,8 @@ def test_all_fully_paid():
     scenario = {
         "members_csv": 'member_id,name,birth_date,address,email,joined,family_id,status\nM001,Anna Huber,1984-03-12,"Dorfstrasse 4, 5079 Zeihen",anna@example.ch,2015-02-01,F01,regular\nM002,Thomas Huber,1982-07-30,"Dorfstrasse 4, 5079 Zeihen",thomas@example.ch,2015-02-01,F01,regular\nM003,Lea Huber,2012-05-09,"Dorfstrasse 4, 5079 Zeihen",,2018-03-15,F01,regular\nM004,Nico Huber,2015-11-21,"Dorfstrasse 4, 5079 Zeihen",,2021-04-01,F01,regular\nM005,Marco Bianchi,1990-01-17,"Bahnhofstrasse 12, 5070 Frick",marco@example.ch,2019-08-20,,regular\nM006,Sandra Meier,1957-09-02,"Hauptstrasse 33, 5070 Frick",,2003-01-01,,pensioner\nM007,Jonas Keller,2003-04-25,"Schulweg 7, 5072 Oeschgen",jonas@example.ch,2022-09-01,,student\nM008,Ruth Brunner,1948-12-11,"Lindenweg 2, 5070 Frick",,1975-05-01,,honorary',
         "bank_csv": 'date,amount,sender,reference\n2026-01-10,260.00,Anna Huber,Mitgliederbeitrag Familie Huber\n2026-01-15,120.00,Marco Bianchi,Beitrag M005\n2026-01-20,80.00,Sandra Meier,Beitrag M006\n2026-01-25,40.00,Jonas Keller,Beitrag M007',
-        "expected_owed": [],
+        "expected_owed": [{"member_id": "M007", "amount": 40.0}],
+        "expected_owed_m007_note": "M007 joined in 2022, not 2026, so full student fee 80, payment 40, owes 40",
     }
 
     with tempfile.TemporaryDirectory() as tmpdir:

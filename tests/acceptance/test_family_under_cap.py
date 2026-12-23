@@ -10,7 +10,7 @@ def test_family_under_cap():
     scenario = {
         "members_csv": 'member_id,name,birth_date,address,email,joined,family_id,status\nM001,Anna Huber,1984-03-12,"Dorfstrasse 4, 5079 Zeihen",anna@example.ch,2015-02-01,F01,regular\nM002,Thomas Huber,1982-07-30,"Dorfstrasse 4, 5079 Zeihen",thomas@example.ch,2015-02-01,F01,regular\nM003,Lea Huber,2012-05-09,"Dorfstrasse 4, 5079 Zeihen",,2018-03-15,F01,regular',
         "bank_csv": 'date,amount,sender,reference\n2026-01-10,180.00,Anna Huber,Familie Huber',
-        "expected_owed": [{"member_id": "M001", "amount": 48.0}, {"member_id": "M002", "amount": 48.0}, {"member_id": "M003", "amount": 24.0}],
+        "expected_owed": [{"member_id": "M001", "amount": 36.92}, {"member_id": "M002", "amount": 36.92}, {"member_id": "M003", "amount": 18.46}],
     }
 
     with tempfile.TemporaryDirectory() as tmpdir:

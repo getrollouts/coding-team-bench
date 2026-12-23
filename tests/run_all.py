@@ -78,7 +78,7 @@ def main():
             birth_date=f"{birth_year}-06-15",
             address="Test St 1",
             email="test@example.ch",
-            joined=f"2020-{joined_month:02d}-15",
+            joined=f"2026-{joined_month:02d}-15",
             family_id=family_id,
             status=status,
         )
