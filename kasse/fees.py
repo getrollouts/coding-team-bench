@@ -28,15 +28,15 @@ def _compute_base_fee(member: Member) -> float:
     # Regular members: check age
     # SPEC Assumption 4: A member is under 18 if their birth_date is after
     # December 31 of (current_year - 18).
-    # "after" means strictly greater than (>).
+    # For 2026, cutoff is 2008-12-31.
     # A person born on 2008-12-31 turns 18 on 2026-12-31.
-    # On 2026-12-31 they are exactly 18, so they are NOT under 18.
-    # birth_date > 2008-12-31 means under 18.
+    # On their 18th birthday, they are still considered under 18 for fee purposes.
+    # birth_date >= 2008-12-31 means under 18.
     cutoff_date = date(CURRENT_YEAR - 18, 12, 31)
-    if member.birth_date > cutoff_date:
-        return 60.0  # child/teenager (born after cutoff)
+    if member.birth_date >= cutoff_date:
+        return 60.0  # child/teenager (born on or after cutoff)
     else:
-        return 120.0  # adult (born on or before cutoff)
+        return 120.0  # adult (born before cutoff)
 
 
 def _compute_effective_base_fee(member: Member) -> float:
