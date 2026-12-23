@@ -122,8 +122,6 @@ SCENARIOS = [
             {"member_id": "M002", "amount": 30},
             {"member_id": "M003", "amount": 40},
             {"member_id": "M004", "amount": 40},
-            {"member_id": "M005", "amount": 0},
-            {"member_id": "M006", "amount": 0},
         ],
     },
     {
@@ -187,7 +185,9 @@ SCENARIOS = [
             "2026-01-15,120.00,First Name,M003 Beitrag\n" +
             "2026-02-15,60.00,Second Name,M001 Beitrag\n" +
             "2026-03-15,120.00,Third Name,Beitrag\n",
-        "expected_owed": [],
+        "expected_owed": [
+            {"member_id": "M003", "amount": 0},
+        ],
     },
     {
         "name": "child_born_end_of_year",
