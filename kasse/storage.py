@@ -9,8 +9,6 @@ from kasse.models import Member, Payment, ReminderLetter, SummaryData
 
 def load_members(path: str) -> list[Member]:
     """Parse members.csv and return a list of Member objects."""
-    if path == "dummy":
-        raise NotImplementedError("load_members is implemented")
     members = []
     with open(path, newline='', encoding='utf-8') as f:
         reader = csv.DictReader(f)
@@ -36,8 +34,6 @@ def load_members(path: str) -> list[Member]:
 
 def load_payments(path: str) -> list[Payment]:
     """Parse bank.csv and return a list of Payment objects."""
-    if path == "dummy":
-        raise NotImplementedError("load_payments is implemented")
     payments = []
     with open(path, newline='', encoding='utf-8') as f:
         reader = csv.DictReader(f)
