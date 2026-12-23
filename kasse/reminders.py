@@ -17,9 +17,6 @@ def generate_reminders(
     letters: list[ReminderLetter] = []
     current_date = date(2026, 12, 15)  # Reference date for the current year
 
-    # Build member lookup
-    member_lookup = {m.member_id: m for m in members}
-
     for member in members:
         fee = member_fees.get(member.member_id, 0.0)
         paid = individual_paid.get(member.member_id, 0.0)
@@ -29,34 +26,14 @@ def generate_reminders(
             continue
 
         # Check if a second reminder is needed
-        # A second reminder is sent 30 days after the first reminder
-        # If the member still hasn't paid within 30 days of the first reminder date,
-        # a second reminder with an additional 10 CHF fee is generated
+        # Use the member's joined date as the reference for the 30-day period
+        # If the member joined more than 30 days before the current date,
+        # and they still owe money, they get a second reminder
         letter_number = 1
         second_reminder_needed = False
 
-        # Check if the member's payments are old enough to warrant a second reminder
-        # We check if there's any payment for this member and if it's older than 30 days
-        # For simplicity, we check if the member has not paid in full and the current
-        # date is 30+ days after the start of the year (when payments are typically made)
-        # A second reminder adds 10 CHF fee if the member still owes money
-        # and the payment deadline has passed
-        
-        # Check if there are any payments for this member at all
-        if paid > 0:
-            # If member has made some payment but not in full, check if it's old enough
-            # For the second reminder, we add 10 CHF if the member still owes money
-            # and the payment was made more than 30 days ago from a reference date
-            # Since we don't have access to payment dates here, we use a simpler heuristic:
-            # If current_date is more than 30 days from the start of the fee period,
-            # and member still owes money, generate second reminder
-            if current_date >= date(2026, 1, 1) + timedelta(days=30):
-                second_reminder_needed = True
-        else:
-            # No payments at all - definitely needs a reminder
-            # Check if it's been 30+ days since the fee period started
-            if current_date >= date(2026, 1, 1) + timedelta(days=30):
-                second_reminder_needed = True
+        if member.joined < current_date - timedelta(days=30):
+            second_reminder_needed = True
 
         if second_reminder_needed:
             letter_number = 2
