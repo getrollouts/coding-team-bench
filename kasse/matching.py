@@ -274,9 +274,33 @@ def match_payments(
     fee_map: dict,
 ) -> Tuple[Dict[str, Decimal], list]:
     """Match bank payments to members/families.
-    
-    Returns paid_map with actual amounts paid (not capped). The cap is applied
-    in cli.py when computing owed amounts: max(0, fee - paid).
+
+    Args:
+        payments: list of BankPayment objects.
+        members: list of Member objects.
+        fee_map: dict from calculate_fees, {member_id: owed_amount}.
+            This fee_map already contains the family cap applied (capped amounts),
+            as the cap is applied in fees.py during fee calculation. Proportional
+            distribution of family payments is based on these capped amounts.
+
+    Returns:
+        A tuple (paid_map, unmatched_payments):
+        - paid_map: dict mapping member_id (str) to total paid (Decimal).
+        - unmatched_payments: list of UnmatchedPayment objects.
+
+    Matching priority (first match wins):
+        1. Member ID in reference field (e.g. "M005").
+        2. Family payment: reference contains "Familie" (case-insensitive).
+        3. Sender name matching: fuzzy match against member name/email.
+           Handles: umlaut normalization, abbreviated names, reversed names,
+           titles (Hr., Fr., Dr.), misspellings.
+        4. Unmatched: recorded as UnmatchedPayment.
+
+    Split payments: multiple payments to the same member/family are summed.
+    Overpayments: each individual payment is capped at the remaining owed amount
+    (no refunds). The fee_map passed in already contains capped individual
+    amounts from fees.py, so proportional distribution for family payments
+    uses these capped amounts.
     """
     paid_map: Dict[str, Decimal] = {}
     unmatched_payments: list = []
@@ -298,7 +322,10 @@ def match_payments(
         if member_id and member_id in member_lookup:
             if member_id not in paid_map:
                 paid_map[member_id] = Decimal('0')
-            paid_map[member_id] += payment.amount
+            # Cap this individual payment at the owed amount
+            owed = fee_map.get(member_id, Decimal('0'))
+            paid_amount = min(payment.amount, owed)
+            paid_map[member_id] += paid_amount
             matched = True
 
         # Strategy 2: Family payment
@@ -312,9 +339,11 @@ def match_payments(
                         individual_owed = fee_map.get(mid, Decimal('0'))
                         if individual_owed > 0:
                             share = (payment.amount * individual_owed) / total_owed
+                            # Cap the share at the individual owed amount
+                            capped_share = min(share, individual_owed)
                             if mid not in paid_map:
                                 paid_map[mid] = Decimal('0')
-                            paid_map[mid] += share
+                            paid_map[mid] += capped_share
                     matched = True
 
         # Strategy 3: Sender name matching
@@ -325,7 +354,10 @@ def match_payments(
             if matched_member:
                 if matched_member not in paid_map:
                     paid_map[matched_member] = Decimal('0')
-                paid_map[matched_member] += payment.amount
+                # Cap this individual payment at the owed amount
+                owed = fee_map.get(matched_member, Decimal('0'))
+                paid_amount = min(payment.amount, owed)
+                paid_map[matched_member] += paid_amount
                 matched = True
 
         if not matched:
@@ -333,11 +365,5 @@ def match_payments(
                 payment=payment,
                 reason="No matching member or family found"
             ))
-
-    # Cap paid amounts at owed amounts (no refunds)
-    for member_id in paid_map:
-        owed = fee_map.get(member_id, Decimal('0'))
-        if paid_map[member_id] > owed:
-            paid_map[member_id] = owed
 
     return paid_map, unmatched_payments
