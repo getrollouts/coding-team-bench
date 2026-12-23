@@ -128,16 +128,16 @@ def match_payments(payments, members, reference_year):
                 families[m.family_id] = []
             families[m.family_id].append(m)
 
-    # Pre-compute individual fees and family totals
+    # Pre-compute individual fees
     member_fees = {}
     for member in members:
         member_fees[member.member_id] = compute_member_fee(member, reference_year)
 
-    # Pre-compute family total individual fees and effective totals
-    family_total_individuals = {}
+    # Pre-compute family effective totals (capped at 260)
+    family_effective_totals = {}
     for family_id, family_members in families.items():
-        total = sum(member_fees[m.member_id] for m in family_members)
-        family_total_individuals[family_id] = total
+        effective = compute_family_effective_total(family_members, reference_year)
+        family_effective_totals[family_id] = effective
 
     # Match payments
     payments_by_member = {}
@@ -156,9 +156,9 @@ def match_payments(payments, members, reference_year):
 
             if family_id and family_id in families:
                 family_members = families[family_id]
-                family_total = family_total_individuals[family_id]
+                family_total = family_effective_totals[family_id]
                 if family_total > 0:
-                    # Allocate family payment proportionally by individual fee
+                    # Allocate family payment proportionally by effective fee
                     for fm in family_members:
                         individual_fee = member_fees[fm.member_id]
                         share = payment.amount * individual_fee / family_total
