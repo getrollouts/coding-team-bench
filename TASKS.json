@@ -3,45 +3,38 @@
  "tasks": {
   "dev-a": [
    {
-    "title": "Fix family payment allocation denominator in kasse/cli.py",
-    "where": "kasse/cli.py",
-    "expected": "Use `family_effective_totals` (capped at 260) as the denominator for proportional allocation instead of `family_total_individual`.",
-    "actual": "Line 257/263 uses individual fee sum as denominator, causing under-allocation when family fees exceed 260.",
-    "hint": "See BLOCKING finding in review."
+    "title": "Fix family payment allocation denominator in kasse/matching.py",
+    "where": "kasse/matching.py",
+    "expected": "In `match_payments`, when allocating family payments, use the sum of individual member fees as the denominator, not the effective (capped) family total. The effective total is only used to cap the total family obligation, not the proportionality base for distributing a specific payment amount.",
+    "actual": "The code currently uses `family_effective_totals[family_id]` (capped at 260) as the divisor, which distorts proportional allocation.",
+    "hint": "Calculate `family_total_individuals` as the sum of individual fees and use that as the divisor for proportional allocation."
    }
   ],
   "dev-b": [
    {
-    "title": "Fix late joiner fee calculation in kasse/fees.py",
+    "title": "Fix late joiner year check in kasse/fees.py",
     "where": "kasse/fees.py",
-    "expected": "Late joiners (month > 6) must pay half the standard fee.",
-    "actual": "Unit tests for late joiners (adult, child, student, pensioner) are failing, indicating the fee calculation logic is incorrect.",
-    "hint": "Check compute_member_fee implementation against SPEC.md Section 3.1."
+    "expected": "Revert to checking `joined_date.year == reference_year` in addition to `joined_date.month > 6`.",
+    "actual": "The code checks `if joined_date.month > 6:` without checking the year. This means a member who joined in July 2020 will still get a half fee in 2026, which contradicts SPEC.md Section 3.1.",
+    "hint": "Late joining status applies to the reference year. Ensure both year and month conditions are met."
    }
   ],
   "dev-c": [
    {
-    "title": "Fix family payment allocation denominator in kasse/matching.py",
-    "where": "kasse/matching.py",
-    "expected": "Use `family_effective_totals` (capped at 260) as the denominator for proportional allocation instead of `family_total_individuals`.",
-    "actual": "Line 163/159 uses individual fee sum as denominator, causing incorrect allocation.",
-    "hint": "See BLOCKING finding in review."
-   },
-   {
     "title": "Fix family payment allocation denominator in kasse/report.py",
     "where": "kasse/report.py",
-    "expected": "Use `family_effective_totals` (capped at 260) as the denominator for proportional allocation instead of `family_total_individuals`.",
-    "actual": "Line 75/72 uses individual fee sum as denominator, leading to incorrect income calculations.",
-    "hint": "See BLOCKING finding in review."
+    "expected": "Fix the proportional allocation in `build_report` to use the sum of individual fees as the denominator.",
+    "actual": "The report also allocates family payments proportionally using `family_effective_totals` as the denominator. This will produce incorrect income categorization and unmatched payment calculations.",
+    "hint": "Calculate `family_total_individuals` as the sum of individual fees and use that as the divisor for proportional allocation."
    }
   ],
   "tester": [
    {
-    "title": "Correct test expectation for M003 in test_no_payments_any_owe",
+    "title": "Fix expected value for M003 in test_no_payments_any_owe",
     "where": "tests/acceptance/test_no_payments_any_owe.py",
-    "expected": "M003 is a late joiner (joined September), so fee is 40 CHF. Expected owed should be 40.0.",
-    "actual": "Test expects 80.0, which contradicts SPEC.md Section 3.1.",
-    "hint": "See BLOCKING finding in review."
+    "expected": "Change expected_owed for M003 back to 80.0.",
+    "actual": "The test expects 40. However, Jonas Keller (M003) joined in 2022. The reference year is 2026. He is not a late joiner in 2026. He should pay the full student fee of 80.",
+    "hint": "The test was changed to match buggy code. The correct behavior per SPEC (if year check is enforced) is 80."
    }
   ]
  }
