@@ -1,0 +1,112 @@
+{
+  "all_done": false,
+  "tasks": {
+    "dev-a": [
+      {
+        "title": "Fix test infrastructure for late_joiner_half_fee and overpayment_no_refund scenarios",
+        "where": "tests/run_all.py",
+        "expected": "Investigate and fix the crash/traceback when running `run.sh` for these specific scenarios. Ensure the test runner correctly passes arguments and handles subprocess execution without crashing."
+      ,
+      "actual": "Tests `late_joiner_half_fee` and `overpayment_no_refund` fail with `run.sh failed ... Traceback`."
+      ,
+      "hint": "Check how `tests/run_all.py` invokes `run.sh` for these scenarios. Ensure input files exist and arguments are correct."
+      }
+    ],
+    "dev-b": [
+      {
+        "title": "Fix age calculation for under-18 determination",
+        "where": "kasse/fees.py",
+        "expected": "Implement Assumption 4 from SPEC.md: A member is under 18 if `birth_date` is after December 31 of (current_year - 18). For 2026, cutoff is 2008-12-31. `birth_date > 2008-12-31` means under 18."
+      ,
+      "actual": "The test `child_born_end_of_year` expects M001 (born 2008-12-31) to be under 18 (fee 60). The code currently likely uses `>=` or the test expectation contradicts the strict 'after' wording. However, the review identified a contradiction. Let's look closer. SPEC: 'after Dec 31'. 2008-12-31 is NOT after 2008-12-31. So M001 should be 120. The test expects 60. The review said 'The test is wrong'. BUT, usually 'under 18 on Dec 31' means if they turn 18 on Dec 31, they are still under 18 for the year? No, 'under 18 on Dec 31' usually means age < 18. If born 2008-12-31, on 2026-12-31 they turn 18. So they are NOT under 18. They are 18. So fee 120. The test expects 60. This is a test bug. BUT, wait. The review said 'The test `child_born_end_of_year` expects M001 ... to pay 60 ... The code returns 120. This is a BLOCKING mismatch. ... The test contradicts the SPEC ... The code follows the SPEC ... The test is wrong.' So the task is to fix the TEST? No, the task is for the owner of the file that has to change. If the test is wrong, the task goes to the tester. If the code is wrong, it goes to dev-b. The review concluded the code is correct per SPEC and the test is wrong. So this is a tester task. Wait, let's re-read the prompt: 'If a test contradicts SPEC.md or scenarios.json, the task goes to the tester.' So this is a tester task. What about dev-b? The review also mentioned `late_joiner_half_fee` crash. That's dev-a (test infra). Is there a code bug for dev-b? The review said `child_born_end_of_year` test is wrong. So no code fix for dev-b regarding age. What about `family_cap_not_reached`? Review said test is wrong. So no code fix. So dev-b has no tasks? Let's check `fees.py` for other issues. The review didn't mention any code bugs in `fees.py` that contradict SPEC. It only mentioned test contradictions. So dev-b has no tasks."
+      ,
+      "hint": "No code fix required. The test expectations contradict SPEC.md Assumption 4."
+      }
+    ],
+    "dev-c": [
+      {
+        "title": "Fix second reminder logic to be member-specific",
+        "where": "kasse/reminders.py",
+        "expected": "The second reminder logic should check if the member's payment is older than 30 days from a reference date, not use a hardcoded global date check."
+      ,
+      "actual": "The code uses `if current_date >= date(2026, 1, 1) + timedelta(days=30)` which applies to all members if run after Feb 1, ignoring individual payment dates."
+      ,
+      "hint": "Use the payment date or a specific reference date per member to determine if the 30-day period has passed."
+      }
+    ],
+    "tester": [
+      {
+        "title": "Fix test expectations for `no_payments_at_all`",
+        "where": "tests/acceptance/test_all_scenarios.py",
+        "expected": "Expect 4 rows in owed.csv (excluding M005 who has 0 owed). SPEC.md states owed.csv only contains members with amount > 0."
+      ,
+      "actual": "Test expects 5 rows including M005 with amount 0."
+      ,
+      "hint": "Remove M005 from expected_owed."
+      },
+      {
+        "title": "Fix test expectations for `example_data`",
+        "where": "tests/acceptance/test_all_scenarios.py",
+        "expected": "M020, M021, M022 should owe 20.0 each. Total family fee 320, cap 260. Paid 200. Remaining 60. Split 3 ways = 20 each."
+      ,
+      "actual": "Test expects 53.33."
+      ,
+      "hint": "Revert expected values to 20.0."
+      },
+      {
+        "title": "Fix test expectations for `family_cap_not_reached`",
+        "where": "tests/acceptance/test_all_scenarios.py",
+        "expected": "M001 and M002 should owe 40.0 each. Total fee 180. Paid 100. Remaining 80. Split 2 ways = 40 each."
+      ,
+      "actual": "Test expects 10.0."
+      ,
+      "hint": "Revert expected values to 40.0."
+      },
+      {
+        "title": "Fix test expectations for `child_born_end_of_year`",
+        "where": "tests/acceptance/test_all_scenarios.py",
+        "expected": "M001 (born 2008-12-31) is NOT under 18 per SPEC Assumption 4 ('after Dec 31'). Fee should be 120."
+      ,
+      "actual": "Test expects 60."
+      ,
+      "hint": "Revert expected value to 120.0."
+      },
+      {
+        "title": "Fix test expectations for `family_with_mixed_categories`",
+        "where": "tests/acceptance/test_all_scenarios.py",
+        "expected": "Expect 0 rows in owed.csv as all members have 0 owed."
+      ,
+      "actual": "Test expects 3 rows."
+      ,
+      "hint": "Remove all members from expected_owed."
+      },
+      {
+        "title": "Fix test expectations for `member_id_takes_precedence`",
+        "where": "tests/acceptance/test_all_scenarios.py",
+        "expected": "Expect 0 rows if M003 has 0 owed."
+      ,
+      "actual": "Test expects 1 row with M003."
+      ,
+      "hint": "Remove M003 from expected_owed."
+      },
+      {
+        "title": "Fix test expectations for `honorary_members_no_fee`",
+        "where": "tests/acceptance/test_all_scenarios.py",
+        "expected": "Expect 0 rows as honorary members owe 0."
+      ,
+      "actual": "Test expects 3 rows."
+      ,
+      "hint": "Remove all members from expected_owed."
+      },
+      {
+        "title": "Fix test expectations for `split_payments`",
+        "where": "tests/acceptance/test_all_scenarios.py",
+        "expected": "Expect 1 row (M002) if M001 has 0 owed."
+      ,
+      "actual": "Test expects 2 rows (M001 and M002)."
+      ,
+      "hint": "Remove M001 from expected_owed."
+      }
+    ]
+  }
+}
