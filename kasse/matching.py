@@ -95,7 +95,7 @@ def match_payments(payments: List[Payment], members: List[Member]) -> List[Match
         # 3. Sender name matching
         sender = payment.sender
         sender_norm = normalize_name(sender)
-        
+
         # Try exact match (both orders)
         for m in members:
             m_norm = normalize_name(m.name)
