@@ -1,6 +1,4 @@
-"""
-Fee calculation module: determine how much each member owes.
-"""
+"""Fee calculation module: determine how much each member owes."""
 
 from datetime import date
 from decimal import Decimal
@@ -10,16 +8,16 @@ from .models import Member
 
 
 def _calculate_age(birth_date: str, year: int) -> int:
-    """Calculate age as of January 1 of `year`.
-    Uses Jan 1 of `year` as the reference date, effectively calculating
-    age as of the start of the year.
+    """Calculate age as of December 31 of `year`.
+    Uses Dec 31 of `year` as the reference date, effectively calculating
+    age as of the end of the year.
     """
     parts = birth_date.split("-")
     birth_year = int(parts[0])
     birth_month = int(parts[1])
     birth_day = int(parts[2])
     birthday_this_year = date(year, birth_month, birth_day)
-    ref_date = date(year, 1, 1)
+    ref_date = date(year, 12, 31)
     age = year - birth_year
     if birthday_this_year > ref_date:
         age -= 1
