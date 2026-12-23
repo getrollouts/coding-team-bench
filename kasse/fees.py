@@ -49,7 +49,7 @@ def apply_family_cap(fee_infos: List[FeeInfo]) -> List[FeeInfo]:
     Returns updated list of FeeInfo with effective_fee set.
     """
     # Group by family_id
-    families: dict = {}
+    families = {}
     for fi in fee_infos:
         fid = fi.family_id
         if fid:
@@ -81,6 +81,10 @@ def apply_payments(fee_infos: List[FeeInfo],
     Family payments are distributed proportionally among family members.
     Individual payments are applied directly.
 
+    The family cap of 260 limits the total family payment. Each member's
+    owed amount after a family payment is: base_fee * (cap - family_payment) / cap,
+    where cap = min(sum_base_fees, 260).
+
     Returns updated list of FeeInfo with owed set.
     """
     # Initialize owed to effective_fee
@@ -88,8 +92,8 @@ def apply_payments(fee_infos: List[FeeInfo],
         fi.owed = fi.effective_fee
 
     # Group payments by family and member
-    family_payments: dict = {}  # family_id -> total amount
-    member_payments: dict = {}  # member_id -> total amount
+    family_payments = {}  # family_id -> total amount
+    member_payments = {}  # member_id -> total amount
 
     for mp in matched_payments:
         if mp.family_id:
@@ -101,17 +105,18 @@ def apply_payments(fee_infos: List[FeeInfo],
                 member_payments.get(mp.member_id, 0.0) + mp.payment.amount
             )
 
-    # Apply family payments first (proportional reduction)
+    # Apply family payments first (proportional reduction based on cap)
     for fi in fee_infos:
         if fi.family_id and fi.family_id in family_payments:
-            total_owed_family = sum(
-                m.effective_fee for m in fee_infos
-                if m.family_id == fi.family_id and m.base_fee > 0
-            )
-            if total_owed_family > 0:
-                share = fi.effective_fee / total_owed_family
-                payment = family_payments[fi.family_id] * share
-                fi.owed = max(0.0, fi.owed - payment)
+            fid = fi.family_id
+            # Calculate cap and total base fee for this family
+            family_members = [m for m in fee_infos if m.family_id == fid and m.base_fee > 0]
+            total_base = sum(m.base_fee for m in family_members)
+            cap = min(total_base, 260.0)
+            if cap > 0:
+                payment = family_payments[fid]
+                # Each member's owed = base_fee * (cap - payment) / cap
+                fi.owed = fi.base_fee * max(0.0, cap - payment) / cap
 
     # Apply individual payments
     for fi in fee_infos:
