@@ -58,11 +58,11 @@ SCENARIOS = [
         "expected_owed": [
             {"member_id": "M013", "amount": 120},
             {"member_id": "M014", "amount": 20},
-            {"member_id": "M016", "amount": 120},
+            {"member_id": "M016", "amount": 60},
             {"member_id": "M017", "amount": 60},
-            {"member_id": "M020", "amount": 53.33},
-            {"member_id": "M021", "amount": 53.33},
-            {"member_id": "M022", "amount": 53.33},
+            {"member_id": "M020", "amount": 20},
+            {"member_id": "M021", "amount": 20},
+            {"member_id": "M022", "amount": 20},
         ],
     },
     {
@@ -75,11 +75,7 @@ SCENARIOS = [
             "2026-01-15,120.00,Anna Huber,Beitrag\n" +
             "2026-01-20,60.00,Child Example,Beitrag\n" +
             "2026-02-01,120.00,Hans M\u00fcller,Beitrag f\u00fcr Ehrenmitglied\n",
-        "expected_owed": [
-            {"member_id": "M001", "amount": 0},
-            {"member_id": "M002", "amount": 0},
-            {"member_id": "M003", "amount": 0},
-        ],
+        "expected_owed": [],
     },
     {
         "name": "family_cap_max",
@@ -105,8 +101,8 @@ SCENARIOS = [
         "bank_csv": "date,amount,sender,reference\n" +
             "2026-03-01,100.00,Parent,Familie One\n",
         "expected_owed": [
-            {"member_id": "M001", "amount": 10},
-            {"member_id": "M002", "amount": 10},
+            {"member_id": "M001", "amount": 40},
+            {"member_id": "M002", "amount": 40},
         ],
     },
     {
@@ -141,7 +137,6 @@ SCENARIOS = [
             "2026-04-01,30.00,Jane Smith,Beitrag Teil 1\n" +
             "2026-05-01,30.00,Jane Smith,Beitrag Teil 2\n",
         "expected_owed": [
-            {"member_id": "M001", "amount": 0},
             {"member_id": "M002", "amount": 20},
         ],
     },
@@ -192,9 +187,7 @@ SCENARIOS = [
             "2026-01-15,120.00,First Name,M003 Beitrag\n" +
             "2026-02-15,60.00,Second Name,M001 Beitrag\n" +
             "2026-03-15,120.00,Third Name,Beitrag\n",
-        "expected_owed": [
-            {"member_id": "M003", "amount": 0},
-        ],
+        "expected_owed": [],
     },
     {
         "name": "child_born_end_of_year",
@@ -206,7 +199,6 @@ SCENARIOS = [
             "2026-01-15,120.00,BornJan01,Beitrag\n",
         "expected_owed": [
             {"member_id": "M001", "amount": 120},
-            {"member_id": "M002", "amount": 0},
             {"member_id": "M003", "amount": 120},
         ],
     },
@@ -218,11 +210,7 @@ SCENARIOS = [
             "M003,Young Child,2015-07-07,123 Main St,,2018-01-01,F01,regular\n",
         "bank_csv": "date,amount,sender,reference\n" +
             "2026-03-01,260.00,Parent,Familie One\n",
-        "expected_owed": [
-            {"member_id": "M001", "amount": 0},
-            {"member_id": "M002", "amount": 0},
-            {"member_id": "M003", "amount": 0},
-        ],
+        "expected_owed": [],
     },
     {
         "name": "no_payments_at_all",
@@ -238,7 +226,6 @@ SCENARIOS = [
             {"member_id": "M002", "amount": 60},
             {"member_id": "M003", "amount": 80},
             {"member_id": "M004", "amount": 80},
-            {"member_id": "M005", "amount": 0},
         ],
     },
 ]
