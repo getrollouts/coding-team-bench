@@ -1,44 +1,28 @@
 {
  "findings": [
   {
-   "owner": "tester",
-   "file": "tests/acceptance/test_no_payments_any_owe.py",
-   "function": "test_no_payments_any_owe",
-   "severity": "BLOCKING",
-   "problem": "SyntaxError in test file due to unescaped quotes in the members_csv string literal. The string contains double quotes inside the value for the address field (e.g., \"Dorfstrasse 4, 5079 Zeihen\") but the string itself is delimited by double quotes without proper escaping or using single quotes for the outer string. This causes the Python interpreter to fail before the test can even run.",
-   "fix": "Escape the inner double quotes with backslashes (e.g., \\\"Dorfstrasse 4, 5079 Zeihen\\\") or use single quotes for the outer string delimiter if the content doesn't contain single quotes."
-  },
-  {
    "owner": "dev-b",
    "file": "kasse/fees.py",
    "function": "compute_member_fee",
    "severity": "BLOCKING",
-   "problem": "Late joining rule is incorrectly restricted to the reference year. The code checks `if joined_date.year == reference_year and joined_date.month > 6`. According to SPEC.md Section 3.1, members who join after the end of June pay half the standard fee. It does not specify that the join year must match the reference year. A member who joined in July 2025 (before the reference year 2026) should still pay half fee for 2026 if they are still a member. The current code charges them full fee.",
-   "fix": "Remove the `joined_date.year == reference_year` check. The condition should only be `if joined_date.month > 6:`."
+   "problem": "Late joiner check ignores reference year. The code now checks `joined_date.month > 6` without verifying `joined_date.year == reference_year`. This causes members who joined late in a previous year to incorrectly receive a half fee in the current reference year. SPEC.md Section 3.1 states the half fee applies to members joining after June in the reference year.",
+   "fix": "Revert the condition to `if joined_date.year == reference_year and joined_date.month > 6:`."
+  },
+  {
+   "owner": "dev-c",
+   "file": "tests/acceptance/test_no_payments_any_owe.py",
+   "function": "test_no_payments_any_owe",
+   "severity": "BLOCKING",
+   "problem": "Test expected value contradicts SPEC.md. The test expects M003 (Jonas Keller, student, joined 2022-09-01) to owe 40.0. However, M003 joined in September (month 9 > 6) of 2022, not the reference year 2026. According to SPEC.md Section 3.1, the half-fee rule only applies if the join date is in the reference year. M003 should pay the full student fee of 80.0. The test expectation is wrong.",
+   "fix": "Change the expected amount for M003 from 40.0 to 80.0 in the test scenario."
   },
   {
    "owner": "dev-c",
    "file": "kasse/matching.py",
    "function": "match_payments",
-   "severity": "BLOCKING",
-   "problem": "Family payment allocation uses sum of individual fees instead of effective family total. The code calculates `family_total_individuals = sum(member_fees[fm.member_id] for fm in family_members)` and uses this as the denominator. SPEC.md Section 2.3 and Section 6 state that family payments are allocated proportionally based on individual fees relative to the *effective* family total (which is capped at 260). Using the uncapped sum distorts the proportional allocation when the family cap is active.",
-   "fix": "Calculate the effective family total (capped at 260) as the denominator for proportional allocation, consistent with `compute_family_effective_total`."
-  },
-  {
-   "owner": "dev-c",
-   "file": "kasse/report.py",
-   "function": "build_report",
-   "severity": "BLOCKING",
-   "problem": "Family payment allocation in report uses sum of individual fees instead of effective family total. Same issue as in matching.py. The report generation logic for `income_by_category` allocates family payments based on the sum of individual fees, ignoring the family cap. This leads to incorrect income categorization when the family cap applies.",
-   "fix": "Use the effective family total (capped at 260) as the denominator for proportional allocation in the report generation."
-  },
-  {
-   "owner": "tester",
-   "file": "tests/acceptance/test_no_payments_any_owe.py",
-   "function": "test_no_payments_any_owe",
-   "severity": "BLOCKING",
-   "problem": "Test expected values contradict SPEC.md due to the late-joining bug in fees.py. The test expects M003 (Jonas Keller, student, joined 2022-09-01) to owe 80. However, since Jonas joined in September (month > 6), SPEC.md Section 3.1 dictates he pays half the student fee (80 / 2 = 40). The test expectation of 80 is correct for a full fee, but incorrect for a late joiner. Note: The test file also has the syntax error mentioned in finding 1.",
-   "fix": "Update the expected amount for M003 to 40.0 in the test case."
+   "severity": "MINOR",
+   "problem": "Proportional allocation uses capped family total as denominator. The code uses `family_effective_totals[family_id]` (capped at 260) as the denominator for proportional allocation. While SPEC.md Section 2.3 says allocation is proportional to individual fees, using the capped total as the denominator changes the proportion if the uncapped sum is higher. Specifically, `share = payment.amount * individual_fee / capped_total`. If the family pays the full cap (260), the sum of shares equals 260. However, if the family pays less than the cap, the proportions are still based on individual fees relative to the capped total, which might not reflect the 'proportional by individual fee' intent if the cap wasn't hit. More critically, if the family total is *under* the cap, `family_effective_totals` equals the sum, so it works. If *over*, it uses the cap. The logic `share = payment.amount * individual_fee / family_total` where `family_total` is the capped effective total is consistent with distributing the *actual payment* proportionally to the *effective obligation*. However, if the payment is less than the cap, the denominator should arguably be the uncapped sum to maintain true proportionality of the *fee*, or the cap only applies to the *total owed*. The current implementation effectively reduces the denominator for over-cap families, inflating the share per CHF if the payment is small? No, `share = payment * (fee / capped)`. If uncapped is 300, capped 260. Fee 120. Share = P * 120/260. True proportion of fee is 120/300. 120/260 > 120/300. So members pay more relative to their fee share if the cap is active but payment is low? Actually, the spec says ",
+   "fix": "Review the allocation logic in `match_payments` and `report.py` to ensure the denominator matches the intent of 'proportional to individual fees'. If the cap is a limit on *owed*, the allocation should likely use the uncapped sum as the denominator for proportionality, and the cap applied to the final owed calculation, or the denominator should be the uncapped sum to ensure true proportionality."
   }
  ]
 }
