@@ -1,0 +1,90 @@
+{
+ "all_done": false,
+ "tasks": {
+  "dev-a": [
+   {
+    "title": "Fix storage test failure",
+    "where": "tests/acceptance/",
+    "expected": "test_storage fails with FileNotFoundError for 'dummy'. Ensure test fixtures or mock data are correctly set up or the test is adjusted to match the actual file structure.",
+    "actual": "Test expects a file 'dummy' that does not exist.",
+    "hint": "Check if 'dummy' is a placeholder for a test input file that needs to be created or if the test logic is flawed."
+   }
+  ],
+  "dev-b": [
+   {
+    "title": "Fix age cutoff logic in _compute_base_fee",
+    "where": "kasse/fees.py",
+    "expected": "A member born on 2008-12-31 is 18 on 2026-12-31, so they are NOT under 18. They should pay adult fee (120 CHF).",
+    "actual": "Code uses `>=` which treats 2008-12-31 as under 18 (60 CHF).",
+    "hint": "Change `if member.birth_date >= cutoff_date:` to `if member.birth_date > cutoff_date:`."
+   },
+   {
+    "title": "Fix late joiner discount application order",
+    "where": "kasse/fees.py",
+    "expected": "Late joiner discount (half fee) must be applied to individual base fees BEFORE summing for the family cap.",
+    "actual": "Code applies cap first, then divides, then applies discount. This is incorrect.",
+    "hint": "Calculate effective base fee (with late joiner discount if applicable) for each member, then sum these effective fees for the family cap calculation."
+   },
+   {
+    "title": "Fix honorary member handling in family fees",
+    "where": "kasse/fees.py",
+    "expected": "Honorary members pay 0. Their base fee is 0. They should not contribute to the family cap sum, but if they are in a family, the remaining debt is distributed among non-honorary members? Or all members? SPEC says 'distributed equally among family members'. If an honorary member is in the family, do they get a share of the debt (which is 0) or is the debt redistributed? SPEC: 'Honorary members pay 0'. 'Family fees are distributed equally among family members'. If M001 (Honorary) is in F01, and F01 owes 260, and there are 2 members. Does M001 owe 130 (but then set to 0)? Or does M002 owe 260? The review suggests the current code distributes debt among all, then sets honorary to 0, effectively shifting debt. This is likely correct per 'distributed equally'. However, if the test `honorary_members_no_fee` fails (Expected 3 rows, got 0), it implies honorary members are NOT in the owed list (correct) but maybe the amounts for others are wrong? Or maybe the test expects honorary members to be excluded from the family group entirely for cap calculation? No, they are in the family. The test failure `honorary_members_no_fee` got 0 rows. This means NO ONE owed money. This implies the family paid enough or the calculation is wrong. If honorary members are included in the 'equal distribution' denominator, the non-honorary members pay more. If the test expects them to pay less, the logic is wrong. Given the test got 0 rows, it's likely the family cap was reached or payments covered it. The specific issue is likely that the honorary member's 0 fee is not reducing the family cap correctly or the distribution is wrong. Let's assume the 'shift debt' logic is correct and the test failure is due to other reasons or the test expectation is that honorary members are ignored in the family count for distribution? SPEC: 'distributed equally among family members'. It doesn't say 'paying family members'. So including honorary in the count is correct. The test failure might be due to the late joiner or age bug. Fix the age and late joiner bugs first, then re-evaluate.",
+    "actual": "Honorary members are included in the family group for debt distribution, which shifts debt to others. This is likely correct, but the test `honorary_members_no_fee` failed. Re-evaluate after fixing age and late joiner bugs.",
+    "hint": "Ensure honorary members are included in the family member count for equal distribution of remaining family debt, but their final owed amount is 0."
+   }
+  ],
+  "dev-c": [
+   {
+    "title": "Fix family matching for 'Rest Familie' in _try_match_family_by_name",
+    "where": "kasse/matching.py",
+    "expected": "Payment with reference 'Rest Familie' should match the family if no specific name is given, or the test expectation is wrong. The test `example_data` expects 'Sabine Zimmermann' payment (ref 'Rest Familie') to contribute to family F03 balance.",
+    "actual": "Code requires 'Familie' followed by a name. 'Rest Familie' has no name after 'Familie', so it fails to match F03.",
+    "hint": "Update `_try_match_family_by_name` to handle cases where 'Familie' is present but no specific name is given, potentially matching the only family or requiring a stricter interpretation of SPEC. However, SPEC says 'Familie' followed by a family name. 'Rest Familie' is ambiguous. The test expectation contradicts SPEC. Report as Test Contradiction."
+   },
+   {
+    "title": "Fix fuzzy matching for single-letter first names",
+    "where": "kasse/matching.py",
+    "expected": "'Max M.' should match 'Max Mustermann'.",
+    "actual": "Code fails to match single-letter first names (e.g., 'M.') with full first names (e.g., 'Max').",
+    "hint": "Improve `_find_member_by_fuzzy_name` to handle single-letter first names via substring or prefix logic."
+   },
+   {
+    "title": "Fix member ID matching robustness",
+    "where": "kasse/matching.py",
+    "expected": "Member ID 'M01' should not match 'M010'.",
+    "actual": "Code uses `re.search` without word boundaries, causing partial matches.",
+    "hint": "Change `re.search(pattern, reference)` to `re.search(r'\b' + pattern + r'\b', reference)`."
+   },
+   {
+    "title": "Implement second reminder fee",
+    "where": "kasse/reminders.py",
+    "expected": "Second reminder adds 10 CHF fee if applicable.",
+    "actual": "Code only generates first reminder and does not add 10 CHF fee.",
+    "hint": "Implement logic to check if a second reminder is needed (e.g., based on payment date vs current date) and add 10 CHF to `amount_owed` if so. Generate a second letter if applicable."
+   },
+   {
+    "title": "Fix family matching test failure in example_data",
+    "where": "tests/acceptance/",
+    "expected": "Test `example_data` expects 7 rows. Got 6. M021 should owe 20, M020 20, M022 20.",
+    "actual": "Family matching logic fails to match 'Rest Familie' to F03, leading to incorrect owed amounts.",
+    "hint": "This is likely fixed by fixing the family matching logic in matching.py. If the test expectation is correct per SPEC, update matching.py. If SPEC is ambiguous, update test."
+   }
+  ],
+  "tester": [
+   {
+    "title": "Fix test_child_born_end_of_year expectation",
+    "where": "tests/acceptance/",
+    "expected": "SPEC.md Assumption 4: 'A member is under 18 if their birth_date is after December 31 of (current_year - 18)'. Born 2008-12-31 is NOT after 2008-12-31. So M001 is 18, not under 18. Should pay 120 CHF.",
+    "actual": "Test expects M001 to pay 60 CHF (child).",
+    "hint": "Update test expectation to 120 CHF or clarify SPEC. Given SPEC is ground truth, update test."
+   },
+   {
+    "title": "Fix test_example_data family payment expectation",
+    "where": "tests/acceptance/",
+    "expected": "SPEC.md: 'Familie' followed by a family name. 'Rest Familie' has no name. Should not match family. Test expects it to match.",
+    "actual": "Test expects 'Rest Familie' to match F03.",
+    "hint": "Update test expectation to not match F03, or update SPEC to allow 'Familie' without name. Given SPEC is ground truth, update test."
+   }
+  ]
+ }
+}
