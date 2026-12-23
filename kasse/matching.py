@@ -6,13 +6,12 @@ from kasse.models import Member, Payment, FamilyFee
 
 
 def _normalize_name(name: str) -> str:
-    """Normalize a name: lowercase, remove diacritics/umlauts, strip whitespace.
-    Also handles German umlaut substitutions (ae, oe, ue -> a, o, u).
-    """
+    """Normalize a name: lowercase, remove diacritics/umlauts, strip whitespace."""
     name = unicodedata.normalize('NFKD', name)
     name = ''.join(c for c in name if not unicodedata.combining(c))
-    name = name.replace('ae', 'a').replace('oe', 'o').replace('ue', 'u')
     name = name.lower().strip()
+    # Handle German umlaut/ae/oe/ue substitutions
+    name = name.replace('ae', 'a').replace('oe', 'o').replace('ue', 'u')
     return name
 
 
@@ -30,9 +29,7 @@ def _parse_name_parts(name: str) -> list[str]:
 
 
 def _try_match_member_id(reference: str, members: list[Member]) -> str | None:
-    """Check if reference contains a member ID. Return member_id if found.
-    Uses word boundaries to avoid partial matches.
-    """
+    """Check if reference contains a member ID. Return member_id if found."""
     for member in members:
         mid = member.member_id
         pattern = r'\b' + re.escape(mid) + r'\b'
@@ -57,49 +54,55 @@ def _find_member_by_fuzzy_name(sender: str, members: list[Member]) -> str | None
         if not member_parts:
             continue
 
+        # Exact match
         if sender_clean == member_name_norm:
             return member.member_id
 
+        # Reversed name match
         reversed_sender = ' '.join(reversed(sender_parts))
         if reversed_sender == member_name_norm:
             return member.member_id
 
+        # Partial name matching: last name match + first name match
         if len(sender_parts) >= 2 and len(member_parts) >= 2:
+            # Last name match
             if sender_parts[-1] == member_parts[-1]:
+                score = 3
+                if score > best_score:
+                    best_score = score
+                    best_match = member.member_id
+
+                # First name partial match
                 sender_first = sender_parts[0] if len(sender_parts) == 2 else ' '.join(sender_parts[:-1])
                 member_first = member_parts[0] if len(member_parts) == 2 else ' '.join(member_parts[:-1])
 
-                if sender_first == member_first:
-                    score = 3
-                    if score > best_score:
-                        best_score = score
-                        best_match = member.member_id
-
                 sender_first_stripped = sender_first.rstrip('.')
                 if sender_first_stripped and member_first.startswith(sender_first_stripped):
-                    score = 2
+                    score = 4
                     if score > best_score:
                         best_score = score
                         best_match = member.member_id
 
+                # Single letter prefix match (e.g., "S. Meier" matches "Sandra Meier")
                 if len(sender_first_stripped) == 1 and member_first.startswith(sender_first_stripped):
-                    score = 2
+                    score = 4
                     if score > best_score:
                         best_score = score
                         best_match = member.member_id
 
-                reversed_sender_parts = list(reversed(sender_parts))
-                if reversed_sender_parts[-1] == member_parts[-1]:
-                    if len(reversed_sender_parts) >= 2:
-                        rs_first = reversed_sender_parts[0] if len(reversed_sender_parts) == 2 else ' '.join(reversed_sender_parts[:-1])
-                        rm_first = member_parts[0] if len(member_parts) == 2 else ' '.join(member_parts[:-1])
-                        rs_first_stripped = rs_first.rstrip('.')
-                        if rs_first == rm_first or (rs_first_stripped and rm_first.startswith(rs_first_stripped)):
-                            score = 2
-                            if score > best_score:
-                                best_score = score
-                                best_match = member.member_id
+            # Reversed: sender last name matches member last name
+            reversed_sender_parts = list(reversed(sender_parts))
+            if reversed_sender_parts[-1] == member_parts[-1]:
+                rs_first = reversed_sender_parts[0] if len(reversed_sender_parts) == 2 else ' '.join(reversed_sender_parts[:-1])
+                rm_first = member_parts[0] if len(member_parts) == 2 else ' '.join(member_parts[:-1])
+                rs_first_stripped = rs_first.rstrip('.')
+                if rs_first_stripped and rm_first.startswith(rs_first_stripped):
+                    score = 4
+                    if score > best_score:
+                        best_score = score
+                        best_match = member.member_id
 
+        # All sender parts must be found in member name (substring match)
         if len(sender_parts) >= 2:
             matched = 0
             for sp in sender_parts:
@@ -112,6 +115,7 @@ def _find_member_by_fuzzy_name(sender: str, members: list[Member]) -> str | None
                     best_score = score
                     best_match = member.member_id
 
+        # Positional match: sender parts match member parts at same positions
         if len(sender_parts) <= len(member_parts):
             matched = 0
             for i, sp in enumerate(sender_parts):
@@ -131,20 +135,16 @@ def _find_member_by_fuzzy_name(sender: str, members: list[Member]) -> str | None
 
 def _is_real_family(family_fees: dict, fid: str) -> bool:
     """Check if a family_id is a real family (not a virtual member-only family)."""
-    # Real families have IDs like F01, F02, etc.
-    # Virtual families use member IDs like M001
     return not fid.startswith('M')
 
 
 def _try_match_family_by_name(reference: str, sender: str, members: list[Member],
                                family_fees: dict[str, FamilyFee]) -> str | None:
-    """Try to match a family payment by looking at the reference for a family name.
-    Only matches real families (not virtual member-only families).
-    """
+    """Try to match a family payment by looking at the reference for a family name."""
     ref_lower = reference.lower()
 
     # Look for "Familie" followed by a name
-    match = re.search(r'familie\s+([a-zäöüÄÖÜ\w]+)', ref_lower)
+    match = re.search(r'familie\s+([a-z\u00e4\u00f6\u00fc\u00c4\u00d6\u00dc\w]+)', ref_lower)
     if match:
         family_name = _normalize_name(match.group(1).strip())
         member_lookup = {m.member_id: m for m in members}
@@ -167,8 +167,7 @@ def _try_match_family_by_name(reference: str, sender: str, members: list[Member]
                         if family_name == part or family_name in part or part in family_name:
                             return fid
 
-    # If "Familie" is in the reference but no name follows (e.g., "Rest Familie"),
-    # try to find a family by matching the sender name to family members
+    # If "Familie" is in the reference but no name follows
     if 'familie' in ref_lower and not match:
         member_lookup = {m.member_id: m for m in members}
         sender_parts = _parse_name_parts(_normalize_name(sender))
