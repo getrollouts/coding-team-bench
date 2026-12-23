@@ -70,15 +70,13 @@ def build_report(members, payments, matched_payments, owed, reference_year):
 
             if family_id and family_id in families:
                 family_members = families[family_id]
-                # Use sum of individual fees as the denominator for proportional allocation
-                family_total_individuals = sum(
-                    member_fees[fm.member_id] for fm in family_members
-                )
-                if family_total_individuals > 0:
-                    # Allocate family payment proportionally by individual fee
+                # Use effective family total (capped at 260) as the denominator for proportional allocation
+                family_total = family_effective_totals[family_id]
+                if family_total > 0:
+                    # Allocate family payment proportionally by individual fee relative to effective total
                     for fm in family_members:
                         individual_fee = member_fees[fm.member_id]
-                        share = payment.amount * individual_fee / family_total_individuals
+                        share = payment.amount * individual_fee / family_total
                         category = _get_category(fm)
                         income_by_category[category] = income_by_category.get(category, 0.0) + share
                     total_income += payment.amount
