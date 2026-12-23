@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run all tests: tests/test_interfaces.py and every test in tests/acceptance/.
+"""Run all tests: tests/test_interfaces.py, tests/test_unit.py and every test in tests/acceptance/.
 
 Prints one line per test (PASS or FAIL with the reason).
 Prints as its LAST line exactly: RESULT passed=<n> failed=<m>
@@ -53,10 +53,23 @@ def main():
         results = run_test_module("test_interfaces", interfaces_path)
         for test_name, ok, reason in results:
             if ok:
-                print(f"PASS: {test_name}")
+                print("PASS: " + test_name)
                 passed += 1
             else:
-                print(f"FAIL: {test_name} - {reason}")
+                print("FAIL: " + test_name + " - " + reason)
+                failed += 1
+            all_results.append((test_name, ok, reason))
+
+    # Run tests/test_unit.py
+    unit_path = os.path.join(ROOT_DIR, "tests", "test_unit.py")
+    if os.path.exists(unit_path):
+        results = run_test_module("test_unit", unit_path)
+        for test_name, ok, reason in results:
+            if ok:
+                print("PASS: " + test_name)
+                passed += 1
+            else:
+                print("FAIL: " + test_name + " - " + reason)
                 failed += 1
             all_results.append((test_name, ok, reason))
 
@@ -66,18 +79,18 @@ def main():
         for filename in sorted(os.listdir(acceptance_dir)):
             if filename.startswith("test_") and filename.endswith(".py") and filename != "__init__.py":
                 filepath = os.path.join(acceptance_dir, filename)
-                module_name = f"acceptance_{filename[:-3]}"
+                module_name = "acceptance_" + filename[:-3]
                 results = run_test_module(module_name, filepath)
                 for test_name, ok, reason in results:
                     if ok:
-                        print(f"PASS: {test_name}")
+                        print("PASS: " + test_name)
                         passed += 1
                     else:
-                        print(f"FAIL: {test_name} - {reason}")
+                        print("FAIL: " + test_name + " - " + reason)
                         failed += 1
                     all_results.append((test_name, ok, reason))
 
-    print(f"RESULT passed={passed} failed={failed}")
+    print("RESULT passed=" + str(passed) + " failed=" + str(failed))
     sys.exit(1 if failed > 0 else 0)
 
 
