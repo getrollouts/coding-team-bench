@@ -1,0 +1,52 @@
+{
+  "findings": [
+    {
+      "owner": "dev-a",
+      "file": "kasse/reminders.py",
+      "function": "apply_second_reminder_fee",
+      "severity": "BLOCKING",
+      "problem": "Function signature mismatch with DESIGN.md and SPEC.md. The function `apply_second_reminder_fee` in `reminders.py` takes `(members, member_fees)` but the DESIGN.md specifies it should take `(members, member_fees, payments, letters)`. The implementation relies on a global variable `letters` which is not passed in, causing a `NameError` crash when called from `cli.py` (which doesn't pass `letters` and doesn't set the global `letters` before calling this function in the current flow).",
+      "fix": "Update the function signature to `apply_second_reminder_fee(members, member_fees, payments, letters)` and use the `letters` argument instead of relying on a global or undefined variable. Ensure `cli.py` passes the `letters` list returned from `generate_reminder_letters`."
+    },
+    {
+      "owner": "dev-a",
+      "file": "kasse/cli.py",
+      "function": "process",
+      "severity": "BLOCKING",
+      "problem": "Missing function call for applying second reminder fees. The `process` function calls `generate_reminder_letters` but never calls `apply_second_reminder_fee`. According to SPEC.md and DESIGN.md, the second reminder fee (10 CHF) must be applied to members who still owe money. Without this call, the fees in `owed.csv` will be incorrect (missing the 10 CHF surcharge).",
+      "fix": "Add a call to `apply_second_reminder_fee(members, member_fees, payments, letters)` after generating reminders and before writing reports. Update `member_fees` with the returned dict."
+    },
+    {
+      "owner": "dev-a",
+      "file": "kasse/cli.py",
+      "function": "process",
+      "severity": "BLOCKING",
+      "problem": "Missing call to write reminder files. The `process` function generates `letters` but never calls `write_reminder_files(letters, output_dir)`. This means no reminder letter files are created, violating the output requirements.",
+      "fix": "Add `write_reminder_files(letters, output_dir)` after generating the letters."
+    },
+    {
+      "owner": "dev-b",
+      "file": "kasse/fees.py",
+      "function": "compute_member_fee",
+      "severity": "MINOR",
+      "problem": "Incorrect age calculation logic. The code checks `if (member.birth_date.month > reference_year)`. `reference_year` is an integer (e.g., 2026), but `member.birth_date.month` is an integer (1-12). Comparing a month number to a year number is logically flawed. It should compare the birth date against July 1st of the reference year to determine if the half-year rule applies, or correctly calculate age. The current logic `age -= 1` based on this comparison is nonsensical.",
+      "fix": "Remove the flawed month/year comparison. To calculate age correctly: `age = reference_year - member.birth_date.year`. If `member.birth_date.month > 12` or `member.birth_date.day > 31` this is invalid, but assuming valid dates, the age is simply the difference in years, adjusted if the birthday hasn't occurred yet in the reference year. The half-year rule for joining is handled separately by checking `joined >= date(reference_year, 7, 1)`."
+    },
+    {
+      "owner": "dev-c",
+      "file": "kasse/matching.py",
+      "function": "_match_by_sender",
+      "severity": "MINOR",
+      "problem": "Potential false positive in name matching. The similarity threshold is 0.85. This might match unrelated names if they are short or common. However, more critically, it skips members with `fee == 0`. While honorary members pay 0, if a regular member has paid their full fee (so `fee` is still the raw fee, but `paid` covers it), this function still considers them. Wait, the check is `if member_fees.get(m.member_id, 0) == 0`. This only skips honorary members. This is correct. However, the similarity check `score > 0.85` might be too strict for misspellings mentioned in SPEC.md.",
+      "fix": "Review the similarity threshold. SPEC.md mentions 'misspelled names are handled leniently'. A threshold of 0.85 might be too high for some misspellings. Consider lowering it or adding specific fuzzy matching logic for common errors."
+    },
+    {
+      "owner": "tester",
+      "file": "tests/run_all.py",
+      "function": "test_interfaces",
+      "severity": "BLOCKING",
+      "problem": "Test failure due to import error. The test suite fails immediately with `ImportError: cannot import name 'write_reminder_files' from 'kasse.reminders'` because `cli.py` imports it, but `cli.py` is imported in `__init__.py` which is imported by the test runner. The error trace shows the crash happens at import time. This is a cascading failure from the code structure.",
+      "fix": "Ensure `write_reminder_files` is correctly defined in `reminders.py` and exported. The diff shows it is defined, so the issue is likely the import chain in `__init__.py` or `cli.py` being executed before the fix is applied in the test environment. The test runner needs to handle the import correctly or the code needs to be fixed first."
+    }
+  ]
+}
