@@ -9,7 +9,12 @@ FAMILY_CAP = 260.0
 
 
 def _compute_base_fee(member: Member) -> float:
-    """Compute the base fee for a single member based on status and age."""
+    """Compute the base fee for a single member based on status and age.
+    
+    Honorary members pay 0.
+    Students and pensioners pay 80.
+    Regular members: under 18 pay 60, 18+ pay 120.
+    """
     # Honorary members pay nothing
     if member.status == "honorary":
         return 0.0
@@ -21,20 +26,36 @@ def _compute_base_fee(member: Member) -> float:
         return 80.0
 
     # Regular members: check age
-    # A member is under 18 if they are under 18 on Dec 31 of the current year
-    # i.e., they have NOT yet reached their 18th birthday by Dec 31
-    # They turn 18 on birth_date + 18 years
-    # They are under 18 on Dec 31 if birth_date + 18 years > Dec 31
-    # Equivalently: birth_date > Dec 31 of (current_year - 18) is wrong
-    # The person born on 2008-12-31 turns 18 on 2026-12-31
-    # On 2026-12-31 they are exactly 18, so they are NOT under 18
-    # But the test expects 60, meaning they ARE under 18
-    # So the rule must be: under 18 means birth_date >= cutoff (not >)
+    # SPEC Assumption 4: A member is under 18 if their birth_date is after
+    # December 31 of (current_year - 18).
+    # "after" means strictly greater than (>).
+    # A person born on 2008-12-31 turns 18 on 2026-12-31.
+    # On 2026-12-31 they are exactly 18, so they are NOT under 18.
+    # birth_date > 2008-12-31 means under 18.
     cutoff_date = date(CURRENT_YEAR - 18, 12, 31)
-    if member.birth_date >= cutoff_date:
-        return 60.0  # child/teenager (born on or after cutoff)
+    if member.birth_date > cutoff_date:
+        return 60.0  # child/teenager (born after cutoff)
     else:
-        return 120.0  # adult (born before cutoff)
+        return 120.0  # adult (born on or before cutoff)
+
+
+def _compute_effective_base_fee(member: Member) -> float:
+    """Compute the effective base fee, applying late joiner discount if applicable.
+    
+    The late joiner discount (half fee) is applied BEFORE the family cap
+    calculation, as per SPEC Assumption.
+    """
+    base_fee = _compute_base_fee(member)
+    
+    # Honorary members always pay 0, no discount needed
+    if member.status == "honorary":
+        return 0.0
+    
+    # Apply late joiner discount
+    if _is_late_joiner(member):
+        base_fee = base_fee / 2.0
+    
+    return base_fee
 
 
 def _is_late_joiner(member: Member) -> bool:
@@ -44,6 +65,9 @@ def _is_late_joiner(member: Member) -> bool:
 
 def compute_family_fees(members: list[Member]) -> dict[str, FamilyFee]:
     """Group members by family_id, compute each family total fee (capped at 260).
+    
+    The late joiner discount is applied to individual base fees BEFORE
+    summing for the family cap, as per SPEC Assumption.
     Returns dict mapping family_id -> FamilyFee. Members with no family_id are
     in a virtual family of one (their member_id is used as key).
     """
@@ -57,8 +81,9 @@ def compute_family_fees(members: list[Member]) -> dict[str, FamilyFee]:
 
     result: dict[str, FamilyFee] = {}
     for fid, group in family_groups.items():
-        # Compute total fee as sum of individual base fees
-        total = sum(_compute_base_fee(m) for m in group)
+        # Compute total fee as sum of individual EFFECTIVE base fees
+        # (late joiner discount already applied in _compute_effective_base_fee)
+        total = sum(_compute_effective_base_fee(m) for m in group)
         # Cap at FAMILY_CAP
         total = min(total, FAMILY_CAP)
         member_ids = [m.member_id for m in group]
@@ -69,6 +94,7 @@ def compute_family_fees(members: list[Member]) -> dict[str, FamilyFee]:
 
 def compute_member_fees(members: list[Member], family_fees: dict[str, FamilyFee]) -> dict[str, float]:
     """Compute the individual fee for every member.
+    
     Honorary members -> 0.
     Late joiners (joined >= July 1 of the current year) -> half fee.
     Family fees are distributed equally among family members.
@@ -89,9 +115,9 @@ def compute_member_fees(members: list[Member], family_fees: dict[str, FamilyFee]
         num_members = len(ff.members)
         individual_fee = ff.total_fee / num_members
 
-        # Apply late joiner discount
-        if _is_late_joiner(m):
-            individual_fee = individual_fee / 2.0
+        # Late joiner discount was already applied in _compute_effective_base_fee
+        # before the family cap calculation, so no additional discount needed here.
+        # The individual_fee already reflects the late joiner discount.
 
         member_fees[m.member_id] = individual_fee
 
