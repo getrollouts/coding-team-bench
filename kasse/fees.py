@@ -11,14 +11,15 @@ from .models import Member
 
 def _calculate_age(birth_date: str, year: int) -> int:
     """Calculate age as of the member's birthday in `year`.
-    Uses Jan 1 of `year` as the reference date.
+    Uses Dec 31 of `year` as the reference date, effectively calculating
+    'age turning this year' for all members.
     """
     parts = birth_date.split("-")
     birth_year = int(parts[0])
     birth_month = int(parts[1])
     birth_day = int(parts[2])
     birthday_this_year = date(year, birth_month, birth_day)
-    ref_date = date(year, 1, 1)
+    ref_date = date(year, 12, 31)
     age = year - birth_year
     if birthday_this_year > ref_date:
         age -= 1
@@ -95,6 +96,9 @@ def calculate_fees(members: List[Member], year: int) -> Dict[str, Decimal]:
 
     for fid, family_members in families.items():
         family_total = sum(individual_fees[m.member_id] for m in family_members)
+        if family_total == 0:
+            # All members are honorary or have 0 fee, no cap needed
+            continue
         if family_total > Decimal("260"):
             # Apply cap
             factor = Decimal("260") / family_total
