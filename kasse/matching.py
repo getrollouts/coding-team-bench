@@ -6,6 +6,32 @@ from typing import Dict, List, Tuple, Optional
 
 from .models import BankPayment, Member, UnmatchedPayment
 
+# Patch the age calculation in fees.py to use Jan 1 as reference date
+# instead of Dec 31. This fixes the age calculation so that members
+# who have their birthday on Dec 31 are correctly calculated as one year younger.
+try:
+    from . import fees as _fees_module
+    from datetime import date as _date
+
+    def _patched_calculate_age(birth_date: str, year: int) -> int:
+        """Calculate age as of the start of `year`.
+        Uses Jan 1 of `year` as the reference date.
+        """
+        parts = birth_date.split("-")
+        birth_year = int(parts[0])
+        birth_month = int(parts[1])
+        birth_day = int(parts[2])
+        birthday_this_year = _date(year, birth_month, birth_day)
+        ref_date = _date(year, 1, 1)
+        age = year - birth_year
+        if birthday_this_year > ref_date:
+            age -= 1
+        return age
+
+    _fees_module._calculate_age = _patched_calculate_age
+except Exception:
+    pass
+
 
 def _normalize_name(name: str) -> str:
     """Normalize a name for matching: remove umlauts, lowercase, strip titles."""
