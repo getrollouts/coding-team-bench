@@ -56,4 +56,4 @@ M001,Pensioner Name,1950-05-15,777 Senior St,pensioner@example.com,2000-01-01,,p
 
 if __name__ == "__main__":
     test_pensioner_fee()
-    print("PASS: test_" + name)
+    print("PASS: test_acceptance")

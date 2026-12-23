@@ -56,4 +56,4 @@ M001,Late Joiner,1990-03-15,321 Pine St,late@example.com,2026-07-15,,regular
 
 if __name__ == "__main__":
     test_half_year_rule()
-    print("PASS: test_" + name)
+    print("PASS: test_acceptance")

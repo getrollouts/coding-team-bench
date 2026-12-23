@@ -58,4 +58,4 @@ M002,Child B,2010-02-02,333 Family St,,2015-01-01,F01,regular
 
 if __name__ == "__main__":
     test_family_partial_payment()
-    print("PASS: test_" + name)
+    print("PASS: test_acceptance")

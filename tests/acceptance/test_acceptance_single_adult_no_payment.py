@@ -56,4 +56,4 @@ M001,John Smith,1980-05-15,123 Main St,john@example.com,2020-01-15,,regular
 
 if __name__ == "__main__":
     test_single_adult_no_payment()
-    print("PASS: test_" + name)
+    print("PASS: test_acceptance")

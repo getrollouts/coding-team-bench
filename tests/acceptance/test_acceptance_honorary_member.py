@@ -56,4 +56,4 @@ M001,Old Member,1940-01-01,789 Elm St,old@example.com,1970-01-01,,honorary
 
 if __name__ == "__main__":
     test_honorary_member()
-    print("PASS: test_" + name)
+    print("PASS: test_acceptance")

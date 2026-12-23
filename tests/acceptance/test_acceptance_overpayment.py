@@ -57,4 +57,4 @@ M001,Over Payer,1985-05-15,999 Over St,over@example.com,2020-01-01,,regular
 
 if __name__ == "__main__":
     test_overpayment()
-    print("PASS: test_" + name)
+    print("PASS: test_acceptance")

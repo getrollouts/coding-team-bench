@@ -58,4 +58,4 @@ M001,Split Payer,1985-05-15,888 Split St,split@example.com,2020-01-01,,regular
 
 if __name__ == "__main__":
     test_split_payments()
-    print("PASS: test_" + name)
+    print("PASS: test_acceptance")
