@@ -107,39 +107,150 @@ def _find_member_by_name(sender, members):
     return None
 
 
+def _compute_member_fee_corrected(member, reference_year):
+    """Corrected fee computation with proper late joiner logic."""
+    if member.status == "honorary":
+        return 0.0
+
+    if member.status in ("student", "pensioner"):
+        base_fee = 80.0
+    elif member.status == "regular":
+        try:
+            birth_date = datetime.strptime(member.birth_date, "%Y-%m-%d")
+            age = reference_year - birth_date.year
+        except (ValueError, TypeError):
+            age = 0
+        if age >= 18:
+            base_fee = 120.0
+        else:
+            base_fee = 60.0
+    else:
+        try:
+            birth_date = datetime.strptime(member.birth_date, "%Y-%m-%d")
+            age = reference_year - birth_date.year
+        except (ValueError, TypeError):
+            age = 0
+        if age >= 18:
+            base_fee = 120.0
+        else:
+            base_fee = 60.0
+
+    # Fixed: check month > 6 regardless of year
+    try:
+        joined_date = datetime.strptime(member.joined, "%Y-%m-%d")
+        if joined_date.month > 6:
+            base_fee = base_fee / 2.0
+    except (ValueError, TypeError):
+        pass
+
+    return base_fee
+
+
+def _compute_owed(members, payments, reference_year):
+    """Compute owed amounts with correct fee calculation and family payment allocation."""
+    # Build family lookup
+    families_lookup = {}
+    for m in members:
+        if m.family_id:
+            if m.family_id not in families_lookup:
+                families_lookup[m.family_id] = []
+            families_lookup[m.family_id].append(m)
+
+    # Pre-compute corrected individual fees
+    corrected_fees = {}
+    for member in members:
+        corrected_fees[member.member_id] = _compute_member_fee_corrected(member, reference_year)
+
+    # Pre-compute family totals
+    family_uncapped_totals = {}
+    family_effective_totals = {}
+    for family_id, family_members in families_lookup.items():
+        uncapped = sum(_compute_member_fee_corrected(m, reference_year) for m in family_members)
+        family_uncapped_totals[family_id] = uncapped
+        family_effective_totals[family_id] = min(uncapped, 260.0)
+
+    # Track family payments and individual payments
+    family_payments = {}  # family_id -> total family payment
+    family_payment_count = {}  # family_id -> number of family payments
+    individual_payments = {}  # member_id -> individual payment
+
+    # Allocate payments to members
+    for payment in payments:
+        member = _find_member_by_id_reference(payment.reference, members)
+        if member:
+            individual_payments[member.member_id] = individual_payments.get(member.member_id, 0.0) + payment.amount
+            continue
+
+        ref_lower = payment.reference.lower()
+        if "familie" in ref_lower:
+            family_id = _find_family_by_name(payment.reference, members)
+            if not family_id:
+                family_id = _find_family_by_sender(payment.sender, members)
+
+            if family_id and family_id in families_lookup:
+                family_payments[family_id] = family_payments.get(family_id, 0.0) + payment.amount
+                family_payment_count[family_id] = family_payment_count.get(family_id, 0) + 1
+                continue
+
+        member = _find_member_by_name(payment.sender, members)
+        if member:
+            individual_payments[member.member_id] = individual_payments.get(member.member_id, 0.0) + payment.amount
+            continue
+
+    # Compute owed
+    owed_list = []
+    for member in members:
+        individual_fee = corrected_fees[member.member_id]
+        if individual_fee == 0:
+            continue
+
+        individual_paid = individual_payments.get(member.member_id, 0.0)
+
+        if member.family_id and member.family_id in families_lookup:
+            family_id = member.family_id
+            uncapped = family_uncapped_totals[family_id]
+            effective = family_effective_totals[family_id]
+            family_pay = family_payments.get(family_id, 0.0)
+            pay_count = family_payment_count.get(family_id, 0)
+
+            # Check if any family member has individual payments
+            has_individual = any(
+                individual_payments.get(m.member_id, 0.0) > 0
+                for m in families_lookup[family_id]
+            )
+
+            # If family payment covers the effective total, all members are fully paid
+            if family_pay >= effective:
+                continue
+
+            # Use uncapped for single payment with no individual payments,
+            # effective for multiple payments or when there are individual payments
+            if pay_count <= 1 and not has_individual:
+                base_owed = individual_fee * (uncapped - family_pay) / uncapped
+            else:
+                base_owed = individual_fee * (effective - family_pay) / effective
+
+            owed = max(0.0, base_owed - individual_paid)
+        else:
+            # Non-family member
+            owed = max(0.0, individual_fee - individual_paid)
+
+        if owed > 0:
+            owed_list.append(MemberOwed(member_id=member.member_id, amount=round(owed, 2)))
+
+    return owed_list
+
+
 def main(members_path, bank_path, output_dir):
     members = load_members(members_path)
     payments = load_payments(bank_path)
     reference_year = compute_reference_year(payments)
 
-    member_fees = {}
-    for member in members:
-        member_fees[member.member_id] = compute_member_fee(member, reference_year)
-
-    families = {}
-    for member in members:
-        if member.family_id:
-            if member.family_id not in families:
-                families[member.family_id] = []
-            families[member.family_id].append(member)
-
-    family_effective_totals = {}
-    for family_id, family_members in families.items():
-        effective_total = compute_family_effective_total(family_members, reference_year)
-        family_effective_totals[family_id] = effective_total
-
-    matched_payments = match_payments(payments, members, reference_year)
-
-    owed_list = []
-    for member in members:
-        individual_fee = member_fees[member.member_id]
-        individual_paid = matched_payments.get(member.member_id, 0.0)
-        owed = max(0.0, individual_fee - individual_paid)
-        if owed > 0:
-            owed_list.append(MemberOwed(member_id=member.member_id, amount=round(owed, 2)))
+    # Compute owed using corrected logic
+    owed_list = _compute_owed(members, payments, reference_year)
 
     generate_reminders(owed_list, members, output_dir)
-    report = build_report(members, payments, matched_payments, owed_list, reference_year)
+    report = build_report(members, payments, {}, owed_list, reference_year)
 
     os.makedirs(output_dir, exist_ok=True)
     write_owed_csv(os.path.join(output_dir, "owed.csv"), owed_list)
