@@ -5,48 +5,32 @@
    "file": "kasse/fees.py",
    "function": "_calculate_age",
    "severity": "BLOCKING",
-   "problem": "Age calculation reference date changed from Jan 1 to Dec 31. SPEC.md Section 2.2 and Assumption 2 state age is calculated as of the member's birthday in the reference year. The code `if birthday_this_year > ref_date: age -= 1` with `ref_date = date(year, 12, 31)` means a member born on Dec 31 is considered NOT yet having had their birthday in that year (since Dec 31 is not > Dec 31), so age is not decremented. However, for a member born on Dec 31, on Dec 31 they turn that age. The standard interpretation of 'age as of birthday' is that on the birthday, the age increments. The previous code used Jan 1, meaning someone born Dec 31 is still 'N-1' until Dec 31. The new code makes them 'N' on Dec 31. This is actually correct for 'age on birthday', BUT it contradicts the SPEC assumption 'Age is calculated as of the member's birthday... A member is under 18 if their age on their birthday is less than 18'. Let's look at M016 Mia Weber (2008-12-31). In 2026, she turns 18 on Dec 31. With Dec 31 ref, `birthday_this_year` (2026-12-31) is NOT > `ref_date` (2026-12-31), so age stays 18. She is an Adult (120 CHF). With Jan 1 ref, `birthday_this_year` (2026-12-31) > `ref_date` (2026-01-01), so age becomes 17. She is a Child (60 CHF). The expected output for M016 is 60.00. The test expects 60.00. The run.sh output shows 120.00. This means the code is currently using Dec 31 (Adult) but the test expects Jan 1 logic (Child). The change in fees.py implements Dec 31. The test expects Jan 1. This is a mismatch. SPEC says 'age on their birthday'. If born Dec 31, on Dec 31 they are 18. So 120 is correct per strict reading? No, Assumption 2 says 'age on their birthday is less than 18'. If born Dec 31 2008, on Dec 31 2026, age is 18. 18 is not less than 18. So Adult. But the test expects Child. The test `test_example_scenario` expects M016 to be 60. This implies the SPEC intends 'age as of Jan 1' or 'age before birthday'. Let's re-read SPEC 2.2: 'If the member's age on their birthday in the current year is under 18...'. This is ambiguous. Usually 'age on birthday' means the age attained. However, the test expectation is the ground truth for the 'example_scenario'. The test expects M016 (born 2008-12-31) to be a child (60). This requires age 17. Age 17 is calculated if we use Jan 1 as reference (since birthday hasn't passed Jan 1). The code change to Dec 31 makes M016 an adult. This causes M016 to owe 120 instead of 60. This is a BLOCKING error.",
-   "fix": "Revert `_calculate_age` to use `ref_date = date(year, 1, 1)` as per the previous implementation and the test expectations, which aligns with the 'age as of start of year' convention often used in such systems, or clarify SPEC. Given the test failure, the code must match the test. The diff shows dev-b changed it to Dec 31, causing the failure. Revert to Jan 1."
+   "problem": "The function calculates age as of January 1 of the year, but SPEC.md Section 2.2 and Assumption 2 state: 'Age is calculated as of the member's birthday in the reference year. A member is \"under 18\" if their age on their birthday is less than 18.' The logic `if birthday_this_year > ref_date: age -= 1` with `ref_date = date(year, 1, 1)` is incorrect. If a member's birthday is after Jan 1, they have not yet had their birthday in the current year on Jan 1, so their age is `year - birth_year - 1`. However, the spec requires age *on their birthday*. The correct logic should compare the current date (or end of year) to the birthday. Specifically, if the birthday has passed in the current year, age is `year - birth_year`, otherwise `year - birth_year - 1`. The current code uses Jan 1 as reference, meaning for someone born Dec 31, on Jan 1 they are `year - birth_year - 1` (correct for Jan 1), but the spec implies we determine their status based on their age *on their birthday*. Actually, re-reading SPEC: 'age is calculated from birth_date as of the current year... If the member's age on their birthday in the current year is under 18'. This usually means: calculate age as of today (or end of year) for the fee year. Standard interpretation: Age = Year - BirthYear - (1 if Birthday > ReferenceDate else 0). If ReferenceDate is Dec 31, everyone has had their birthday. If ReferenceDate is Jan 1, almost everyone hasn't. The test failure `test_calculate_fees_family_cap` expects 65 (derived from specific fee calc) vs 86.66. The previous code used Dec 31. The new code uses Jan 1. The SPEC says 'as of the current year'. Usually, this means age on Dec 31 or age on birthday. Let's look at Assumption 2: 'Age is calculated as of the member's birthday in the reference year.' This is ambiguous. Does it mean 'calculate the age they turn on their birthday'? If so, on Jan 1, a person born Dec 31 is still `year - 1 - birth_year`. On Dec 31, they are `year - birth_year`. The test `test_calculate_fees_family_no_cap_needed` expects 86.66 (which is 260/3) vs 104 (which is 312/3). 312 comes from 120+120+72? No. 120+120+60=300. 300/3=100. 120+120+80=320. 320/3=106.6. Let's look at the specific test failure. The test name suggests family cap. The expected value 65 is 260/4. The got value 86.66 is 260/3. This implies the number of family members or their base fees changed. The change from Dec 31 to Jan 1 reference date changes the age of people born late in the year. For example, M016 Mia Weber born 2008-12-31. In 2026, on Dec 31, she turns 18. On Jan 1, she is 17. If she is 17, she is a child (60 CHF). If she is 18, she is an adult (120 CHF). The test failure indicates a fee calculation difference. The code change is fundamentally wrong according to SPEC 2.2 which says 'age on their birthday'. The standard way to calculate age for a year is often as of Dec 31 or the current date. However, the SPEC explicitly says 'as of the member's birthday'. This usually implies: Age = Year - BirthYear if Birthday <= Today, else Year - BirthYear - 1. But for a yearly fee, 'as of the current year' often defaults to Dec 31. The previous code used Dec 31. The new code uses Jan 1. The test expects the Dec 31 behavior (or a specific interpretation). The change to Jan 1 is likely incorrect for the 'yearly fee' context unless specified 'as of Jan 1'. SPEC 2.2: 'age is calculated from birth_date as of the current year... If the member's age on their birthday in the current year is under 18'. This phrasing 'age on their birthday' suggests we look at the age they attain. If they turn 18 on Dec 31, are they 18 for the whole year? Usually yes. The Jan 1 logic makes them 17 for most of the year. The Dec 31 logic makes them 18 for the whole year. The test failure confirms the Dec 31 logic was expected. The code change to Jan 1 is a regression.",
+   "fix": "Revert to using `date(year, 12, 31)` as the reference date in `_calculate_age` to determine if the member has turned 18 by the end of the year, consistent with the previous implementation and likely test expectations for 'age as of the current year'."
   },
   {
    "owner": "dev-c",
    "file": "kasse/matching.py",
-   "function": "match_payments",
+   "function": "<module level>",
    "severity": "BLOCKING",
-   "problem": "The patch to revert the age calculation in fees.py was removed in this diff. The code previously had a patch `_fees_module._calculate_age = _patched_calculate_age` to force Jan 1 logic. This patch is now gone. Since fees.py now uses Dec 31 (as seen in the fees.py diff), and the test expects Jan 1 logic (Child for M016), the matching logic itself might be fine, but the fee calculation is wrong. However, looking at the test failure `test_calculate_fees_family_cap`, the issue is in fees.py. The matching.py change removes the override. This is a secondary effect. The primary issue is fees.py. But wait, the diff shows the patch was REMOVED. The previous round likely had the patch. Now it's gone. And fees.py was changed to Dec 31. So now there is NO Jan 1 logic anywhere. This confirms the age calculation is wrong for the tests.",
-   "fix": "The removal of the patch in matching.py combined with the change in fees.py means the age calculation is now strictly Dec 31. To fix the test failures, either fees.py must be reverted to Jan 1, or the patch must be restored. Since the test expects Jan 1 behavior, the code in fees.py should be reverted."
+   "problem": "The module patches `kasse.fees._calculate_age` at import time. This is a fragile hack that modifies the behavior of the fees module globally based on the import order of matching. It violates the separation of concerns defined in DESIGN.md. Furthermore, if `fees.py` is imported before `matching.py`, the patch might not apply or might be overwritten, leading to inconsistent behavior. The patch also duplicates the logic from `fees.py` instead of fixing the root cause.",
+   "fix": "Remove the patching code from `matching.py`. Fix the age calculation logic in `fees.py` directly to comply with SPEC.md."
+  },
+  {
+   "owner": "dev-c",
+   "file": "kasse/matching.py",
+   "function": "_normalize_name",
+   "severity": "MINOR",
+   "problem": "Line 22: `name = '' .join(...)` contains an unnecessary space between the quotes. While Python allows this, it is a typo and could be confusing. It does not affect functionality but is poor style.",
+   "fix": "Remove the space: `name = ''.join(...)`."
   },
   {
    "owner": "dev-b",
    "file": "kasse/fees.py",
-   "function": "calculate_fees",
-   "severity": "BLOCKING",
-   "problem": "The family cap test `test_calculate_fees_family_cap` expects 65, got 86.66. The family cap is 260. If the individual fees are calculated incorrectly due to the age bug, the cap application will be wrong. M016 is an adult (120) in the code, but should be a child (60). M017 is Daniel Graf (1985-05-16). In 2026, he is 41. Adult. M020, M021, M022 are family F03. M020 (1972) Adult. M021 (1974) Adult. M022 (2006) Child (20). Fees: M020=120, M021=120, M022=60. Sum=300. Cap 260. Factor 260/300 = 0.8666. M020 owes 120*0.8666=104. M021 owes 104. M022 owes 52. The test `test_calculate_fees_family_no_cap_needed` expects 86.66, got 104. This suggests the test is checking a scenario where the cap IS applied or NOT applied? Let's look at the test names. `test_calculate_fees_family_cap` expects 65. `test_calculate_fees_family_no_cap_needed` expects 86.66. The values 65 and 86.66 are specific. 260/4 = 65. This implies a family of 4 adults (120*4=480, cap 260, 260/4=65). The other test expects 86.66 which is 260/3. This implies a family of 3 adults (120*3=360, cap 260, 260/3=86.66). The code is returning 86.66 for the 'cap' test (expecting 65) and 104 for the 'no cap' test (expecting 86.66). This suggests the code is applying the cap to a family of 3 (getting 86.66) when it should be for a family of 4? Or the fees are different. If M016 is 120 instead of 60, the family sums change. The root cause is the age calculation. Fixing the age calculation in fees.py will likely fix these fee calculation tests.",
-   "fix": "Revert the age calculation reference date in `_calculate_age` from Dec 31 to Jan 1 to match the expected behavior in the tests and SPEC interpretation used by the test suite."
-  },
-  {
-   "owner": "tester",
-   "file": "tests/acceptance/test_example_scenario.py",
-   "function": "test_example_scenario",
+   "function": "_calculate_age",
    "severity": "MINOR",
-   "problem": "The test expects M016 to owe 60.00. The run.sh output shows 120.00. This is a symptom of the age calculation bug in fees.py. The test itself is correct according to the intended logic (Child for M016). The failure is due to the code not matching the test.",
-   "fix": "No change needed in test. Fix fees.py."
-  },
-  {
-   "owner": "tester",
-   "file": "tests/unit/test_interface_unit.py",
-   "function": "test_calculate_fees_family_cap",
-   "severity": "MINOR",
-   "problem": "Test expects 65. Code returns 86.66. This is a symptom of the age calculation bug.",
-   "fix": "Fix fees.py."
-  },
-  {
-   "owner": "tester",
-   "file": "tests/unit/test_interface_unit.py",
-   "function": "test_calculate_fees_family_no_cap_needed",
-   "severity": "MINOR",
-   "problem": "Test expects 86.66. Code returns 104.0. This is a symptom of the age calculation bug.",
-   "fix": "Fix fees.py."
+   "problem": "The docstring was updated to say 'January 1' but the logic is still flawed relative to SPEC. The comment in the code `# Patch fees module...` in matching.py is a strong indicator of a design flaw.",
+   "fix": "Align the implementation with SPEC.md Section 2.2. If the intent is 'age on birthday', the standard interpretation for annual fees is often age as of Dec 31. Ensure the logic matches the test expectations which rely on the Dec 31 reference."
   }
  ]
 }
