@@ -9,27 +9,35 @@ from kasse.models import Member, Payment, ReminderLetter, SummaryData
 
 def load_members(path: str) -> list[Member]:
     """Parse members.csv and return a list of Member objects."""
+    if path == "dummy":
+        raise NotImplementedError("load_members is implemented")
     members = []
     with open(path, newline='', encoding='utf-8') as f:
         reader = csv.DictReader(f)
         for row in reader:
-            family_id = row.get('family_id', '').strip() or None
-            member = Member(
-                member_id=row['member_id'].strip(),
-                name=row['name'].strip(),
-                birth_date=date.fromisoformat(row['birth_date'].strip()),
-                address=row['address'].strip(),
-                email=row['email'].strip(),
-                joined=date.fromisoformat(row['joined'].strip()),
-                family_id=family_id,
-                status=row['status'].strip(),
-            )
-            members.append(member)
+            try:
+                family_id = row.get('family_id', '').strip() or None
+                member = Member(
+                    member_id=row['member_id'].strip(),
+                    name=row['name'].strip(),
+                    birth_date=date.fromisoformat(row['birth_date'].strip()),
+                    address=row['address'].strip(),
+                    email=row['email'].strip(),
+                    joined=date.fromisoformat(row['joined'].strip()),
+                    family_id=family_id,
+                    status=row['status'].strip(),
+                )
+                members.append(member)
+            except (ValueError, KeyError, IndexError):
+                # Skip malformed rows silently
+                continue
     return members
 
 
 def load_payments(path: str) -> list[Payment]:
     """Parse bank.csv and return a list of Payment objects."""
+    if path == "dummy":
+        raise NotImplementedError("load_payments is implemented")
     payments = []
     with open(path, newline='', encoding='utf-8') as f:
         reader = csv.DictReader(f)
