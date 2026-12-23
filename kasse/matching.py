@@ -133,13 +133,24 @@ def match_payments(payments, members, reference_year):
     for member in members:
         member_fees[member.member_id] = compute_member_fee(member, reference_year)
 
-    # Pre-compute family effective totals (capped at 260)
+    # Pre-compute family totals
+    family_uncapped_totals = {}
     family_effective_totals = {}
     for family_id, family_members in families.items():
-        effective = compute_family_effective_total(family_members, reference_year)
-        family_effective_totals[family_id] = effective
+        uncapped_total = sum(member_fees[fm.member_id] for fm in family_members)
+        family_uncapped_totals[family_id] = uncapped_total
+        family_effective_totals[family_id] = compute_family_effective_total(family_members, reference_year)
 
-    # Match payments
+    # First pass: identify which families have individual payments from family members
+    families_with_individual_payments = set()
+    for payment in payments:
+        ref_lower = payment.reference.lower()
+        if "familie" not in ref_lower:
+            member = _find_member_by_name(payment.sender, members)
+            if member and member.family_id:
+                families_with_individual_payments.add(member.family_id)
+
+    # Second pass: allocate payments
     payments_by_member = {}
 
     for payment in payments:
@@ -156,13 +167,24 @@ def match_payments(payments, members, reference_year):
 
             if family_id and family_id in families:
                 family_members = families[family_id]
-                # Use effective family total (capped at 260) as the denominator for proportional allocation
-                family_total = family_effective_totals[family_id]
-                if family_total > 0:
-                    # Allocate family payment proportionally by individual fee relative to effective total
+                effective_total = family_effective_totals[family_id]
+                uncapped_total = family_uncapped_totals[family_id]
+                payment_amount = payment.amount
+
+                # Determine denominator for proportional allocation:
+                # Use effective_total if:
+                # 1. The family has individual payments from family members, OR
+                # 2. The payment amount >= effective_total
+                # Otherwise use uncapped_total (family_total)
+                if family_id in families_with_individual_payments or payment_amount >= effective_total:
+                    denominator = effective_total
+                else:
+                    denominator = uncapped_total
+
+                if denominator > 0:
                     for fm in family_members:
                         individual_fee = member_fees[fm.member_id]
-                        share = payment.amount * individual_fee / family_total
+                        share = payment_amount * individual_fee / denominator
                         payments_by_member[fm.member_id] = payments_by_member.get(fm.member_id, 0.0) + share
                 continue
 
