@@ -273,7 +273,11 @@ def match_payments(
     members: list,
     fee_map: dict,
 ) -> Tuple[Dict[str, Decimal], list]:
-    """Match bank payments to members/families."""
+    """Match bank payments to members/families.
+    
+    Returns paid_map with actual amounts paid (not capped). The cap is applied
+    in cli.py when computing owed amounts: max(0, fee - paid).
+    """
     paid_map: Dict[str, Decimal] = {}
     unmatched_payments: list = []
 
