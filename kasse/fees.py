@@ -57,10 +57,10 @@ def compute_member_fee(member, reference_year):
         else:
             base_fee = 60.0
 
-    # Check if late joiner: joined after June (month > 6)
+    # Check if late joiner: joined after June (month > 6) IN THE REFERENCE YEAR
     try:
         joined_date = datetime.strptime(member.joined, "%Y-%m-%d")
-        if joined_date.month > 6:
+        if joined_date.year == reference_year and joined_date.month > 6:
             base_fee = base_fee / 2.0
     except (ValueError, TypeError):
         pass
