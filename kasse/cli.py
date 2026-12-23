@@ -8,39 +8,10 @@ from datetime import datetime
 
 from kasse.models import Member, Payment, MemberOwed, ReportData
 from kasse.storage import load_members, load_payments, write_owed_csv, write_reminder_letter, write_report
-from kasse.fees import compute_reference_year, compute_family_effective_total
+from kasse.fees import compute_reference_year, compute_family_effective_total, compute_member_fee
 from kasse.matching import match_payments
 from kasse.reminders import generate_reminders
 from kasse.report import build_report
-
-
-def compute_member_fee(member, reference_year):
-    """Compute the full (or half) fee for a single member."""
-    if member.status == "honorary":
-        return 0.0
-    if member.status in ("student", "pensioner"):
-        base_fee = 80.0
-    elif member.status == "regular":
-        try:
-            birth_date = datetime.strptime(member.birth_date, "%Y-%m-%d")
-            age = reference_year - birth_date.year
-        except (ValueError, TypeError):
-            age = 0
-        base_fee = 120.0 if age >= 18 else 60.0
-    else:
-        try:
-            birth_date = datetime.strptime(member.birth_date, "%Y-%m-%d")
-            age = reference_year - birth_date.year
-        except (ValueError, TypeError):
-            age = 0
-        base_fee = 120.0 if age >= 18 else 60.0
-    try:
-        joined_date = datetime.strptime(member.joined, "%Y-%m-%d")
-        if joined_date.month > 6:
-            base_fee = base_fee / 2.0
-    except (ValueError, TypeError):
-        pass
-    return base_fee
 
 
 def _normalize_name(name):
