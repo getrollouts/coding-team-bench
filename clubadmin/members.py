@@ -5,6 +5,13 @@ from typing import Optional
 from .data_types import Member, MemberChange, RejectedChange, AuditEntry, Duplicate
 
 
+def _sort_key_for_change_id(change_id: str):
+    """Return a sort key for change_id: numeric if all digits, else string."""
+    if change_id.isdigit():
+        return (0, int(change_id))
+    return (1, change_id)
+
+
 def apply_member_changes(
     members: list[Member],
     changes: list[MemberChange],
@@ -47,7 +54,7 @@ def apply_member_changes(
 
     # Filter changes with date <= today and sort by date, then change_id
     applicable_changes = [c for c in changes if c.date <= today]
-    applicable_changes.sort(key=lambda c: (c.date, c.change_id))
+    applicable_changes.sort(key=lambda c: (c.date, _sort_key_for_change_id(c.change_id)))
 
     rejected_changes: list[RejectedChange] = []
     audit_entries: list[AuditEntry] = []
