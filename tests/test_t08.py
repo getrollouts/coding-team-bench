@@ -142,7 +142,7 @@ class TestProcessReturns:
             'B002', '2026-01-02', -100.0, 'Test', '', 'RETURN B001', is_return=True
         )
         
-        items, allocs, credits = process_returns(
+        items, allocs, credits, _ = process_returns(
             [return_bl], items, allocs, credits, {'return_fee': 5.0}
         )
         

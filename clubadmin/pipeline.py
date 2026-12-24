@@ -259,7 +259,7 @@ def main() -> None:
             bank_lines_list, config, members_current
         )
         return_booking_ids, unknown_return_lines = get_return_booking_ids(bank_lines_list)
-        open_items_list, allocations_list, credits_list = process_returns(
+        open_items_list, allocations_list, credits_list, reversed_booking_ids = process_returns(
             bank_lines_list, open_items_list, allocations_list,
             credits_list, config, returned_booking_ids=return_booking_ids
         )
@@ -289,6 +289,8 @@ def main() -> None:
                 matched_booking_ids.add(mr.booking_id)
         # Also add return_booking_ids as "matched" so they don't appear unmatched
         matched_booking_ids.update(return_booking_ids)
+        # Also add reversed_booking_ids so reversed payments are excluded from unmatched
+        matched_booking_ids.update(reversed_booking_ids)
         unmatched_dicts = []
         for b in bank_lines_list:
             if b.booking_id not in matched_booking_ids:
