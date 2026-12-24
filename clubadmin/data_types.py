@@ -134,9 +134,11 @@ class OwedRecord:
 class UnmatchedRecord:
     """Represents an unmatched bank line."""
     booking_id: str
-    amount: float
-    sender: str
-    reason: str
+    date: str = ""
+    amount: float = 0.0
+    sender: str = ""
+    reference: str = ""
+    reason: str = ""
 
 
 @dataclass
