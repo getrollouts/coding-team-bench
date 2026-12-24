@@ -182,7 +182,6 @@ def _match_by_name(
     Returns member_id if exactly one member matches with the best distance,
     None otherwise.
     """
-    # Build normalized name pairs for all members
     member_names = []
     for m in members:
         norm_first = normalize_reference(m.first_name)
@@ -191,19 +190,16 @@ def _match_by_name(
         norm_full2 = (norm_last + ' ' + norm_first).strip()
         member_names.append((m.member_id, norm_full1, norm_full2))
 
-    # Get all word sequences from reference and sender
     all_sequences = _get_all_word_sequences(normalized_ref) + _get_all_word_sequences(normalized_sender)
 
     if not all_sequences:
         return None
 
-    # For each member, find the best Levenshtein distance
     member_dists = []
     for member_id, norm_full1, norm_full2 in member_names:
         best_dist = _member_best_distance(member_id, norm_full1, norm_full2, all_sequences)
         member_dists.append((member_id, best_dist))
 
-    # R-43: exactly one member with distance <= 2
     matching = [(mid, d) for mid, d in member_dists if d <= 2]
     if len(matching) != 1:
         return None
@@ -268,7 +264,6 @@ def _match_payment_to_member_with_rule(
     if len(family_candidates) == 1:
         return (family_candidates[0][1][0], 'R-41', family_candidates[0][1])
     elif len(family_candidates) > 1:
-        # Multiple families matched - try IBAN to disambiguate
         if line.sender_iban:
             clean_iban = line.sender_iban.replace(' ', '').upper()
             for fid, mids in family_candidates:
@@ -278,7 +273,6 @@ def _match_payment_to_member_with_rule(
                         iban_matches.append(mm.member_id)
                 if len(iban_matches) == 1:
                     return (iban_matches[0], 'R-41', mids)
-        # Try name matching on sender only to find the specific member
         sender_match = _match_by_name_on_sender_only(normalized_sender, members)
         if sender_match:
             for fid, mids in family_candidates:
@@ -433,6 +427,7 @@ def _undo_allocations(
     line: BankLine,
     config: Config,
     unmatched: List[UnmatchedRecord],
+    member_credits: Optional[Dict[str, float]] = None,
 ):
     """R-48: Undo allocations for a returned payment."""
     match = re.search(r'RETURN\s+(\S+)', line.reference)
@@ -466,7 +461,8 @@ def _undo_allocations(
         if alloc.member_id and alloc.item_kind != 'credit':
             for item in open_items:
                 if (item.member_id == alloc.member_id and
-                    _make_item_key(item) == f"{alloc.item_year}-{alloc.item_kind}-{alloc.date}"):
+                    item.year == int(alloc.item_year) and
+                    item.kind == alloc.item_kind):
                     item.amount_open = round(item.amount_open + alloc.amount, 2)
                     break
         all_allocations.append(AllocationRecord(
@@ -475,6 +471,16 @@ def _undo_allocations(
             item_year=alloc.item_year, item_kind=alloc.item_kind,
             amount=-alloc.amount,
         ))
+
+    # Remove credits from member_credits that were part of the original allocation
+    if member_credits is not None:
+        for alloc in original_allocs:
+            if alloc.member_id and alloc.item_kind == 'credit':
+                member_credits[alloc.member_id] = round(
+                    member_credits.get(alloc.member_id, 0) - alloc.amount, 2
+                )
+                if member_credits[alloc.member_id] <= 0:
+                    del member_credits[alloc.member_id]
 
     # Add return fee to the member with the lowest member_id
     returned_members = set(a.member_id for a in original_allocs if a.member_id)
@@ -570,7 +576,7 @@ def process_payments(
             if match and (line.amount < 0 or line.is_return):
                 _undo_allocations(
                     allocation_history, open_items, all_allocations,
-                    line, config, unmatched
+                    line, config, unmatched, member_credits
                 )
             elif line.amount < 0 and not match:
                 unmatched.append(UnmatchedRecord(
