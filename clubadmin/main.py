@@ -137,7 +137,7 @@ def run_pipeline(input_dir: str, output_dir: str) -> None:
     except Exception as e:
         print(f"  WARNING: fees module failed: {e}", file=sys.stderr)
 
-    # 5. Create open items (but don't write yet - will write after payments)
+    # 5. Create open items (but don't write yet - will write after payments and reminders)
     try:
         print("Creating open items...", file=sys.stderr)
         from clubadmin.open_items import create_open_items
@@ -170,15 +170,10 @@ def run_pipeline(input_dir: str, output_dir: str) -> None:
             config,
             credits_prev,
         )
-        from clubadmin.payments import write_allocations, write_unmatched, write_credits, write_owed
+        from clubadmin.payments import write_allocations, write_unmatched, write_credits
         write_allocations(allocations, output_dir)
         write_unmatched(unmatched, output_dir)
         write_credits(credits, output_dir)
-        owed = _compute_owed(open_items)
-        write_owed(owed, output_dir)
-        # Write open_items AFTER payments (F-24 shows post-payment state)
-        from clubadmin.open_items import write_open_items
-        write_open_items(open_items, output_dir)
         print("  Done.", file=sys.stderr)
     except NotImplementedError:
         print("  WARNING: payments module not yet implemented.", file=sys.stderr)
@@ -188,28 +183,39 @@ def run_pipeline(input_dir: str, output_dir: str) -> None:
     # 8. Reminders
     try:
         print("Processing reminders...", file=sys.stderr)
-        from clubadmin.reminders import process_reminders
+        from clubadmin.reminders import process_reminders, write_reminders, write_all_reminder_letters
         reminders, letter_paths = process_reminders(
             members_current if members_current else members,
             config,
             open_items,
             reminder_blocks,
             reminders_prev,
+            mandates=mandates,
         )
-        from clubadmin.reminders import write_reminders
         write_reminders(reminders, output_dir)
-        for lp in letter_paths:
-            write_reminder_letter(
-                members_current[0] if members_current else members[0],
-                reminders[0] if reminders else ReminderRecord("", 0, 0, 0.0, 0.0),
-                open_items,
-                output_dir,
-            )
+        letter_paths = write_all_reminder_letters(
+            members_current if members_current else members,
+            reminders,
+            open_items,
+            output_dir,
+        )
         print("  Done.", file=sys.stderr)
     except NotImplementedError:
         print("  WARNING: reminders module not yet implemented.", file=sys.stderr)
     except Exception as e:
         print(f"  WARNING: reminders module failed: {e}", file=sys.stderr)
+
+    # Write open_items and owed AFTER reminders (since reminders add reminder_fee items)
+    try:
+        print("Writing open items and owed...", file=sys.stderr)
+        from clubadmin.open_items import write_open_items
+        write_open_items(open_items, output_dir)
+        owed = _compute_owed(open_items)
+        from clubadmin.payments import write_owed
+        write_owed(owed, output_dir)
+        print("  Done.", file=sys.stderr)
+    except Exception as e:
+        print(f"  WARNING: failed to write open items/owed: {e}", file=sys.stderr)
 
     print("Pipeline complete.", file=sys.stderr)
 

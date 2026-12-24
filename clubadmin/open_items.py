@@ -263,6 +263,14 @@ def write_open_items(
         open_items: List of OpenItem objects.
         output_dir: Path to the output directory.
     """
+    # Sort items according to R-30 order
+    kind_order = {"fee": 0, "event": 1, "return_fee": 2, "reminder_fee": 3}
+    def sort_key(item):
+        ko = kind_order.get(item.kind, 99)
+        event_id = item.event_id if item.event_id is not None else ""
+        return (item.member_id, item.year, ko, item.date, event_id)
+    open_items.sort(key=sort_key)
+    
     output_path = os.path.join(output_dir, "open_items.csv")
     with open(output_path, "w", encoding="utf-8", newline="") as f:
         writer = csv.writer(f, lineterminator="\n")

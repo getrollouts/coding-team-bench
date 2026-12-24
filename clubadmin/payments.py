@@ -657,6 +657,16 @@ def process_payments(
 
 def write_allocations(allocations: List[AllocationRecord], output_dir: str) -> None:
     """Write allocations to CSV (F-20)."""
+    # Sort by date, booking_id, member_id, item_year, item_kind (R-30 order, credit last), rule
+    kind_order = {'fee': 0, 'event': 1, 'return_fee': 2, 'reminder_fee': 3}
+    def alloc_sort_key(a):
+        if a.item_kind == 'credit':
+            ko = 100
+        else:
+            ko = kind_order.get(a.item_kind, 99)
+        return (a.date, a.booking_id, a.member_id, a.item_year, ko, a.rule)
+    allocations.sort(key=alloc_sort_key)
+
     output_path = os.path.join(output_dir, 'allocations.csv')
     with open(output_path, 'w', encoding='utf-8', newline='') as f:
         writer = csv.writer(f, lineterminator='\n')
