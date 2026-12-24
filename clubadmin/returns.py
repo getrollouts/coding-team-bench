@@ -84,8 +84,9 @@ def process_returns(
     # Collect allocations to remove
     allocations_to_remove = []
 
-    # Track credits to remove: member_ids whose credits were created by returned payments
-    credits_to_remove = set()
+    # Track credits to remove: member_id -> total credit amount to remove
+    # This tracks the specific amounts, not just member_ids
+    credits_to_remove = defaultdict(float)
 
     for return_bl, original_booking_id in return_lines:
         original_allocs = allocs_by_booking.get(original_booking_id, [])
@@ -114,9 +115,11 @@ def process_returns(
                         break
 
             # If the allocation was a credit created by the returned payment,
-            # mark the credit for removal
+            # track the specific amount to remove for this member
             if alloc.kind == 'credit':
-                credits_to_remove.add(alloc.member_id)
+                credits_to_remove[alloc.member_id] = _round2(
+                    credits_to_remove[alloc.member_id] + alloc.amount
+                )
 
             allocations_to_remove.append(alloc)
 
@@ -148,8 +151,26 @@ def process_returns(
         reversed_booking_ids.add(original_booking_id)
 
     # Remove credits that were created by returned payments
+    # R-48: "any credit it created is removed" - subtract the amount from the member's total
     if credits_to_remove:
-        credits[:] = [c for c in credits if c.member_id not in credits_to_remove]
+        # First, aggregate all credits by member_id
+        credits_by_member = defaultdict(float)
+        for c in credits:
+            credits_by_member[c.member_id] = _round2(
+                credits_by_member[c.member_id] + c.amount
+            )
+        
+        # Now subtract the amounts to remove
+        new_credits = []
+        for mid in sorted(credits_by_member.keys()):
+            if mid in credits_to_remove:
+                remaining = _round2(credits_by_member[mid] - credits_to_remove[mid])
+                if remaining > 0:
+                    new_credits.append(Credit(member_id=mid, amount=remaining))
+            else:
+                new_credits.append(Credit(member_id=mid, amount=credits_by_member[mid]))
+        
+        credits[:] = new_credits
 
     # Remove the original allocations from the allocations list
     if allocations_to_remove:
