@@ -124,16 +124,44 @@ def anonymise_deleted(
 ) -> List[Member]:
     """Anonymise deleted members: first_name='deleted', other fields empty.
 
+    According to R-91: For deleted members, anonymise:
+    - first_name = 'deleted'
+    - last_name, street, zip, city, email, iban are empty
+    - member_id and all other fields (birth_date, family_id, status, joined, left) stay
+
     Args:
         members: List of members.
         deleted_ids: List of member_ids that are deleted.
 
     Returns:
-        Updated list of members.
+        Updated list of members with deleted members anonymised.
 
     Implemented by: T03
     """
-    raise NotImplementedError
+    deleted_set = set(deleted_ids)
+    anonymised_members = []
+    for m in members:
+        if m.member_id in deleted_set:
+            # Create a new Member with anonymised fields
+            anonymised = Member(
+                member_id=m.member_id,
+                first_name='deleted',
+                last_name='',
+                birth_date=m.birth_date,
+                street='',
+                zip='',
+                city='',
+                email='',
+                iban='',
+                family_id=m.family_id,
+                status=m.status,
+                joined=m.joined,
+                left=m.left,
+            )
+            anonymised_members.append(anonymised)
+        else:
+            anonymised_members.append(m)
+    return anonymised_members
 
 
 def levenshtein_distance(s1: str, s2: str) -> int:
