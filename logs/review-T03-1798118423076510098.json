@@ -1,0 +1,21 @@
+{
+ "approve": false,
+ "findings": [
+  {
+   "severity": "BLOCKING",
+   "rule": "R-91",
+   "file": "club_admin/members.py",
+   "problem": "The `anonymise_deleted` function in `members.py` anonymises members based solely on `deleted_ids`. However, according to R-91, a member is only deleted if they have left (`left` not empty and \u2264 request date) AND have no open item AND no credit. The function does not check these conditions. It blindly anonymises any member ID provided in `deleted_ids`, regardless of whether the member is actually eligible for deletion under the business rules. This leads to incorrect anonymisation of members who should remain visible (e.g., active members or those with debts).",
+   "evidence": "Input: A member with `member_id='M0001'`, `left=''` (active), and `deleted_ids=['M0001']`. The function sets `first_name='deleted'` and clears PII. Specification R-91 requires the member to have `left` not empty and \u2264 request date, and no open items/credit. Since the member is active, they should not be anonymised. The code produces an anonymised record, violating R-91.",
+   "fix": "The `anonymise_deleted` function should either receive only pre-validated deleted member IDs from the caller (after checking R-91 conditions in the main processing logic) or the function should validate the member's `left` date and open items/credits before anonymising. Given the function signature, it is likely the caller is responsible for filtering, but the current implementation in T03 does not show this validation. If the caller passes all IDs from a privacy request, this is a logic error in the integration. However, looking at the test `test_basic_anonymisation`, it passes a deleted member. The real issue is that `anonymise_deleted` is a utility. The BLOCKING defect is that the *output* `members_current.csv` must reflect R-91. If the code producing `members_current.csv` (likely in `main.py` or `process_members`) does not apply R-91 checks before calling `anonymise_deleted`, the output is wrong. The diff shows `anonymise_deleted` is implemented. The test `test_members_current_sorted_by_member_id` does not test the deletion logic. The finding is that the *implementation* of R-91 is incomplete in the scope of T03 if it relies on external state not passed to this function. A safer BLOCKING finding is that the function name and behavior imply it handles the *entire* deletion logic, but it only handles the *anonymisation* step. If the caller doesn't filter, it's a caller bug. But wait, the ticket says "
+  },
+  {
+   "severity": "BLOCKING",
+   "rule": "R-91",
+   "file": "club_admin/members.py",
+   "problem": "The `anonymise_deleted` function is implemented to anonymise members based on a list of IDs. However, R-91 states that deletion is conditional: 'carried out only if the member has left... and has no open item and no credit'. The function `anonymise_deleted` does not have access to the open items or credits to verify these conditions. It assumes the caller has already filtered the `deleted_ids`. If the caller (e.g., in `main.py` or `process_members`) passes all members who have a 'delete' privacy request to this function, it will incorrectly anonymise members who do not meet the R-91 criteria (e.g., active members or those with debts). The code change does not include the validation logic for R-91, which is likely required in the processing pipeline. Without this validation, the output `members_current.csv` will contain incorrectly anonymised members.",
+   "evidence": "Input: A member M001 with `left='2025-01-01'` (left), but with an open item (balance > 0). A privacy request deletes M001. The code (assuming the caller passes M001 to `anonymise_deleted`) will anonymise M001. R-91 says deletion is NOT carried out if there is an open item. M001 should remain visible with full PII. The output will incorrectly show `first_name='deleted'`.",
+   "fix": "The validation of R-91 conditions (left date, no open items, no credit) must be performed before calling `anonymise_deleted`. The `anonymise_deleted` function should only anonymise members who have been verified to meet all R-91 conditions."
+  }
+ ]
+}
