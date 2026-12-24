@@ -71,6 +71,12 @@ def process_returns(
     # Track which members were returned
     returned_members = set()
     
+    # Collect allocations to remove (to avoid modifying list during iteration)
+    allocations_to_remove = []
+    
+    # Track credits to remove: member_ids whose credits were created by returned payments
+    credits_to_remove = set()
+    
     for return_bl, original_booking_id in return_lines:
         original_allocs = allocs_by_booking.get(original_booking_id, [])
         
@@ -86,14 +92,14 @@ def process_returns(
                             oi.amount_open = oi.amount_original
                         break
             
-            # If the allocation was a credit (booking_id is empty), restore credits
-            if alloc.booking_id == '':
-                for c in credits:
-                    if c.member_id == alloc.member_id:
-                        c.amount = _round2(c.amount + alloc.amount)
-                        break
+            # If the allocation was a credit created by the returned payment,
+            # mark the credit for removal (R-48: "any credit it created is removed")
+            # Credit allocations from bank payments have booking_id != '' and kind == 'credit'
+            if alloc.booking_id != '' and alloc.kind == 'credit':
+                credits_to_remove.add(alloc.member_id)
             
             returned_members.add(alloc.member_id)
+            allocations_to_remove.append(alloc)
         
         # Add return_fee as a new open item
         member_id = None
@@ -126,11 +132,14 @@ def process_returns(
                     amount_original=return_fee,
                     amount_open=return_fee,
                 ))
-        
-        # Remove the original allocations from the allocations list
-        for alloc in original_allocs:
-            if alloc in allocations:
-                allocations.remove(alloc)
+    
+    # Remove credits that were created by returned payments
+    if credits_to_remove:
+        credits[:] = [c for c in credits if c.member_id not in credits_to_remove]
+    
+    # Remove the original allocations from the allocations list
+    if allocations_to_remove:
+        allocations[:] = [a for a in allocations if a not in allocations_to_remove]
     
     # Sort open items by R-30
     from clubadmin.open_items import _r30_sort_key
