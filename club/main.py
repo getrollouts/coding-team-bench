@@ -107,6 +107,7 @@ def run_batch(input_dir, output_dir):
     # Step 1: Apply member changes (T02) -> F-03, F-04
     print("Applying member changes...", file=sys.stderr)
     try:
+        original_members = list(members)
         updated_members, audit_entries, rejected_changes = apply_changes(members, changes, today)
         rejected_dicts = [rejected_to_dict(r) for r in rejected_changes]
         write_rejected_changes(os.path.join(output_dir, 'rejected_changes.csv'), rejected_dicts)
@@ -139,7 +140,7 @@ def run_batch(input_dir, output_dir):
     # Step 3: Compute fees (T04) -> F-10
     print("Computing fees...", file=sys.stderr)
     try:
-        fees = compute_fees(updated_members, config, discounts)
+        fees = compute_fees(original_members, updated_members, config, discounts, changes)
         fees_dicts = [fee_to_dict(f) for f in fees]
         write_fees(os.path.join(output_dir, 'fees.csv'), fees_dicts)
         print("  Computed " + str(len(fees)) + " fee records", file=sys.stderr)

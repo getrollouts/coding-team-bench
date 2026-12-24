@@ -52,7 +52,7 @@ acceptance/                     # Acceptance test data (read-only)
 ### club/fees.py - Fee Computation (T04)
 - `round_half_up(value: float) -> float` - R-01: Half-up rounding
 - `get_fee_class_for_date(member, date) -> str` - R-20: Determine fee class
-- `compute_fees(members, config, discounts) -> List[Fee]` - R-20 to R-23: Compute all fees
+- `compute_fees(original_members, updated_members, config, discounts, changes) -> List[Fee]` - R-20 to R-23: Compute all fees
 
 ### club/output.py - Output Writing
 - `write_csv(filepath, rows, fieldnames)` - Generic CSV writer
