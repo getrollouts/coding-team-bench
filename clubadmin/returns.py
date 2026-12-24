@@ -34,34 +34,21 @@ def process_returns(
     config,
     returned_booking_ids=None,
 ):
-    """Process returns (R-48).
-
-    R-48: Returns are negative bank lines or CAMT with RvslInd=true that reference
-    RETURN + booking_id of an earlier processed payment. They reverse allocations,
-    remove credits, and add return_fee.
-
-    Returns:
-        (open_items, allocations, credits, reversed_booking_ids)
-        reversed_booking_ids is a set of original booking_ids that were reversed,
-        including those that were unmatched (R-44).
-    """
+    """Process returns (R-48)."""
     return_fee = config.get('return_fee', 5.0)
 
     if returned_booking_ids is None:
         returned_booking_ids = set()
 
-    # Build a lookup for allocations by booking_id
     allocs_by_booking = defaultdict(list)
     for alloc in allocations:
         allocs_by_booking[alloc.booking_id].append(alloc)
 
-    # Build set of positive non-return booking_ids
     positive_booking_ids = set()
     for bl in bank_lines:
         if bl.amount > 0 and not bl.is_return:
             positive_booking_ids.add(bl.booking_id)
 
-    # Identify returns: negative bank lines or is_return that reference RETURN + booking_id
     return_lines = []
     unknown_returns = []
 
@@ -75,35 +62,30 @@ def process_returns(
             else:
                 unknown_returns.append(bl)
 
-    # Sort return lines by date, then booking_id
     return_lines.sort(key=lambda x: (x[0].date, x[0].booking_id))
 
-    # Track which original booking_ids were reversed (including unmatched)
     reversed_booking_ids = set()
+    already_reversed_booking_ids = set()
 
-    # Collect allocations to remove
     allocations_to_remove = []
-
-    # Track credits to remove: member_id -> total credit amount to remove
-    # This tracks the specific amounts, not just member_ids
     credits_to_remove = defaultdict(float)
 
     for return_bl, original_booking_id in return_lines:
+        if original_booking_id in already_reversed_booking_ids:
+            unknown_returns.append(return_bl)
+            continue
+
         original_allocs = allocs_by_booking.get(original_booking_id, [])
 
         if not original_allocs:
-            # The returned payment was unmatched
-            # R-48: "only its booking is reversed, without fee"
-            # Still mark it as reversed so it's excluded from unmatched.csv
             reversed_booking_ids.add(original_booking_id)
+            already_reversed_booking_ids.add(original_booking_id)
             continue
 
-        # Track the members from the original allocations
         original_members = set()
         for alloc in original_allocs:
             original_members.add(alloc.member_id)
 
-            # Add back the amount to the open item
             for oi in open_items:
                 if (oi.member_id == alloc.member_id and
                     oi.year == alloc.year and
@@ -114,8 +96,6 @@ def process_returns(
                             oi.amount_open = oi.amount_original
                         break
 
-            # If the allocation was a credit created by the returned payment,
-            # track the specific amount to remove for this member
             if alloc.kind == 'credit':
                 credits_to_remove[alloc.member_id] = _round2(
                     credits_to_remove[alloc.member_id] + alloc.amount
@@ -123,7 +103,6 @@ def process_returns(
 
             allocations_to_remove.append(alloc)
 
-        # Add return_fee as a new open item for the member with lowest member_id
         if original_members:
             member_id = min(original_members)
             existing = None
@@ -147,20 +126,16 @@ def process_returns(
                     amount_open=return_fee,
                 ))
 
-        # Mark the original booking as reversed
         reversed_booking_ids.add(original_booking_id)
+        already_reversed_booking_ids.add(original_booking_id)
 
-    # Remove credits that were created by returned payments
-    # R-48: "any credit it created is removed" - subtract the amount from the member's total
     if credits_to_remove:
-        # First, aggregate all credits by member_id
         credits_by_member = defaultdict(float)
         for c in credits:
             credits_by_member[c.member_id] = _round2(
                 credits_by_member[c.member_id] + c.amount
             )
-        
-        # Now subtract the amounts to remove
+
         new_credits = []
         for mid in sorted(credits_by_member.keys()):
             if mid in credits_to_remove:
@@ -169,29 +144,22 @@ def process_returns(
                     new_credits.append(Credit(member_id=mid, amount=remaining))
             else:
                 new_credits.append(Credit(member_id=mid, amount=credits_by_member[mid]))
-        
+
         credits[:] = new_credits
 
-    # Remove the original allocations from the allocations list
     if allocations_to_remove:
         allocations[:] = [a for a in allocations if a not in allocations_to_remove]
 
-    # Sort open items by R-30
     from clubadmin.open_items import _r30_sort_key
     open_items.sort(key=_r30_sort_key)
 
-    # Sort allocations by date, booking_id, then R-30 order
     allocations.sort(key=lambda a: (a.date, a.booking_id, a.member_id, _r30_sort_key_alloc(a)))
 
-    return open_items, allocations, credits, reversed_booking_ids
+    return open_items, allocations, credits, reversed_booking_ids, unknown_returns
 
 
 def get_return_booking_ids(bank_lines):
-    """Identify return bank lines and return_booking_ids.
-
-    Returns:
-        (return_booking_ids, unknown_return_lines)
-    """
+    """Identify return bank lines and return_booking_ids."""
     processed_booking_ids = set()
     for bl in bank_lines:
         if bl.amount > 0 and not bl.is_return:

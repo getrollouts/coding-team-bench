@@ -259,10 +259,12 @@ def main() -> None:
             bank_lines_list, config, members_current
         )
         return_booking_ids, unknown_return_lines = get_return_booking_ids(bank_lines_list)
-        open_items_list, allocations_list, credits_list, reversed_booking_ids = process_returns(
+        open_items_list, allocations_list, credits_list, reversed_booking_ids, unknown_return_lines_from_process = process_returns(
             bank_lines_list, open_items_list, allocations_list,
             credits_list, config, returned_booking_ids=return_booking_ids
         )
+        # Merge unknown returns from process_returns with those from get_return_booking_ids
+        unknown_return_lines.extend(unknown_return_lines_from_process)
 
         # F-20: allocations.csv
         alloc_dicts = []
