@@ -87,9 +87,7 @@ def apply_member_changes(
         # Get old value for audit
         old_value = members_dict[member_id][field]
 
-        # Handle 'status' specially - it changes from the date on
-        # For all other fields, only the value after all changes counts
-        # But we still apply the change (update the value)
+        # Apply the change (update the value)
         members_dict[member_id][field] = new_value
 
         # Create audit entry
@@ -122,6 +120,9 @@ def apply_member_changes(
             left=d["left"],
         ))
 
+    # Ensure output is sorted by member_id ascending (F-01 requirement)
+    updated_members.sort(key=lambda m: m.member_id)
+
     return updated_members, rejected_changes, audit_entries
 
 
@@ -151,14 +152,14 @@ def detect_duplicates(members: list[Member]) -> list[Duplicate]:
                 email_index[email_lower] = []
             email_index[email_lower].append(i)
 
-    # Build index by birth date
+    # Build index by birth date (including empty birth dates)
     birth_date_index: dict[str, list[int]] = {}
     for i, m in enumerate(members):
         bd = m.birth_date
-        if bd:
-            if bd not in birth_date_index:
-                birth_date_index[bd] = []
-            birth_date_index[bd].append(i)
+        # Include empty birth dates - "same birth date" includes empty == empty
+        if bd not in birth_date_index:
+            birth_date_index[bd] = []
+        birth_date_index[bd].append(i)
 
     # Track duplicate pairs already added (by member_id pair)
     seen_pairs: set[tuple[str, str]] = set()
