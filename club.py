@@ -378,6 +378,7 @@ def main():
                 item['date'], item['event_id'])
     open_items.sort(key=item_sort_key)
 
+
     # ============================================================
     # Step 6: Process payments
     # ============================================================
@@ -438,31 +439,6 @@ def main():
             return matches[0]
         return None
 
-    def find_by_sender_name(sender_val):
-        """R-43: Match by sender name or reference using Levenshtein."""
-        if not sender_val:
-            return None
-        norm_sender = norm_name(sender_val)
-        if not norm_sender:
-            return None
-        # Check full name match first
-        matches = []
-        for mid, mem in members.items():
-            full_name = norm_name(f"{mem.get('first_name', '')} {mem.get('last_name', '')}")
-            if full_name == norm_sender:
-                matches.append(mid)
-        if len(matches) == 1:
-            return matches[0]
-        # Check last_name first_name
-        matches2 = []
-        for mid, mem in members.items():
-            full_name = norm_name(f"{mem.get('last_name', '')} {mem.get('first_name', '')}")
-            if full_name == norm_sender:
-                matches2.append(mid)
-        if len(matches2) == 1:
-            return matches2[0]
-        return None
-
     def find_by_reference_name(reference_val, members_dict):
         """R-43: Match by reference using Levenshtein on consecutive words."""
         if not reference_val:
@@ -493,6 +469,46 @@ def main():
                     break
         if len(matches) == 1:
             return matches[0]
+        return None
+
+    def find_by_name_combined(reference_val, sender_val, members_dict):
+        """R-43: Match by name using Levenshtein on consecutive words in reference OR sender.
+        Returns the member ID if exactly one member matches, None otherwise."""
+        if not reference_val and not sender_val:
+            return None
+        matches = set()
+        for mid, mem in members_dict.items():
+            for name_form in [
+                norm_name(f"{mem.get('first_name', '')} {mem.get('last_name', '')}"),
+                norm_name(f"{mem.get('last_name', '')} {mem.get('first_name', '')}")
+            ]:
+                if not name_form:
+                    continue
+                name_words = name_form.split()
+                if not name_words:
+                    continue
+                # Check reference
+                if reference_val:
+                    norm_ref = norm_name(reference_val)
+                    ref_words = norm_ref.split()
+                    if ref_words and len(name_words) <= len(ref_words):
+                        for i in range(len(ref_words) - len(name_words) + 1):
+                            seq = ' '.join(ref_words[i:i+len(name_words)])
+                            if levenshtein(seq, name_form) <= 2:
+                                matches.add(mid)
+                                break
+                # Check sender
+                if sender_val:
+                    norm_sender = norm_name(sender_val)
+                    sender_words = norm_sender.split()
+                    if sender_words and len(name_words) <= len(sender_words):
+                        for i in range(len(sender_words) - len(name_words) + 1):
+                            seq = ' '.join(sender_words[i:i+len(sender_words)])
+                            if levenshtein(seq, name_form) <= 2:
+                                matches.add(mid)
+                                break
+        if len(matches) == 1:
+            return list(matches)[0]
         return None
 
     def find_family_match(reference, sender, sender_iban_val, ref_name_result=None):
@@ -561,6 +577,30 @@ def main():
             })
             remaining = round2(remaining - alloc)
         return remaining
+
+    def find_by_sender_name(sender_val):
+        """R-43: Match by sender name."""
+        if not sender_val:
+            return None
+        norm_sender = norm_name(sender_val)
+        if not norm_sender:
+            return None
+        matches = []
+        for mid, mem in members.items():
+            full_name = norm_name(f"{mem.get('first_name', '')} {mem.get('last_name', '')}")
+            if full_name == norm_sender:
+                matches.append(mid)
+        if len(matches) == 1:
+            return matches[0]
+        matches2 = []
+        for mid, mem in members.items():
+            full_name = norm_name(f"{mem.get('last_name', '')} {mem.get('first_name', '')}")
+            if full_name == norm_sender:
+                matches2.append(mid)
+        if len(matches2) == 1:
+            return matches2[0]
+        return None
+
 
     # Collect all bank lines
     all_bank_lines = []
@@ -749,10 +789,8 @@ def main():
             if matched_member:
                 rule = 'R-42'
             else:
-                # R-43: Name matching on reference first, then sender
-                matched_member = find_by_reference_name(reference, members)
-                if matched_member is None:
-                    matched_member = find_by_sender_name(sender)
+                # R-43: Name matching on reference and sender combined
+                matched_member = find_by_name_combined(reference, sender, members)
                 if matched_member:
                     rule = 'R-43'
                 else:
@@ -795,6 +833,7 @@ def main():
             })
             remaining_credit = round2(remaining_credit - use)
         credits[mid] = remaining_credit
+
 
     # ============================================================
     # F-01: members_current.csv
@@ -856,6 +895,12 @@ def main():
               ['date', 'change_id', 'member_id', 'field', 'old_value', 'new_value'])
 
     # F-20: allocations.csv
+
+    # Sort allocations by date, booking_id, member_id, item_year, item_kind (R-30 order), rule
+    kind_order = {'fee': 0, 'event': 1, 'return_fee': 2, 'reminder_fee': 3, 'credit': 4}
+    allocations.sort(key=lambda x: (x['date'], x['booking_id'], x['member_id'], x['item_year'], kind_order.get(x['item_kind'], 99), x['rule']))
+
+
     write_csv(os.path.join(output_dir, 'allocations.csv'), allocations,
               ['booking_id', 'date', 'member_id', 'rule', 'item_year', 'item_kind', 'amount'])
 
@@ -981,8 +1026,12 @@ def main():
             })
             member_owed[mid] = round2(member_owed.get(mid, 0) + fee)
 
-    write_csv(os.path.join(output_dir, 'reminders.csv'), reminders_list,
-              ['member_id', 'year', 'level', 'open_amount', 'fee'])
+    write_csv(os.path.join(output_dir, "reminders.csv"), reminders_list,
+              ["member_id", "year", "level", "open_amount", "fee"])
+
+    # Re-sort open_items after reminder_fee items were added
+    kind_order2 = {"fee": 0, "event": 1, "return_fee": 2, "reminder_fee": 3}
+    open_items.sort(key=lambda x: (x["member_id"], x["year"], kind_order2.get(x["kind"], 99), x["date"], x["event_id"]))
 
     # F-22: credits.csv
     credits_out = [{'member_id': mid, 'amount': fmt(amt)}
@@ -1008,13 +1057,13 @@ def main():
         if item['amount_open'] > 0:
             open_items_out.append({
                 'member_id': item['member_id'], 'year': str(item['year']),
-                'kind': item['kind'], 'date': item['date'].isoformat(),
+                'kind': item['kind'], 'date': item['date'].isoformat() if hasattr(item['date'], 'isoformat') else str(item['date']),
                 'amount_original': fmt(item['amount_original']),
                 'amount_open': fmt(item['amount_open'])
             })
     write_csv(os.path.join(output_dir, 'open_items.csv'), open_items_out,
               ['member_id', 'year', 'kind', 'date', 'amount_original', 'amount_open'])
 
-    # ============================================================
 if __name__ == '__main__':
     main()
+
