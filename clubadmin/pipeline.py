@@ -252,15 +252,16 @@ def main() -> None:
     # =========================================================================
     def step7_alloc():
         from clubadmin.allocation import allocate_payments
-        from clubadmin.returns import process_returns
+        from clubadmin.returns import process_returns, get_return_booking_ids
         nonlocal allocations_list, open_items_list, credits_list
         allocations_list, open_items_list, credits_list = allocate_payments(
             match_results_list, open_items_list, credits_prev,
             bank_lines_list, config, members_current
         )
-        allocations_list, open_items_list, credits_list = process_returns(
+        return_booking_ids, unknown_return_lines = get_return_booking_ids(bank_lines_list)
+        open_items_list, allocations_list, credits_list = process_returns(
             bank_lines_list, open_items_list, allocations_list,
-            credits_list, config
+            credits_list, config, returned_booking_ids=return_booking_ids
         )
 
         # F-20: allocations.csv
@@ -286,6 +287,8 @@ def main() -> None:
         for mr in match_results_list:
             if mr.rule_applied != 'R-44':
                 matched_booking_ids.add(mr.booking_id)
+        # Also add return_booking_ids as "matched" so they don't appear unmatched
+        matched_booking_ids.update(return_booking_ids)
         unmatched_dicts = []
         for b in bank_lines_list:
             if b.booking_id not in matched_booking_ids:
@@ -297,6 +300,16 @@ def main() -> None:
                     "reference": b.reference,
                     "reason": "no_match",
                 })
+        # Add unknown returns to unmatched
+        for b in unknown_return_lines:
+            unmatched_dicts.append({
+                "booking_id": b.booking_id,
+                "date": b.date,
+                "amount": fmt_amount(b.amount),
+                "sender": b.sender,
+                "reference": b.reference,
+                "reason": "unknown_return",
+            })
         write_csv(
             os.path.join(output_dir, "unmatched.csv"),
             unmatched_dicts,
