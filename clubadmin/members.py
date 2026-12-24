@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Optional
 from collections import defaultdict
+import re
+import unicodedata
 
 from clubadmin.data_types import Member, Change
 
@@ -16,17 +18,99 @@ def apply_member_changes(
 
     Returns (members_after_changes, rejected_changes, audit_lines).
     """
-    raise NotImplementedError
+    # Valid fields are all columns of members.csv except member_id
+    valid_fields = {
+        "first_name", "last_name", "birth_date", "street", "zip", "city",
+        "email", "iban", "family_id", "status", "joined", "left"
+    }
+
+    # Build a dict of member_id -> Member for lookup
+    members_dict = {m.member_id: m for m in members}
+
+    # Filter changes: only those with date <= today
+    # Sort by date, then change_id
+    today_filtered = [c for c in changes if c.date <= today]
+    sorted_changes = sorted(today_filtered, key=lambda c: (c.date, c.change_id))
+
+    rejected_changes = []
+    audit_lines = []
+
+    for change in sorted_changes:
+        # Check if member exists
+        if change.member_id not in members_dict:
+            rejected_changes.append({
+                "change_id": change.change_id,
+                "member_id": change.member_id,
+                "field": change.field,
+                "reason": "unknown_member",
+            })
+            continue
+
+        # Check if field is valid
+        if change.field not in valid_fields:
+            rejected_changes.append({
+                "change_id": change.change_id,
+                "member_id": change.member_id,
+                "field": change.field,
+                "reason": "unknown_field",
+            })
+            continue
+
+        member = members_dict[change.member_id]
+        old_value = getattr(member, change.field)
+
+        # For all fields (including status), just set the new value
+        # The spec says for status: "the old status applies until the day before"
+        # Since we apply in date order, the last status change before today is effective
+        setattr(member, change.field, change.new_value)
+
+        audit_lines.append({
+            "date": change.date,
+            "change_id": change.change_id,
+            "member_id": change.member_id,
+            "field": change.field,
+            "old_value": old_value,
+            "new_value": change.new_value,
+        })
+
+    return list(members_dict.values()), rejected_changes, audit_lines
 
 
 def anonymize_member(member: Member) -> Member:
     """Anonymize a deleted member (R-91)."""
-    raise NotImplementedError
+    from dataclasses import replace
+    return replace(
+        member,
+        first_name="deleted",
+        last_name="",
+        street="",
+        zip="",
+        city="",
+        email="",
+        iban="",
+    )
 
 
 def normalize_name(name: str) -> str:
     """Normalize a name for comparison (R-11)."""
-    raise NotImplementedError
+    # Replace special characters
+    name = name.lower()
+    name = name.replace("ä", "ae")
+    name = name.replace("ö", "oe")
+    name = name.replace("ü", "ue")
+    name = name.replace("ß", "ss")
+
+    # Remove accents
+    name = unicodedata.normalize("NFD", name)
+    name = "".join(c for c in name if unicodedata.category(c) != "Mn")
+
+    # Replace every character except a-z with a space
+    name = re.sub(r"[^a-z]", " ", name)
+
+    # Collapse spaces and strip
+    name = re.sub(r"\s+", " ", name).strip()
+
+    return name
 
 
 def find_duplicates(members: list[Member]) -> list[dict]:
@@ -34,4 +118,57 @@ def find_duplicates(members: list[Member]) -> list[dict]:
 
     Returns list of dicts with member_id_a, member_id_b, reason.
     """
-    raise NotImplementedError
+    from difflib import SequenceMatcher
+
+    # Group members by email (case-insensitive)
+    email_groups = defaultdict(list)
+    for m in members:
+        if m.email and m.email.strip():
+            email_groups[m.email.lower()].append(m)
+
+    # Find duplicates by email
+    email_dupes = set()
+    for email, group in email_groups.items():
+        if len(group) > 1:
+            for i in range(len(group)):
+                for j in range(i + 1, len(group)):
+                    a, b = group[i].member_id, group[j].member_id
+                    if a > b:
+                        a, b = b, a
+                    email_dupes.add((a, b))
+
+    # Find duplicates by name and birth date
+    name_birth_groups = defaultdict(list)
+    for m in members:
+        if m.birth_date and m.birth_date.strip():
+            norm_name = normalize_name(m.first_name + " " + m.last_name)
+            name_birth_groups[(m.birth_date, norm_name)].append(m)
+
+    name_dupes = set()
+    for key, group in name_birth_groups.items():
+        if len(group) > 1:
+            for i in range(len(group)):
+                for j in range(i + 1, len(group)):
+                    a, b = group[i].member_id, group[j].member_id
+                    if a > b:
+                        a, b = b, a
+                    name_dupes.add((a, b))
+
+    # Combine: email wins if both apply
+    results = []
+    all_pairs = set()
+    for a, b in email_dupes:
+        all_pairs.add((a, b, "email"))
+    for a, b in name_dupes:
+        if (a, b) not in email_dupes:
+            all_pairs.add((a, b, "name_birth"))
+
+    for a, b, reason in all_pairs:
+        results.append({
+            "member_id_a": a,
+            "member_id_b": b,
+            "reason": reason,
+        })
+
+    results.sort(key=lambda x: (x["member_id_a"], x["member_id_b"]))
+    return results
