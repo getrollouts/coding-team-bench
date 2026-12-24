@@ -123,12 +123,7 @@ def main() -> None:
     # =========================================================================
     # Step 1: Member changes (T02)
     # Outputs: F-03 (rejected_changes.csv), F-04 (audit.csv)
-    # Note: Only regular member changes are applied here. Deletion audit lines
-    # are added later after all processing (privacy requests are handled after
-    # all other processing per Section 12).
     # =========================================================================
-    # Keep a copy of original members for fee computation (before changes are applied)
-    # Deep copy members to preserve original state for fee computation
     import copy
     original_members = {m.member_id: copy.deepcopy(m) for m in members}
     def step1():
@@ -195,7 +190,6 @@ def main() -> None:
     # =========================================================================
     # Step 3: Fees (F-10)
     # =========================================================================
-    # Keep a copy of original members for fee computation
     def step3_fees():
         from clubadmin.fees import compute_fees
         fees = compute_fees(members_current, config, input_dir, changes, original_members)
@@ -254,7 +248,7 @@ def main() -> None:
 
     # =========================================================================
     # Step 7: Allocation, credits, returns
-    # Outputs: F-20, F-21, F-22, F-23, F-24
+    # Outputs: F-20 (allocations.csv), F-21 (unmatched.csv), F-22 (credits.csv)
     # =========================================================================
     def step7_alloc():
         from clubadmin.allocation import allocate_payments
@@ -288,7 +282,6 @@ def main() -> None:
         )
 
         # F-21: unmatched.csv
-        # Find unmatched bookings from match_results
         matched_booking_ids = set()
         for mr in match_results_list:
             if mr.rule_applied != 'R-44':
@@ -310,7 +303,8 @@ def main() -> None:
             ["booking_id", "date", "amount", "sender", "reference", "reason"],
         )
 
-        # F-22: credits.csv
+        # F-22: credits.csv (sorted by member_id)
+        credits_list.sort(key=lambda c: c.member_id)
         credit_dicts = []
         for c in credits_list:
             credit_dicts.append({
@@ -322,46 +316,12 @@ def main() -> None:
             credit_dicts,
             ["member_id", "amount"],
         )
-
-        # F-24: open_items.csv (only items with amount_open > 0)
-        open_item_dicts = []
-        for oi in open_items_list:
-            if oi.amount_open > 0:
-                open_item_dicts.append({
-                    "member_id": oi.member_id,
-                    "year": oi.year,
-                    "kind": oi.kind,
-                    "date": oi.date,
-                    "amount_original": fmt_amount(oi.amount_original),
-                    "amount_open": fmt_amount(oi.amount_open),
-                })
-        write_csv(
-            os.path.join(output_dir, "open_items.csv"),
-            open_item_dicts,
-            ["member_id", "year", "kind", "date", "amount_original", "amount_open"],
-        )
-
-        # F-23: owed.csv
-        owed_by_member = defaultdict(float)
-        for oi in open_items_list:
-            if oi.amount_open > 0:
-                owed_by_member[oi.member_id] += oi.amount_open
-        owed_dicts = []
-        for mid, amt in sorted(owed_by_member.items()):
-            owed_dicts.append({
-                "member_id": mid,
-                "amount": fmt_amount(amt),
-            })
-        write_csv(
-            os.path.join(output_dir, "owed.csv"),
-            owed_dicts,
-            ["member_id", "amount"],
-        )
     try_step("Step 7 (allocation/credits/returns)", step7_alloc)
 
     # =========================================================================
     # Step 8: Reminders
     # Outputs: F-40, F-41
+    # Also: F-23 (owed.csv), F-24 (open_items.csv) - after reminders add fees
     # =========================================================================
     def step8_reminders():
         from clubadmin.reminders import compute_reminders, write_reminder_letters
@@ -391,18 +351,53 @@ def main() -> None:
             reminders_list, members_current, open_items_list,
             config, output_dir
         )
+
+        # F-24: open_items.csv (only items with amount_open > 0)
+        # Sort by R-30 within member
+        from clubadmin.open_items import _r30_sort_key
+        open_item_dicts = []
+        for oi in open_items_list:
+            if oi.amount_open > 0:
+                open_item_dicts.append({
+                    "member_id": oi.member_id,
+                    "year": oi.year,
+                    "kind": oi.kind,
+                    "date": oi.date,
+                    "amount_original": fmt_amount(oi.amount_original),
+                    "amount_open": fmt_amount(oi.amount_open),
+                })
+        open_item_dicts.sort(key=lambda d: (d["member_id"], int(d["year"]) or 0, {"fee": 0, "event": 1, "return_fee": 2, "reminder_fee": 3}.get(d["kind"], 4), d["date"]))
+        write_csv(
+            os.path.join(output_dir, "open_items.csv"),
+            open_item_dicts,
+            ["member_id", "year", "kind", "date", "amount_original", "amount_open"],
+        )
+
+        # F-23: owed.csv
+        owed_by_member = defaultdict(float)
+        for oi in open_items_list:
+            if oi.amount_open > 0:
+                owed_by_member[oi.member_id] += oi.amount_open
+        owed_dicts = []
+        for mid, amt in sorted(owed_by_member.items()):
+            owed_dicts.append({
+                "member_id": mid,
+                "amount": fmt_amount(amt),
+            })
+        write_csv(
+            os.path.join(output_dir, "owed.csv"),
+            owed_dicts,
+            ["member_id", "amount"],
+        )
     try_step("Step 8 (reminders)", step8_reminders)
 
     # =========================================================================
     # Step 9: Privacy requests (Section 12)
-    # R-91 Deletion: after all processing, delete members who have left and
-    # no open items/credits. Add deletion audit lines to audit.csv.
     # =========================================================================
     def step9_privacy():
         nonlocal members_current, audit_lines
         from clubadmin.members import anonymize_member
         
-        # Build sets for quick lookup of open items and credits
         open_item_member_ids = set()
         for oi in open_items_list:
             if oi.amount_open > 0:
@@ -413,7 +408,6 @@ def main() -> None:
             if c.amount > 0:
                 credit_member_ids.add(c.member_id)
         
-        # Sort privacy requests by date, then request_id
         sorted_requests = sorted(privacy_requests, key=lambda r: (r.date, r.request_id))
         
         for req in sorted_requests:
@@ -421,7 +415,6 @@ def main() -> None:
                 continue
             
             member_id = req.member_id
-            # Find the member in members_current
             member = None
             for m in members_current:
                 if m.member_id == member_id:
@@ -429,26 +422,19 @@ def main() -> None:
                     break
             
             if member is None:
-                # Unknown member - skip (no audit line needed)
                 continue
             
-            # R-91: Delete only if member has left and no open items/credits
             if member.left == "" or member.left > req.date:
-                # Member not left or left date is after request date - refuse
                 continue
             
-            # Check for open items or credits
             if member_id in open_item_member_ids or member_id in credit_member_ids:
-                # Has open items or credits - refuse
                 continue
             
-            # Anonymize the member (R-91)
             for i, m in enumerate(members_current):
                 if m.member_id == member_id:
                     members_current[i] = anonymize_member(m)
                     break
             
-            # Add audit line for deletion (R-13, F-04)
             audit_lines.append({
                 "date": req.date,
                 "change_id": req.request_id,
@@ -458,7 +444,6 @@ def main() -> None:
                 "new_value": "deleted",
             })
         
-        # Rewrite audit.csv with deletion lines
         write_csv(
             os.path.join(output_dir, "audit.csv"),
             audit_lines,

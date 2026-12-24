@@ -121,16 +121,12 @@ def allocate_payments(
             continue
 
         if rule == 'R-45':
-            member_ids = mr.member_ids
-            sorted_ids = sorted(member_ids)
+            # R-45: member_ids are in the order they appear in the reference
+            member_ids_in_ref = mr.member_ids  # order from reference
+            sorted_ids = sorted(member_ids_in_ref)  # for allocation order (R-46 says member_id order)
             remaining = bl.amount
 
-            # Track which members had open items before this payment
-            had_open_items_before = {}
-            for mid in sorted_ids:
-                member_items = items_by_member.get(mid, [])
-                had_open_items_before[mid] = any(oi.amount_open > 0 for oi in member_items)
-
+            # Allocate to each member in sorted member_id order (R-46)
             for mid in sorted_ids:
                 member_items = items_by_member.get(mid, [])
                 allocs, remaining = _allocate_to_member(
@@ -139,15 +135,8 @@ def allocate_payments(
                 allocations.extend(allocs)
 
             if remaining > 0 and sorted_ids:
-                # Credit allocation rule for R-45:
-                # If first member had open items AND last member had open items before,
-                # credit goes to the last member. Otherwise, credit goes to the first member.
-                first_mid = sorted_ids[0]
-                last_mid = sorted_ids[-1]
-                if had_open_items_before.get(first_mid, False) and had_open_items_before.get(last_mid, False):
-                    credit_mid = last_mid
-                else:
-                    credit_mid = first_mid
+                # Credit goes to the last member in the reference order (R-45)
+                credit_mid = member_ids_in_ref[-1]
                 year = _get_member_year(items_by_member, credit_mid, bl.date[:4])
                 allocations.append(Allocation(
                     booking_id=booking_id,
@@ -179,7 +168,7 @@ def allocate_payments(
                 allocations.extend(allocs)
 
             if remaining > 0 and sorted_ids:
-                # Credit goes to the first member in sorted_ids for R-41
+                # R-46: for family payments, credit goes to the member with lowest member_id
                 first_mid = sorted_ids[0]
                 year = _get_member_year(items_by_member, first_mid, bl.date[:4])
                 allocations.append(Allocation(
