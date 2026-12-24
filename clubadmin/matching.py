@@ -63,12 +63,20 @@ def _find_name_match(normalized_name, normalized_text):
 
 
 def _find_single_member_by_name(normalized_text, candidates):
-    """Find exactly one candidate member whose name matches normalized_text."""
+    """Find exactly one candidate member whose name matches normalized_text.
+    
+    As per R-43, checks both 'first_name last_name' and 'last_name first_name' orders.
+    """
     matches = []
     for m in candidates:
-        full_name = _normalize(m.first_name + " " + m.last_name)
-        if _find_name_match(full_name, normalized_text):
-            matches.append(m.member_id)
+        # Try both name orders as per R-43 spec
+        for full_name in [
+            _normalize(m.first_name + " " + m.last_name),
+            _normalize(m.last_name + " " + m.first_name),
+        ]:
+            if _find_name_match(full_name, normalized_text):
+                matches.append(m.member_id)
+                break
     if len(matches) == 1:
         return matches[0]
     return None
