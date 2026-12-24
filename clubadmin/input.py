@@ -76,7 +76,11 @@ def read_member_changes(input_dir: str) -> list[MemberChange]:
 
 
 def read_open_items_prev(input_dir: str) -> list[OpenItem]:
-    """Read open_items_prev.csv from the input directory (optional)."""
+    """Read open_items_prev.csv from the input directory (optional).
+
+    The CSV has columns: member_id, year, kind, amount
+    Optionally: event_id (for event items that need R-30 sorting)
+    """
     path = os.path.join(input_dir, "open_items_prev.csv")
     if not os.path.exists(path):
         return []
@@ -86,6 +90,7 @@ def read_open_items_prev(input_dir: str) -> list[OpenItem]:
         for row in reader:
             year = int(row["year"])
             amount = Decimal(row["amount"])
+            event_id = row.get("event_id", "")
             items.append(OpenItem(
                 member_id=row["member_id"],
                 year=year,
@@ -93,6 +98,7 @@ def read_open_items_prev(input_dir: str) -> list[OpenItem]:
                 date=f"{year}-01-01",
                 amount_original=amount,
                 amount_open=amount,
+                event_id=event_id,
             ))
     return items
 

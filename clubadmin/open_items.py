@@ -31,6 +31,7 @@ def build_open_items(
             date=f"{item.year}-01-01",
             amount_original=item.amount_original,
             amount_open=item.amount_original,
+            event_id=item.event_id,
         ))
 
     # 2. Year fee items from F-10 (kind='fee')
@@ -51,11 +52,12 @@ def build_open_items(
                 date=fee_date,
                 amount_original=fee.fee,
                 amount_open=fee.fee,
+                event_id="",
             ))
 
     # 3. Sort per R-30: member_id, older year first, within year:
     #    fee, event, return_fee, reminder_fee; then by date; then event_id
-    items.sort(key=lambda x: (x.member_id, x.year, _item_sort_key(x.kind), x.date, ""))
+    items.sort(key=lambda x: (x.member_id, x.year, _item_sort_key(x.kind), x.date, x.event_id))
     return items
 
 
@@ -71,5 +73,5 @@ def _item_sort_key(kind: str) -> int:
 def sort_open_items(items: list[OpenItem]) -> list[OpenItem]:
     """Sort open items per R-30: member_id, older year first, within year:
     fee, event, return_fee, reminder_fee; then by date; then event_id."""
-    items.sort(key=lambda x: (x.member_id, x.year, _item_sort_key(x.kind), x.date, ""))
+    items.sort(key=lambda x: (x.member_id, x.year, _item_sort_key(x.kind), x.date, x.event_id))
     return items

@@ -84,6 +84,7 @@ class OpenItem:
     date: str  # YYYY-MM-DD
     amount_original: Decimal
     amount_open: Decimal
+    event_id: str = ""  # For event items, used in R-30 sorting
 
 
 @dataclass
