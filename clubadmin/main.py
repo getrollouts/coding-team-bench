@@ -32,6 +32,17 @@ from clubadmin.inputs import (
 )
 
 
+def _compute_owed(open_items: List[OpenItem]) -> List[OwedRecord]:
+    """Compute owed amounts from open items after all processing."""
+    from collections import defaultdict
+    owed_by_member = defaultdict(float)
+    for item in open_items:
+        if item.amount_open > 0:
+            owed_by_member[item.member_id] += item.amount_open
+    return [OwedRecord(member_id=mid, total_owed=round(amt, 2)) 
+            for mid, amt in sorted(owed_by_member.items()) if amt > 0]
+
+
 def run_pipeline(input_dir: str, output_dir: str) -> None:
     """Run the complete processing pipeline.
 
@@ -126,7 +137,7 @@ def run_pipeline(input_dir: str, output_dir: str) -> None:
     except Exception as e:
         print(f"  WARNING: fees module failed: {e}", file=sys.stderr)
 
-    # 5. Create open items
+    # 5. Create open items (but don't write yet - will write after payments)
     try:
         print("Creating open items...", file=sys.stderr)
         from clubadmin.open_items import create_open_items
@@ -138,8 +149,6 @@ def run_pipeline(input_dir: str, output_dir: str) -> None:
             events=events,
             registrations=registrations,
         )
-        from clubadmin.open_items import write_open_items
-        write_open_items(open_items, output_dir)
         print("  Done.", file=sys.stderr)
     except NotImplementedError:
         print("  WARNING: open_items module not yet implemented.", file=sys.stderr)
@@ -165,7 +174,11 @@ def run_pipeline(input_dir: str, output_dir: str) -> None:
         write_allocations(allocations, output_dir)
         write_unmatched(unmatched, output_dir)
         write_credits(credits, output_dir)
+        owed = _compute_owed(open_items)
         write_owed(owed, output_dir)
+        # Write open_items AFTER payments (F-24 shows post-payment state)
+        from clubadmin.open_items import write_open_items
+        write_open_items(open_items, output_dir)
         print("  Done.", file=sys.stderr)
     except NotImplementedError:
         print("  WARNING: payments module not yet implemented.", file=sys.stderr)
