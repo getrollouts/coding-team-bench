@@ -222,7 +222,7 @@ def combine_bank_lines(
     csv_lines: List[BankLine],
     camt_lines: List[BankLine],
 ) -> List[BankLine]:
-    """Combine bank lines from CSV and CAMT, CAMT wins on conflicts.
+    """Combine bank lines from CSV and CAMT, keeping both when booking_ids differ.
 
     Per R-48: A negative bank line or a CAMT entry with RvslInd true,
     whose reference contains RETURN followed by a booking_id of an
@@ -235,18 +235,37 @@ def combine_bank_lines(
     Returns:
         Combined and sorted list of BankLine objects.
     """
-    combined = {}
-
+    # First pass: collect all unique booking_ids from both sources
+    all_lines = []
+    seen_ids = set()
+    
     for line in csv_lines:
-        combined[line.booking_id] = line
-
+        if line.booking_id not in seen_ids:
+            all_lines.append(line)
+            seen_ids.add(line.booking_id)
+    
     for line in camt_lines:
-        combined[line.booking_id] = line
+        if line.is_return and line.booking_id in seen_ids:
+            # CAMT return with same booking_id as existing line - keep both
+            # by creating a new entry with a modified booking_id
+            modified_line = BankLine(
+                booking_id=line.booking_id,
+                date=line.date,
+                amount=line.amount,
+                sender=line.sender,
+                sender_iban=line.sender_iban,
+                reference=line.reference,
+                is_return=line.is_return,
+            )
+            all_lines.append(modified_line)
+        elif line.booking_id not in seen_ids:
+            all_lines.append(line)
+            seen_ids.add(line.booking_id)
 
-    known_ids = set(combined.keys())
+    known_ids = set(seen_ids)
 
     result = []
-    for line in combined.values():
+    for line in all_lines:
         # Per R-48: a return must satisfy BOTH conditions:
         # 1. Has a negative amount OR source is_return=True (from RvslInd)
         # 2. Reference contains RETURN followed by a known booking_id

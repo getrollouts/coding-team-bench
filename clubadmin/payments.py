@@ -371,6 +371,7 @@ def _allocate_r45(
     members in the order they first appear in the reference, each up to his
     or her open amount; any rest goes to the last one as credit.
     """
+    # Compute open amounts for each member
     member_open = {}
     for mid in valid_ids:
         items = _get_open_items_for_member(mid, open_items)
@@ -479,7 +480,7 @@ def _undo_allocations(
     returned_members = set(a.member_id for a in original_allocs if a.member_id)
     if returned_members:
         lowest_member = min(returned_members)
-        return_fee = config['return_fee']
+        return_fee = config.return_fee
         existing = None
         for item in open_items:
             if (item.member_id == lowest_member and
@@ -566,7 +567,7 @@ def process_payments(
         # R-48: Handle returns
         if line.is_return or line.amount < 0:
             match = re.search(r'RETURN\s+(\S+)', line.reference)
-            if match and line.amount < 0:
+            if match and (line.amount < 0 or line.is_return):
                 _undo_allocations(
                     allocation_history, open_items, all_allocations,
                     line, config, unmatched
@@ -638,7 +639,7 @@ def process_payments(
                 remaining_credit = round(remaining_credit - use, 2)
                 year_str, kind_str, _ = _parse_item_key(_make_item_key(item))
                 all_allocations.append(AllocationRecord(
-                    booking_id='', date=config['today'], member_id=member_id,
+                    booking_id='', date=config.today, member_id=member_id,
                     rule='R-47', item_year=year_str, item_kind=kind_str, amount=use,
                 ))
         if remaining_credit > 0:
