@@ -68,7 +68,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
     try:
         if current_members is not None:
             fee_records = fees_mod.compute_fees(
-                current_members, cfg.fees, year, discounts, cfg.family_cap
+                current_members, cfg.fees, year, discounts, cfg.family_cap, changes
             )
     except NotImplementedError:
         print("WARNING: fees module not yet implemented (NotImplementedError). Skipping fee outputs.", file=sys.stderr)

@@ -32,6 +32,10 @@ def apply_changes(
 
     Implemented by: T02
     """
+    # Save original status for each member before any changes are applied
+    for member in members:
+        member._original_status = member.status
+
     # Build a lookup of member_id -> index
     member_map = {m.member_id: idx for idx, m in enumerate(members)}
 
