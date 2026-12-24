@@ -133,9 +133,14 @@ def detect_duplicates(
                 m1, m2 = m2, m1
 
             # Check condition (a): same email (case-insensitive, not empty)
-            email1 = m1.email.strip()
-            email2 = m2.email.strip()
-            has_email_dup = email1 and email2 and email1.lower() == email2.lower()
+            # R-12: "same email (case-insensitive, not empty)"
+            # No stripping - compare as-is per spec
+            email1 = m1.email
+            email2 = m2.email
+            # Not empty means the string itself is non-empty (not just whitespace)
+            has_email_dup = (email1 and email2 and
+                           email1.strip() and email2.strip() and
+                           email1.lower() == email2.lower())
 
             # Check condition (b): same birth date AND normalized name distance <= 2
             has_name_dup = False
