@@ -1,0 +1,74 @@
+[
+  {
+    "id": "T01",
+    "title": "Project skeleton and infrastructure",
+    "description": "Create the project skeleton: run.sh entry point, package layout (clubadmin/), shared data types (pydantic/namedtuple models for members, fees, open items, payments, etc.), input reading infrastructure (config.json, members.csv, member_changes.csv), the test runner tests/run_all.py, and contract tests. Define the core data structures that all modules will share.",
+    "rules": ["R-01", "R-02", "R-03"],
+    "outputs": [],
+    "files": ["run.sh", "clubadmin/__init__.py", "clubadmin/models.py", "clubadmin/input.py", "tests/run_all.py", "tests/contract_tests.py"],
+    "depends_on": []
+  },
+  {
+    "id": "T02",
+    "title": "Member changes and current members (F-01, F-03)",
+    "description": "Implement member change processing per R-10: read member_changes.csv, apply changes with date <= today in order of date then change_id. Handle field=status (status changes from date on), other fields (value after all changes), field=left (leaving date). Empty new_value clears the field. Unknown member -> rejected. Unknown field -> rejected. Produce members_current.csv (F-01): all columns as of today, including former members. Produce rejected_changes.csv (F-03) with rejected changes in processing order.",
+    "rules": ["R-10", "R-11"],
+    "outputs": ["members_current.csv", "rejected_changes.csv"],
+    "files": ["clubadmin/members.py"],
+    "depends_on": ["T01"]
+  },
+  {
+    "id": "T03",
+    "title": "Duplicate detection and audit log (F-02, F-04)",
+    "description": "Implement duplicate detection per R-12: two members are probable duplicates if (a) same email (case-insensitive, not empty), or (b) same birth date and Levenshtein distance <= 2 between normalised names. Normalisation per R-11: lowercase, ae for a-umlaut, oe for o-umlaut, ue for u-umlaut, ss for eszett, remove accents, non a-z to space, collapse spaces. Produce duplicates.csv (F-02) with member_id_a < member_id_b, sorted by member_id_a then member_id_b. Implement audit log per R-13: every applied change produces one audit line. Produce audit.csv (F-04): date, change_id, member_id, field, old_value, new_value. Also include deletions (R-91): one line per deletion with date=request date, change_id=request_id, field=*, old_value empty, new_value=deleted.",
+    "rules": ["R-11", "R-12", "R-13"],
+    "outputs": ["duplicates.csv", "audit.csv"],
+    "files": ["clubadmin/members.py", "clubadmin/audit.py"],
+    "depends_on": ["T02"]
+  },
+  {
+    "id": "T04",
+    "title": "Fee computation (F-10)",
+    "description": "Implement fee computation per sections 4: R-20 (fee class per day: honorary, youth <18, student, pensioner or >=65, adult), R-21 (half-year fees: fee for half is half the annual fee of the class valid on the first day the member is a member in that half; a member owes a half if member on at least one day), R-22 (discount from discounts.csv, rounded per R-01), R-23 (family cap: members with same family_id pay at most family_cap per year after discounts, reduce fees starting with youngest member). Produce fees.csv (F-10): member_id, year, class_h1, class_h2, fee_h1, fee_h2, discount, family_reduction, fee.",
+    "rules": ["R-20", "R-21", "R-22", "R-23", "R-01", "R-02"],
+    "outputs": ["fees.csv"],
+    "files": ["clubadmin/fees.py"],
+    "depends_on": ["T02"]
+  },
+  {
+    "id": "T05",
+    "title": "Open items (F-24)",
+    "description": "Implement open items per section 5 and R-30: create open items from previous years (open_items_prev.csv, dated 01-01 of their year), year fee from F-10 (dated 01-01 of year or join date if later). Order items per R-30: older year first, within year fee/event/return_fee/reminder_fee, then by date, then event_id. Produce open_items.csv (F-24): member_id, year, kind, date, amount_original, amount_open.",
+    "rules": ["R-30", "R-02"],
+    "outputs": ["open_items.csv"],
+    "files": ["clubadmin/open_items.py"],
+    "depends_on": ["T04"]
+  },
+  {
+    "id": "T06",
+    "title": "Bank payment processing CSV and CAMT (R-40 to R-45)",
+    "description": "Implement bank payment processing per section 6: R-40 (member number in reference: M 0042, m-0042 pattern, single member id), R-41 (family: normalised reference or sender contains familie/family/fam + normalised last_name of a member with family_id), R-42 (reference pattern: matches a member id in reference text), R-43 (sender IBAN matching), R-44 (sender name matching with normalised names, Levenshtein <= 2), R-45 (ambiguous: multiple member ids or multiple families -> unmatched). Read bank_*.csv and camt_*.xml files. CAMT.053: parse namespace, extract Ntry, booking_id, date, amount, sender info, reference, RvslInd. CAMT wins over CSV for duplicate booking_ids. Process in date order then booking_id. Produce allocations.csv (F-20): member_id, booking_id, amount. Produce unmatched.csv (F-21): booking_id, amount.",
+    "rules": ["R-40", "R-41", "R-42", "R-43", "R-44", "R-45", "R-02"],
+    "outputs": ["allocations.csv", "unmatched.csv"],
+    "files": ["clubadmin/payments.py"],
+    "depends_on": ["T02", "T05"]
+  },
+  {
+    "id": "T07",
+    "title": "Credits, returns, and owed amounts (F-22, F-23)",
+    "description": "Implement credits per R-47: use previous credits from credits_prev.csv to pay open items (credits applied before payments, then after payments again). Implement returns per R-48: bank lines with amount < 0 are returns; reverse the allocation of the original payment (un-allocate, re-match as unmatched), apply return_fee from config.json. Produce credits.csv (F-22): member_id, amount. Produce owed.csv (F-23): member_id, amount_open (total open amount per member).",
+    "rules": ["R-47", "R-48", "R-01", "R-02"],
+    "outputs": ["credits.csv", "owed.csv"],
+    "files": ["clubadmin/payments.py", "clubadmin/open_items.py"],
+    "depends_on": ["T06", "T05"]
+  },
+  {
+    "id": "T08",
+    "title": "Reminders and reminder letters (F-40, F-41)",
+    "description": "Implement reminders per section 8: R-60 (due: overdue days = today - due_date, or today - (join_date + 30) for late joiners), R-61 (level: >14 days = level 1, >44 = level 2, >74 = level 3; new level at most one higher than previous highest level in reminders_prev.csv; no reminder if not higher), R-62 (not reminded: members in reminder_blocks.csv, members with active mandate, total open amount < 5.00), R-63 (reminder fee: adds reminder_fee item of reminder_fees[L] dated today). Produce reminders.csv (F-40): member_id, year, level, open_amount, fee. Produce letters/member_id.txt (F-41): reminder letter with proper formatting.",
+    "rules": ["R-60", "R-61", "R-62", "R-63", "R-01", "R-02"],
+    "outputs": ["reminders.csv", "letters"],
+    "files": ["clubadmin/reminders.py"],
+    "depends_on": ["T07", "T05"]
+  }
+]
