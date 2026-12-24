@@ -127,6 +127,10 @@ def main() -> None:
     # are added later after all processing (privacy requests are handled after
     # all other processing per Section 12).
     # =========================================================================
+    # Keep a copy of original members for fee computation (before changes are applied)
+    # Deep copy members to preserve original state for fee computation
+    import copy
+    original_members = {m.member_id: copy.deepcopy(m) for m in members}
     def step1():
         from clubadmin.members import apply_member_changes
         nonlocal members_current, rejected_changes, audit_lines
@@ -191,9 +195,10 @@ def main() -> None:
     # =========================================================================
     # Step 3: Fees (F-10)
     # =========================================================================
+    # Keep a copy of original members for fee computation
     def step3_fees():
         from clubadmin.fees import compute_fees
-        fees = compute_fees(members_current, config)
+        fees = compute_fees(members_current, config, input_dir, changes, original_members)
         nonlocal fee_dicts_list
         fee_dicts_list = []
         for f in fees:
