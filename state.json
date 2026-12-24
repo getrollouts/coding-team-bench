@@ -1,0 +1,103 @@
+{
+ "tickets": {
+  "T01": {
+   "id": "T01",
+   "title": "Project skeleton and infrastructure",
+   "description": "Create the project structure: run.sh entry point, Python package (club/), shared data types (dataclasses/namedtuples for Member, Change, Fee, etc.), input reading module (config.json, members.csv, member_changes.csv, discounts.csv), test runner (tests/run_all.py) that runs all acceptance tests, and contract tests that validate output file formats (CSV headers, field types, date/amount formats). run.sh must accept <input_dir> <output_dir> arguments. The package must use Python 3.13 standard library, pandas, and duckdb. No internet access. run.sh exits with code 2 and stderr message if a required input file (config.json or members.csv) is missing.",
+   "rules": [
+    "R-01",
+    "R-02",
+    "R-03"
+   ],
+   "outputs": [],
+   "files": [
+    "run.sh",
+    "club/__init__.py",
+    "club/data.py",
+    "club/input.py",
+    "club/output.py",
+    "tests/run_all.py",
+    "tests/contract_tests.py"
+   ],
+   "depends_on": [],
+   "status": "merged",
+   "attempts": 1
+  },
+  "T02": {
+   "id": "T02",
+   "title": "Apply member changes and produce audit/rejected_changes",
+   "description": "Read member_changes.csv (optional). Sort changes by date then change_id. For each change with date <= today: validate member_id exists in members list, validate field is a known column (not member_id). If valid, apply the change: for field=status, the new status applies from the change date onward (old status applies until the day before); for all other fields, only the final value after all changes counts; for field=left, set the leaving date; empty new_value clears the field. Log every applied change to audit.csv (F-04) with date, change_id, member_id, field, old_value, new_value. Log every rejected change to rejected_changes.csv (F-03) with change_id, member_id, field, reason (unknown_member or unknown_field). Changes are processed in order of date then change_id.",
+   "rules": [
+    "R-10",
+    "R-13"
+   ],
+   "outputs": [
+    "rejected_changes.csv",
+    "audit.csv"
+   ],
+   "files": [
+    "club/members.py",
+    "club/output.py"
+   ],
+   "depends_on": [
+    "T01"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T03": {
+   "id": "T03",
+   "title": "Produce current members list and detect duplicates",
+   "description": "Produce members_current.csv (F-01): all members with their final state after applying changes (from T02), as of today. Include all members including former members. For deleted members (R-91), anonymise: first_name=deleted, other PII fields empty. Produce duplicates.csv (F-02): detect probable duplicates using R-12. Two members are duplicates if (a) same email (case-insensitive, not empty), or (b) same birth_date and Levenshtein distance <= 2 between normalised full names. Normalised name (R-11): lower case, ae/oe/ue for umlauts, ss for eszett, accents removed, non a-z chars replaced by space, spaces collapsed. member_id_a < member_id_b. Reason is email if email match wins, name_birth otherwise. Sort by member_id_a, member_id_b.",
+   "rules": [
+    "R-11",
+    "R-12"
+   ],
+   "outputs": [
+    "members_current.csv",
+    "duplicates.csv"
+   ],
+   "files": [
+    "club/members.py",
+    "club/output.py"
+   ],
+   "depends_on": [
+    "T02"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T04": {
+   "id": "T04",
+   "title": "Compute member fees",
+   "description": "Compute yearly fees for all members who owe at least one half-year. For each half (H1: Jan-Jun, H2: Jul-Dec), determine if the member is a member on at least one day of that half (from joined to left, inclusive; empty left means still a member). The fee class for a half is determined by the member status and age on the first day of that half they are a member (R-20): honorary, youth if <18, student if status=student, pensioner if status=pensioner or age>=65, else adult. The half fee is half the annual fee of that class. Apply discounts from discounts.csv (R-22): percent reduction on the total year fee (sum of both halves). Apply family cap (R-23): members with same non-empty family_id together pay at most family_cap per year after discounts. Reduce fees starting with the youngest member (latest birth_date, ties: higher member_id first), each reduced to at most 0, until sum equals cap. Honorary members count as 0. Output fees.csv (F-10) with columns: member_id, year, class_h1, class_h2, fee_h1, fee_h2, discount, family_reduction, fee. Amounts rounded to 2 decimals half-up (R-01). Sort by member_id ascending.",
+   "rules": [
+    "R-20",
+    "R-21",
+    "R-22",
+    "R-23"
+   ],
+   "outputs": [
+    "fees.csv"
+   ],
+   "files": [
+    "club/fees.py",
+    "club/output.py"
+   ],
+   "depends_on": [
+    "T03"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "review_blocking": [],
+   "cont": "f12c37b9d9ab56ade299515e185d49581ad89a1c"
+  }
+ },
+ "merged": 3,
+ "known_failing": [],
+ "events": [],
+ "main_fails": [],
+ "review_failures": 1
+}
