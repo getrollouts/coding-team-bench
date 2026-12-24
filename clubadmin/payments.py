@@ -113,10 +113,9 @@ def _levenshtein_match_ref_sender(
         if normalized_ref:
             ref_words = normalized_ref.split()
             for rw in ref_words:
-                d = _levenshtein_distance(rw, first_name)
-                if d < member_best_dist:
-                    member_best_dist = d
-                d = _levenshtein_distance(rw, last_name)
+                d_first = _levenshtein_distance(rw, first_name)
+                d_last = _levenshtein_distance(rw, last_name)
+                d = min(d_first, d_last)
                 if d < member_best_dist:
                     member_best_dist = d
 
@@ -124,15 +123,51 @@ def _levenshtein_match_ref_sender(
         if normalized_sender:
             sender_words = normalized_sender.split()
             for sw in sender_words:
-                d = _levenshtein_distance(sw, first_name)
-                if d < member_best_dist:
-                    member_best_dist = d
-                d = _levenshtein_distance(sw, last_name)
+                d_first = _levenshtein_distance(sw, first_name)
+                d_last = _levenshtein_distance(sw, last_name)
+                d = min(d_first, d_last)
                 if d < member_best_dist:
                     member_best_dist = d
 
-        if member_best_dist <= 2 and member_best_dist < best_dist:
-            best_dist = member_best_dist
+        if member_best_dist <= 2:
+            if member_best_dist < best_dist:
+                best_dist = member_best_dist
+                best_member = m.member_id
+            elif member_best_dist == best_dist and m.member_id < best_member:
+                best_member = m.member_id
+
+    return best_member
+
+
+# Helper for family disambiguation - returns (best_member, best_total_dist)
+def _find_best_member_by_sender(
+    normalized_sender: str, members: List[Member]
+) -> Optional[str]:
+    """Find the member whose name best matches the sender name.
+    Returns the member_id with the best overall match (lowest total distance)."""
+    best_member = None
+    best_total = 999999
+
+    for m in members:
+        first_name = normalize_reference(m.first_name)
+        last_name = normalize_reference(m.last_name)
+        total_dist = 0
+        matched_words = 0
+
+        if normalized_sender:
+            sender_words = normalized_sender.split()
+            for sw in sender_words:
+                d_first = _levenshtein_distance(sw, first_name)
+                d_last = _levenshtein_distance(sw, last_name)
+                d = min(d_first, d_last)
+                total_dist += d
+                if d <= 2:
+                    matched_words += 1
+
+        if matched_words > 0 and total_dist < best_total:
+            best_total = total_dist
+            best_member = m.member_id
+        elif matched_words > 0 and total_dist == best_total and m.member_id < best_member:
             best_member = m.member_id
 
     return best_member
@@ -281,8 +316,8 @@ def _match_payment_to_member_with_rule(
                         iban_matches.append(mm.member_id)
                 if len(iban_matches) == 1:
                     return (iban_matches[0], 'R-41', mids)
-        # Try name matching on sender
-        sender_match = _levenshtein_match_ref_sender('', normalized_sender, members)
+        # Try name matching on sender to find the specific member
+        sender_match = _find_best_member_by_sender(normalized_sender, members)
         if sender_match and sender_match in all_candidate_ids:
             for fid, mids in family_candidates:
                 if sender_match in mids:
