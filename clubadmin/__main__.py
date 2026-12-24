@@ -138,7 +138,7 @@ def batch_run(input_dir, output_dir):
     # Step 4: Compute fees (T05, T06) - depends on members_current
     try:
         if members_current:
-            fees_list = fees.compute_fees(members_current, config, discounts_data, year)
+            fees_list = fees.compute_fees(members_current, config, discounts_data, year, members_data, changes_data)
             write_csv_file(
                 os.path.join(output_dir, 'fees.csv'),
                 fees_list,
