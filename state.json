@@ -1,0 +1,199 @@
+{
+ "tickets": {
+  "T01": {
+   "id": "T01",
+   "title": "Project skeleton and infrastructure",
+   "description": "Create the project skeleton: run.sh entry point, package layout (clubadmin/), shared data types (dataclasses for members, changes, bank lines, open items, fees, allocations, reminders), config loading, input file reading utilities, the test runner tests/run_all.py, and contract tests. Define the main() function that orchestrates the processing pipeline. Set up logging and error handling. This ticket creates the structural foundation that all other tickets depend on.",
+   "rules": [
+    "R-01",
+    "R-02",
+    "R-03"
+   ],
+   "outputs": [],
+   "files": [
+    "run.sh",
+    "clubadmin/__init__.py",
+    "clubadmin/data_types.py",
+    "clubadmin/config.py",
+    "clubadmin/inputs.py",
+    "tests/run_all.py",
+    "tests/contract_tests.py"
+   ],
+   "depends_on": [],
+   "status": "merged",
+   "attempts": 1
+  },
+  "T02": {
+   "id": "T02",
+   "title": "Member changes and current members (F-01, F-03, F-04)",
+   "description": "Implement member change processing (R-10): read member_changes.csv, apply changes with date <= today in order of date then change_id, handle status changes (from date on), handle field changes (final value), handle left field (leaving date), reject changes for unknown members (reason=unknown_member) and unknown fields (reason=unknown_field). Build members_current.csv (F-01) with all columns as of today, including former members. Build rejected_changes.csv (F-03) with rejected changes in processing order. Build audit.csv (F-04) with applied changes in processing order, with old_value and new_value. Handle anonymization for deleted members (R-91) - first_name=deleted, other fields empty.",
+   "rules": [
+    "R-10",
+    "R-13",
+    "R-91"
+   ],
+   "outputs": [
+    "members_current.csv",
+    "rejected_changes.csv",
+    "audit.csv"
+   ],
+   "files": [
+    "clubadmin/members.py"
+   ],
+   "depends_on": [
+    "T01"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T03": {
+   "id": "T03",
+   "title": "Duplicate detection (F-02)",
+   "description": "Implement duplicate detection (R-12): use R-11 normalised names for comparisons. Two members are probable duplicates if (a) same email (case-insensitive, not empty), or (b) same birth date and Levenshtein distance between normalised first_name last_name is at most 2. Output duplicates.csv (F-02) with member_id_a < member_id_b, reason=email or name_birth (email wins if both apply), sorted by member_id_a then member_id_b.",
+   "rules": [
+    "R-11",
+    "R-12"
+   ],
+   "outputs": [
+    "duplicates.csv"
+   ],
+   "files": [
+    "clubadmin/duplicates.py"
+   ],
+   "depends_on": [
+    "T02"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T04": {
+   "id": "T04",
+   "title": "Fee computation (F-10)",
+   "description": "Implement fee computation: R-20 fee class determination (honorary, youth <18, student, pensioner/65+, adult) based on status and age on a given day. R-21 half-year fees: H1 (01-01 to 06-30) and H2 (07-01 to 12-31); a member owes a half if member on at least one day of that half; fee for a half is half the annual fee of the class valid on the first day the member is a member in that half. R-22 discount from discounts.csv. R-23 family cap: members with same family_id pay at most family_cap total (after discounts); excess removed starting with youngest member (latest birth date, then higher member_id first), each reduced at most to 0. Output fees.csv (F-10) with member_id, year, class_h1, class_h2, fee_h1, fee_h2, discount, family_reduction, fee.",
+   "rules": [
+    "R-20",
+    "R-21",
+    "R-22",
+    "R-23"
+   ],
+   "outputs": [
+    "fees.csv"
+   ],
+   "files": [
+    "clubadmin/fees.py"
+   ],
+   "depends_on": [
+    "T02"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T05": {
+   "id": "T05",
+   "title": "Open items management (F-24)",
+   "description": "Implement open items (R-30, section 5): read open_items_prev.csv for items from earlier years. Create fee items for the billed year (from F-10, if > 0), dated 01-01 or join date if later. Order items: older year first, within year fee/event/return_fee/reminder_fee, then by date, then event_id. Support reminder_fee items from section 8 and return_fee items from section 6.4. Output open_items.csv (F-24) with member_id, year, kind, date, amount_original, amount_open for all items with amount_open > 0.",
+   "rules": [
+    "R-30"
+   ],
+   "outputs": [
+    "open_items.csv"
+   ],
+   "files": [
+    "clubadmin/open_items.py"
+   ],
+   "depends_on": [
+    "T02",
+    "T04"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "review_blocking": [],
+   "cont": "246aa14a9f5a4a188ca9f96cab541957a50dff0b"
+  },
+  "T06": {
+   "id": "T06",
+   "title": "Bank line ingestion and CAMT parsing",
+   "description": "Implement bank line reading: read all bank_*.csv files, deduplicate by booking_id (first in file name order). Read all camt_*.xml files (CAMT.053, namespaces urn:iso:std:iso:20022:tech:xsd:camt.053.001.08 or .04), extract Ntry entries with booking_id from AcctSvcrRef or NtryRef, date from BookgDt/Dt, amount from Amt, sender/sender_iban/reference from TxDtls. CAMT entries override CSV entries with same booking_id. Handle RvslInd=true for returns. Combine and sort all bank lines by date then booking_id.",
+   "rules": [
+    "R-01",
+    "R-02",
+    "R-03"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/bank.py"
+   ],
+   "depends_on": [
+    "T01"
+   ],
+   "status": "merged",
+   "attempts": 3,
+   "review_blocking": [],
+   "cont": "839fa1641034093fe09cdac80d0901bcdcb147e6"
+  },
+  "T07": {
+   "id": "T07",
+   "title": "Payment matching (R-40 to R-45) and allocations (F-20, F-21, F-22, F-23)",
+   "description": "Implement payment matching (R-40 to R-44): process bank lines in order of date then booking_id. For each payment, apply rules in priority order: R-40 member number in reference (with space/dash variants), R-41 family matching, R-42 IBAN match, R-43 name matching (Levenshtein <= 2), R-44 unmatched. R-45 several member ids: allocate proportionally. R-46 allocation: payments pay open items in R-30 order; family payments pay all family members. R-47 credits: use credits_prev.csv before bank lines (date 01-01) and after bank lines (date today). R-48 returns: negative bank lines or CAMT with RvslInd=true reversing earlier payments. Output allocations.csv (F-20), unmatched.csv (F-21), credits.csv (F-22), owed.csv (F-23).",
+   "rules": [
+    "R-40",
+    "R-41",
+    "R-42",
+    "R-43",
+    "R-44",
+    "R-45",
+    "R-46",
+    "R-47",
+    "R-48"
+   ],
+   "outputs": [
+    "allocations.csv",
+    "unmatched.csv",
+    "credits.csv",
+    "owed.csv"
+   ],
+   "files": [
+    "clubadmin/payments.py"
+   ],
+   "depends_on": [
+    "T05",
+    "T06"
+   ],
+   "status": "merged",
+   "attempts": 10,
+   "cont": "f58c4d3970b33493f7dde4a09b98221abe5b01a8",
+   "review_blocking": []
+  },
+  "T08": {
+   "id": "T08",
+   "title": "Reminders and letters (F-40, F-41)",
+   "description": "Implement reminders (R-60 to R-63): determine overdue items (R-60: today - due_date days, or today - (join_date + 30) for late joiners). R-61: level 1 (>14 days), level 2 (>44), level 3 (>74); new level at most one higher than highest previous level in reminders_prev.csv; no reminder if not higher. R-62: skip members in reminder_blocks.csv, members with active mandate, or total open amount < 5.00. R-63: add reminder_fee item. Output reminders.csv (F-40) and letters/<member_id>.txt (F-41) with exact format specified.",
+   "rules": [
+    "R-60",
+    "R-61",
+    "R-62",
+    "R-63"
+   ],
+   "outputs": [
+    "reminders.csv",
+    "letters"
+   ],
+   "files": [
+    "clubadmin/reminders.py"
+   ],
+   "depends_on": [
+    "T07"
+   ],
+   "status": "open_at_guard",
+   "attempts": 3,
+   "cont": "667e111f680d1b95eb37b0e88361a528c232fe10"
+  }
+ },
+ "merged": 6,
+ "known_failing": [],
+ "events": [],
+ "main_fails": []
+}
