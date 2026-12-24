@@ -147,8 +147,8 @@ def process_privacy_requests(
 
     updated_members.sort(key=lambda m: m.member_id)
 
-    # Merge all audit entries and sort by date, then by change_id/request_id
+    # Per F-04: audit entries for applied changes appear first, followed by deletions.
+    # Do NOT interleave or sort deletions with change entries.
     all_audit_entries = list(audit_entries) + deletion_audit_entries
-    all_audit_entries.sort(key=lambda e: (e.date, _sort_key_for_id(e.change_id)))
 
     return privacy_log, updated_members, all_audit_entries
