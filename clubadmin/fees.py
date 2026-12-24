@@ -1,5 +1,6 @@
 """Fee computation module (T04)."""
 from __future__ import annotations
+from datetime import date as _date_type
 from datetime import date
 from decimal import Decimal
 from .data_types import Member, FeeRecord, MemberChange, round_half_up
@@ -43,13 +44,15 @@ def compute_fees(
         # Get status history and original status from member attributes
         member_status_history = getattr(member, "_status_history", [])
         member_original = getattr(member, "_original_status", member.status)
+        joined_date = _date_type.fromisoformat(member.joined)
 
         class_h1 = ""
         fee_h1 = Decimal("0.00")
         if member_in_h1:
             first_h1_day = _find_first_member_day(member, f"{config_year}-01-01", f"{config_year}-06-30")
             class_h1 = _determine_fee_class_from_timeline(
-                member_original, member_status_history, member.birth_date, first_h1_day
+                member_original, member_status_history, member.birth_date,
+                first_h1_day, joined_date
             )
             annual_fee_h1 = annual_fees.get(class_h1, 0)
             fee_h1 = Decimal(str(annual_fee_h1)) / Decimal("2")
@@ -59,7 +62,8 @@ def compute_fees(
         if member_in_h2:
             first_h2_day = _find_first_member_day(member, f"{config_year}-07-01", f"{config_year}-12-31")
             class_h2 = _determine_fee_class_from_timeline(
-                member_original, member_status_history, member.birth_date, first_h2_day
+                member_original, member_status_history, member.birth_date,
+                first_h2_day, joined_date
             )
             annual_fee_h2 = annual_fees.get(class_h2, 0)
             fee_h2 = Decimal(str(annual_fee_h2)) / Decimal("2")
@@ -107,14 +111,14 @@ def compute_fees(
 
 def _is_member_in_half(member: Member, half_start: str, half_end: str) -> bool:
     """Check if a member is active on at least one day in the half-year period."""
-    joined = date.fromisoformat(member.joined)
-    half_start_date = date.fromisoformat(half_start)
-    half_end_date = date.fromisoformat(half_end)
+    joined = _date_type.fromisoformat(member.joined)
+    half_start_date = _date_type.fromisoformat(half_start)
+    half_end_date = _date_type.fromisoformat(half_end)
 
     # If left < joined, the member is never a member
     left = member.left
     if left:
-        left_date = date.fromisoformat(left)
+        left_date = _date_type.fromisoformat(left)
         if left_date < joined:
             return False
 
@@ -122,7 +126,7 @@ def _is_member_in_half(member: Member, half_start: str, half_end: str) -> bool:
         return False
 
     if left:
-        left_date = date.fromisoformat(left)
+        left_date = _date_type.fromisoformat(left)
         if left_date < half_start_date:
             return False
 
@@ -147,6 +151,7 @@ def _apply_family_cap(records: list[dict], family_cap: int) -> None:
         if total <= Decimal(str(family_cap)):
             continue
 
+        # Sort by youngest first (latest birth date), then higher member_id first
         family_records.sort(key=lambda r: (r["member"].birth_date, r["member_id"]), reverse=True)
 
         remaining = total - Decimal(str(family_cap))
@@ -166,16 +171,23 @@ def _determine_fee_class_from_timeline(
     status_history: list[tuple[str, str]],
     birth_date: str,
     date_str: str,
+    joined_date: date,
 ) -> str:
-    """Determine fee class from the original status and status changes."""
-    check_date = date.fromisoformat(date_str)
-    birth = date.fromisoformat(birth_date)
+    """Determine fee class from the original status and status changes.
+    
+    Only status changes on or after the joined_date are considered,
+    because changes before the member joined should not apply.
+    """
+    check_date = _date_type.fromisoformat(date_str)
+    birth = _date_type.fromisoformat(birth_date)
 
     effective_status = original_status
     for change_date_str, change_status in status_history:
-        if change_date_str <= check_date.isoformat():
+        change_date = _date_type.fromisoformat(change_date_str)
+        # Only consider changes that happened on or after the member joined
+        if change_date >= joined_date and change_date <= check_date:
             effective_status = change_status
-        else:
+        elif change_date > check_date:
             break
 
     if effective_status == "honorary":
@@ -204,8 +216,8 @@ def determine_fee_class(
 
     This is a public function that uses the member's final status.
     """
-    check_date = date.fromisoformat(date)
-    birth = date.fromisoformat(birth_date)
+    check_date = _date_type.fromisoformat(date_str := date)
+    birth = _date_type.fromisoformat(birth_date)
 
     effective_status = member.status
     for change_date_str, change_status in status_history:
@@ -240,15 +252,15 @@ def _compute_age(birth_date: date, on_date: date) -> int:
 
 def is_member_on_date(member: Member, date: str) -> bool:
     """Check if a member is active on a given date (R-21)."""
-    check_date = date.fromisoformat(date)
-    joined = date.fromisoformat(member.joined)
+    check_date = _date_type.fromisoformat(date)
+    joined = _date_type.fromisoformat(member.joined)
 
     if check_date < joined:
         return False
 
     left = member.left
     if left:
-        left_date = date.fromisoformat(left)
+        left_date = _date_type.fromisoformat(left)
         if check_date > left_date:
             return False
 
@@ -257,14 +269,14 @@ def is_member_on_date(member: Member, date: str) -> bool:
 
 def _find_first_member_day(member: Member, half_start: str, half_end: str) -> str:
     """Find the first day the member is active within a half-year period."""
-    joined = date.fromisoformat(member.joined)
-    half_start_date = date.fromisoformat(half_start)
-    half_end_date = date.fromisoformat(half_end)
+    joined = _date_type.fromisoformat(member.joined)
+    half_start_date = _date_type.fromisoformat(half_start)
+    half_end_date = _date_type.fromisoformat(half_end)
 
     # If left < joined, the member is never a member
     left = member.left
     if left:
-        left_date = date.fromisoformat(left)
+        left_date = _date_type.fromisoformat(left)
         if left_date < joined:
             return ""
 
@@ -274,7 +286,7 @@ def _find_first_member_day(member: Member, half_start: str, half_end: str) -> st
         return ""
 
     if left:
-        left_date = date.fromisoformat(left)
+        left_date = _date_type.fromisoformat(left)
         first_day = min(first_day, left_date)
 
     if first_day > half_end_date:
