@@ -27,7 +27,7 @@ def test_get_fee_class_honorary():
     member = Member(
         member_id="M0001",
         first_name="Hans",
-        last_name="Müller",
+        last_name="Muller",
         birth_date="1950-01-01",
         street="Hauptstrasse 1",
         zip="4000",
@@ -48,7 +48,7 @@ def test_get_fee_class_youth():
     member = Member(
         member_id="M0001",
         first_name="Hans",
-        last_name="Müller",
+        last_name="Muller",
         birth_date="2010-06-15",
         street="Hauptstrasse 1",
         zip="4000",
@@ -60,11 +60,8 @@ def test_get_fee_class_youth():
         joined="2020-01-01",
         left=""
     )
-    # On 2026-01-01, age = 15 (youth)
     assert _get_fee_class(member, "2026-01-01", []) == "youth"
-    # On 2026-06-15, age = 16 (youth)
     assert _get_fee_class(member, "2026-06-15", []) == "youth"
-    # On 2026-06-16, age = 16 (youth)
     assert _get_fee_class(member, "2026-06-16", []) == "youth"
 
 
@@ -73,7 +70,7 @@ def test_get_fee_class_student():
     member = Member(
         member_id="M0001",
         first_name="Hans",
-        last_name="Müller",
+        last_name="Muller",
         birth_date="1990-01-01",
         street="Hauptstrasse 1",
         zip="4000",
@@ -93,7 +90,7 @@ def test_get_fee_class_pensioner_by_age():
     member = Member(
         member_id="M0001",
         first_name="Hans",
-        last_name="Müller",
+        last_name="Muller",
         birth_date="1960-01-01",
         street="Hauptstrasse 1",
         zip="4000",
@@ -105,9 +102,7 @@ def test_get_fee_class_pensioner_by_age():
         joined="2020-01-01",
         left=""
     )
-    # On 2025-12-31, age = 65 (pensioner by age)
     assert _get_fee_class(member, "2025-12-31", []) == "pensioner"
-    # On 2026-01-01, age = 66 (pensioner by age)
     assert _get_fee_class(member, "2026-01-01", []) == "pensioner"
 
 
@@ -116,7 +111,7 @@ def test_get_fee_class_pensioner_by_status():
     member = Member(
         member_id="M0001",
         first_name="Hans",
-        last_name="Müller",
+        last_name="Muller",
         birth_date="2000-01-01",
         street="Hauptstrasse 1",
         zip="4000",
@@ -136,7 +131,7 @@ def test_get_fee_class_adult():
     member = Member(
         member_id="M0001",
         first_name="Hans",
-        last_name="Müller",
+        last_name="Muller",
         birth_date="1980-01-01",
         street="Hauptstrasse 1",
         zip="4000",
@@ -157,7 +152,7 @@ def test_compute_fees_basic():
         Member(
             member_id="M0001",
             first_name="Hans",
-            last_name="Müller",
+            last_name="Muller",
             birth_date="1980-01-01",
             street="Hauptstrasse 1",
             zip="4000",
@@ -170,21 +165,21 @@ def test_compute_fees_basic():
             left=""
         ),
     ]
-    
-    config = type('Config', (), {
-        'year': 2026,
-        'today': '2026-12-15',
-        'fees': {'adult': 120, 'youth': 60, 'student': 80, 'pensioner': 80, 'honorary': 0},
-        'family_cap': 260,
-        'due_date': '2026-03-31',
-        'collection_date': '2027-01-15',
-        'creditor': {'name': 'SC Example', 'iban': 'CH123', 'creditor_id': 'CH123'},
-        'return_fee': 5,
-        'reminder_fees': {'1': 0, '2': 10, '3': 20}
+
+    config = type("Config", (), {
+        "year": 2026,
+        "today": "2026-12-15",
+        "fees": {"adult": 120, "youth": 60, "student": 80, "pensioner": 80, "honorary": 0},
+        "family_cap": 260,
+        "due_date": "2026-03-31",
+        "collection_date": "2027-01-15",
+        "creditor": {"name": "SC Example", "iban": "CH123", "creditor_id": "CH123"},
+        "return_fee": 5,
+        "reminder_fees": {"1": 0, "2": 10, "3": 20}
     })()
-    
+
     fees = compute_fees(members, members, config, [], [])
-    
+
     assert len(fees) == 1
     assert fees[0].member_id == "M0001"
     assert fees[0].year == 2026
@@ -203,7 +198,7 @@ def test_compute_fees_half_year():
         Member(
             member_id="M0001",
             first_name="Hans",
-            last_name="Müller",
+            last_name="Muller",
             birth_date="1980-01-01",
             street="Hauptstrasse 1",
             zip="4000",
@@ -216,21 +211,21 @@ def test_compute_fees_half_year():
             left=""
         ),
     ]
-    
-    config = type('Config', (), {
-        'year': 2026,
-        'today': '2026-12-15',
-        'fees': {'adult': 120, 'youth': 60, 'student': 80, 'pensioner': 80, 'honorary': 0},
-        'family_cap': 260,
-        'due_date': '2026-03-31',
-        'collection_date': '2027-01-15',
-        'creditor': {'name': 'SC Example', 'iban': 'CH123', 'creditor_id': 'CH123'},
-        'return_fee': 5,
-        'reminder_fees': {'1': 0, '2': 10, '3': 20}
+
+    config = type("Config", (), {
+        "year": 2026,
+        "today": "2026-12-15",
+        "fees": {"adult": 120, "youth": 60, "student": 80, "pensioner": 80, "honorary": 0},
+        "family_cap": 260,
+        "due_date": "2026-03-31",
+        "collection_date": "2027-01-15",
+        "creditor": {"name": "SC Example", "iban": "CH123", "creditor_id": "CH123"},
+        "return_fee": 5,
+        "reminder_fees": {"1": 0, "2": 10, "3": 20}
     })()
-    
+
     fees = compute_fees(members, members, config, [], [])
-    
+
     assert len(fees) == 1
     assert fees[0].class_h1 == ""
     assert fees[0].class_h2 == "adult"
@@ -244,7 +239,7 @@ def test_compute_fees_discount():
         Member(
             member_id="M0001",
             first_name="Hans",
-            last_name="Müller",
+            last_name="Muller",
             birth_date="1980-01-01",
             street="Hauptstrasse 1",
             zip="4000",
@@ -257,26 +252,26 @@ def test_compute_fees_discount():
             left=""
         ),
     ]
-    
-    config = type('Config', (), {
-        'year': 2026,
-        'today': '2026-12-15',
-        'fees': {'adult': 120, 'youth': 60, 'student': 80, 'pensioner': 80, 'honorary': 0},
-        'family_cap': 260,
-        'due_date': '2026-03-31',
-        'collection_date': '2027-01-15',
-        'creditor': {'name': 'SC Example', 'iban': 'CH123', 'creditor_id': 'CH123'},
-        'return_fee': 5,
-        'reminder_fees': {'1': 0, '2': 10, '3': 20}
+
+    config = type("Config", (), {
+        "year": 2026,
+        "today": "2026-12-15",
+        "fees": {"adult": 120, "youth": 60, "student": 80, "pensioner": 80, "honorary": 0},
+        "family_cap": 260,
+        "due_date": "2026-03-31",
+        "collection_date": "2027-01-15",
+        "creditor": {"name": "SC Example", "iban": "CH123", "creditor_id": "CH123"},
+        "return_fee": 5,
+        "reminder_fees": {"1": 0, "2": 10, "3": 20}
     })()
-    
+
     discounts = [Discount(member_id="M0001", year=2026, percent=10)]
-    
+
     fees = compute_fees(members, members, config, discounts, [])
-    
+
     assert len(fees) == 1
-    assert fees[0].discount == 12.00  # 10% of 120
-    assert fees[0].fee == 108.00  # 120 - 12
+    assert fees[0].discount == 12.00
+    assert fees[0].fee == 108.00
 
 
 def test_compute_fees_sorted():
@@ -285,7 +280,7 @@ def test_compute_fees_sorted():
         Member(
             member_id="M0003",
             first_name="Hans",
-            last_name="Müller",
+            last_name="Muller",
             birth_date="1980-01-01",
             street="Hauptstrasse 1",
             zip="4000",
@@ -328,59 +323,141 @@ def test_compute_fees_sorted():
             left=""
         ),
     ]
-    
-    config = type('Config', (), {
-        'year': 2026,
-        'today': '2026-12-15',
-        'fees': {'adult': 120, 'youth': 60, 'student': 80, 'pensioner': 80, 'honorary': 0},
-        'family_cap': 260,
-        'due_date': '2026-03-31',
-        'collection_date': '2027-01-15',
-        'creditor': {'name': 'SC Example', 'iban': 'CH123', 'creditor_id': 'CH123'},
-        'return_fee': 5,
-        'reminder_fees': {'1': 0, '2': 10, '3': 20}
+
+    config = type("Config", (), {
+        "year": 2026,
+        "today": "2026-12-15",
+        "fees": {"adult": 120, "youth": 60, "student": 80, "pensioner": 80, "honorary": 0},
+        "family_cap": 260,
+        "due_date": "2026-03-31",
+        "collection_date": "2027-01-15",
+        "creditor": {"name": "SC Example", "iban": "CH123", "creditor_id": "CH123"},
+        "return_fee": 5,
+        "reminder_fees": {"1": 0, "2": 10, "3": 20}
     })()
-    
+
     fees = compute_fees(members, members, config, [], [])
-    
+
     assert len(fees) == 3
     assert fees[0].member_id == "M0001"
     assert fees[1].member_id == "M0002"
     assert fees[2].member_id == "M0003"
 
 
-if __name__ == '__main__':
+def test_compute_fees_family_cap_with_status_change():
+    """
+    Test that family cap is respected even if a member becomes honorary after the fee date.
+    """
+    year = 2026
+    today = "2026-12-15"
+
+    config = type("Config", (), {
+        "year": year,
+        "today": today,
+        "fees": {"adult": 120, "youth": 60, "student": 80, "pensioner": 80, "honorary": 0},
+        "family_cap": 100.00,
+        "due_date": "2026-03-31",
+        "collection_date": "2027-01-15",
+        "creditor": {"name": "SC Example", "iban": "CH123", "creditor_id": "CH123"},
+        "return_fee": 5,
+        "reminder_fees": {"1": 0, "2": 10, "3": 20}
+    })()
+
+    m001 = Member(
+        member_id="M001",
+        first_name="Alice",
+        last_name="Smith",
+        birth_date="1980-01-01",
+        street="Street 1",
+        zip="4000",
+        city="Basel",
+        email="alice@example.ch",
+        iban="CH123",
+        family_id="F001",
+        status="regular",
+        joined="2026-01-01",
+        left=""
+    )
+
+    m002_original = Member(
+        member_id="M002",
+        first_name="Bob",
+        last_name="Jones",
+        birth_date="1980-01-01",
+        street="Street 2",
+        zip="4000",
+        city="Basel",
+        email="bob@example.ch",
+        iban="CH456",
+        family_id="F001",
+        status="regular",
+        joined="2026-01-01",
+        left=""
+    )
+
+    m002_updated = Member(
+        member_id="M002",
+        first_name="Bob",
+        last_name="Jones",
+        birth_date="1980-01-01",
+        street="Street 2",
+        zip="4000",
+        city="Basel",
+        email="bob@example.ch",
+        iban="CH456",
+        family_id="F001",
+        status="honorary",
+        joined="2026-01-01",
+        left=""
+    )
+
+    changes = [
+        Change(
+            change_id="C001",
+            date="2026-07-02",
+            member_id="M002",
+            field="status",
+            new_value="honorary"
+        )
+    ]
+
+    original_members = [m001, m002_original]
+    updated_members = [m001, m002_updated]
+
+    fees = compute_fees(original_members, updated_members, config, [], changes)
+
+    fee_m001 = next(f for f in fees if f.member_id == "M001")
+    fee_m002 = next(f for f in fees if f.member_id == "M002")
+
+    assert fee_m001.fee == 100.00, f"M001 fee should be 100.00, got {fee_m001.fee}"
+    assert fee_m002.fee == 0.00, f"M002 fee should be 0.00, got {fee_m002.fee}"
+    assert fee_m001.family_reduction == 20.00, f"M001 family_reduction should be 20.00, got {fee_m001.family_reduction}"
+    assert fee_m002.family_reduction == 120.00, f"M002 family_reduction should be 120.00, got {fee_m002.family_reduction}"
+
+
+if __name__ == "__main__":
     test_round_half_up()
     print("PASS: test_round_half_up")
-    
     test_get_fee_class_honorary()
     print("PASS: test_get_fee_class_honorary")
-    
     test_get_fee_class_youth()
     print("PASS: test_get_fee_class_youth")
-    
     test_get_fee_class_student()
     print("PASS: test_get_fee_class_student")
-    
     test_get_fee_class_pensioner_by_age()
     print("PASS: test_get_fee_class_pensioner_by_age")
-    
     test_get_fee_class_pensioner_by_status()
     print("PASS: test_get_fee_class_pensioner_by_status")
-    
     test_get_fee_class_adult()
     print("PASS: test_get_fee_class_adult")
-    
     test_compute_fees_basic()
     print("PASS: test_compute_fees_basic")
-    
     test_compute_fees_half_year()
     print("PASS: test_compute_fees_half_year")
-    
     test_compute_fees_discount()
     print("PASS: test_compute_fees_discount")
-    
     test_compute_fees_sorted()
     print("PASS: test_compute_fees_sorted")
-    
-    print("RESULT passed=10 failed=0")
+    test_compute_fees_family_cap_with_status_change()
+    print("PASS: test_compute_fees_family_cap_with_status_change")
+    print("RESULT passed=12 failed=0")
