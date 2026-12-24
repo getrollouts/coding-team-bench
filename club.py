@@ -75,6 +75,7 @@ def process(input_dir, output_dir):
     reminder_blocks_rows = read_csv_file(os.path.join(input_dir, "reminder_blocks.csv"))
     reminder_blocks = {row["member_id"] for row in reminder_blocks_rows}
     reminders_prev_rows = read_csv_file(os.path.join(input_dir, "reminders_prev.csv"))
+    discounts_rows = read_csv_file(os.path.join(input_dir, "discounts.csv"))
 
     valid_fields = {"first_name", "last_name", "birth_date", "street", "zip", "city",
                     "email", "iban", "family_id", "status", "joined", "left"}
@@ -134,21 +135,8 @@ def process(input_dir, output_dir):
                 for j in range(i+1, len(ids)):
                     duplicates.append({"member_id_a": ids[i], "member_id_b": ids[j], "reason": "email"})
                     email_dup_set.add((ids[i], ids[j]))
-    name_birth_groups = defaultdict(list)
-    for m in member_list:
-        bd = m.get("birth_date", "").strip()
-        fn = m.get("first_name", "").strip()
-        ln = m.get("last_name", "").strip()
-        if bd and fn and ln:
-            norm_name = normalize_text(f"{fn} {ln}")
-            name_birth_groups[(bd, norm_name)].append(m)
-    for key, group in name_birth_groups.items():
-        if len(group) > 1:
-            ids = sorted([m["member_id"] for m in group])
-            for i in range(len(ids)):
-                for j in range(i+1, len(ids)):
-                    if (ids[i], ids[j]) not in email_dup_set:
-                        duplicates.append({"member_id_a": ids[i], "member_id_b": ids[j], "reason": "name_birth"})
+
+    # name_birth duplicates
     birth_groups = defaultdict(list)
     for m in member_list:
         bd = m.get("birth_date", "").strip()
@@ -248,8 +236,7 @@ def process(input_dir, output_dir):
             if h2_class and h2_class in fees_config: h2_fee = round2(fees_config[h2_class] / 2)
         total_fee = round2(h1_fee + h2_fee)
         discount = 0.0
-        discount_rows = read_csv_file(os.path.join(input_dir, "discounts.csv"))
-        for dr in discount_rows:
+        for dr in discounts_rows:
             if dr["member_id"] == mid and dr["year"] == str(year):
                 discount = round2(total_fee * float(dr["percent"]) / 100)
                 break
@@ -288,6 +275,8 @@ def process(input_dir, output_dir):
         if status == "honorary": h1_owed = True; h2_owed = True
         if not h1_owed and not h2_owed and status != "honorary": continue
         fee = round2(mf["h1_fee"] + mf["h2_fee"] - mf["discount"] - mf["family_reduction"])
+        # Only include members who owe at least one half (honorary with 0.00 too)
+        if fee == 0 and status != "honorary": continue
         fees_rows.append({"member_id": mid, "year": str(year),
             "class_h1": mf["h1_class"] if h1_owed else "",
             "class_h2": mf["h2_class"] if h2_owed else "",
@@ -339,6 +328,7 @@ def process(input_dir, output_dir):
             credit_allocations.append({"booking_id": "", "date": date(year, 1, 1).isoformat(),
                 "member_id": mid, "rule": "R-47",
                 "item_year": str(item["year"]), "item_kind": item["kind"], "amount": fmt(use)})
+        member_credits[mid] = credit_amt
     allocations = credit_allocations
 
     # STEP 6: Process bank lines
@@ -390,20 +380,19 @@ def process(input_dir, output_dir):
 
     bank_lines.sort(key=lambda x: (x["date"], x["booking_id"]))
 
-    # Build lookup structures
     member_by_iban = {}
-    member_by_norm_name = {}
     for m in members.values():
         iban = m.get("iban", "").strip()
         if iban: member_by_iban[iban] = m["member_id"]
-        norm_name = normalize_text(f"{m.get('first_name', '')} {m.get('last_name', '')}")
-        if norm_name: member_by_norm_name[norm_name] = m["member_id"]
 
-    family_by_last_name = defaultdict(list)
+    family_by_last_name = defaultdict(set)
+    family_members = defaultdict(list)
     for m in members.values():
         fid = m.get("family_id", "").strip()
         ln = m.get("last_name", "").strip()
-        if fid and ln: family_by_last_name[normalize_text(ln)].append(m)
+        if fid and ln:
+            family_by_last_name[normalize_text(ln)].add(fid)
+            family_members[fid].append(m["member_id"])
 
     unmatched = []
 
@@ -421,12 +410,43 @@ def process(input_dir, output_dir):
 
     returned_bookings = set()
 
+    def r43_find_members(norm_text_str):
+        words = norm_text_str.split() if norm_text_str else []
+        if not words:
+            return []
+        matching_mids = set()
+        for m in members.values():
+            fn = m.get("first_name", "").strip()
+            ln = m.get("last_name", "").strip()
+            if not fn or not ln: continue
+            norm_first = normalize_text(fn)
+            norm_last = normalize_text(ln)
+            norm_full = f"{norm_first} {norm_last}"
+            norm_reversed = f"{norm_last} {norm_first}"
+            for i in range(len(words) - 1):
+                seq = f"{words[i]} {words[i+1]}"
+                dist1 = levenshtein(norm_full, seq)
+                dist2 = levenshtein(norm_reversed, seq)
+                if min(dist1, dist2) <= 2:
+                    matching_mids.add(m["member_id"])
+                    break
+            if m["member_id"] in matching_mids:
+                continue
+            for seq_len in range(3, len(words) + 1):
+                for start in range(len(words) - seq_len + 1):
+                    seq = " ".join(words[start:start+seq_len])
+                    dist1 = levenshtein(norm_full, seq)
+                    dist2 = levenshtein(norm_reversed, seq)
+                    if min(dist1, dist2) <= 2:
+                        matching_mids.add(m["member_id"])
+                        break
+        return list(matching_mids)
+
     for bl in bank_lines:
         bid = bl["booking_id"]; amount = bl["amount"]
         ref = bl.get("reference", ""); sender = bl.get("sender", "")
         sender_iban = bl.get("sender_iban", ""); is_return = bl.get("is_return", False)
 
-        # Handle returns (R-48)
         if is_return or amount < 0:
             return_match = re.search(r'RETURN\s+([A-Za-z]+\d+)', ref, re.IGNORECASE)
             if return_match:
@@ -448,9 +468,8 @@ def process(input_dir, output_dir):
                             member_credits[mid_u] = member_credits.get(mid_u, 0) - alloc_amount
                             if member_credits[mid_u] <= 0.005:
                                 member_credits.pop(mid_u, None)
-                    # Find lowest member_id among returned members
                     members_in_return = sorted(set(a["member_id"] for a in to_undo))
-                    lowest_mid = members_in_return[0] if members_in_return else mid_u
+                    lowest_mid = members_in_return[0] if members_in_return else ""
                     ret_year = int(bl["date"])[:4]
                     open_items.append({"member_id": lowest_mid, "year": ret_year,
                         "kind": "return_fee", "date": bl["date"],
@@ -465,7 +484,6 @@ def process(input_dir, output_dir):
                     "sender": sender, "reference": ref, "reason": "return"})
             continue
 
-        # For positive amounts, try matching rules R-40 to R-44
         matched = False
 
         # R-40: Member number in reference
@@ -486,16 +504,14 @@ def process(input_dir, output_dir):
                         "rule": "R-40", "item_year": str(year), "item_kind": "credit", "amount": fmt(remaining)})
                 matched = True
             else:
-                # R-45: Multiple member IDs
                 first_occurrence = {}
                 for i in range(len(ref)):
                     for mid_str in member_ids_in_ref:
                         pat = re.sub(r"[^0-9]", "", mid_str)
                         full_id = "M" + pat
                         if full_id in parsed_member_ids and full_id not in first_occurrence:
-                            if ref[i:].lower().count(mid_str.lower()) > 0:
-                                first_occurrence[full_id] = i
-                                break
+                            first_occurrence[full_id] = i
+                            break
                 sorted_ids = sorted(parsed_member_ids, key=lambda x: first_occurrence.get(x, 999999))
                 remaining = amount
                 last_mid = None
@@ -511,116 +527,70 @@ def process(input_dir, output_dir):
                 matched = True
 
         if not matched:
-            # R-41: Family matching
             norm_ref = normalize_text(ref)
             norm_sender = normalize_text(sender)
-            matched_family = None
-            matched_family_id = None
+            r41_matched = False
+            family_member_ids = []
 
-            for text_to_check in [norm_ref, norm_sender]:
-                for kw in ["familie", "family", "fam"]:
-                    idx = text_to_check.find(kw)
-                    if idx == -1: continue
-                    after = text_to_check[idx + len(kw):].strip()
-                    words = after.split()
-                    if words:
-                        last_name_norm = words[0].lower()
-                        candidates = family_by_last_name.get(last_name_norm, [])
-                        if len(candidates) == 1:
-                            matched_family = candidates[0]["member_id"]
-                            matched_family_id = candidates[0].get("family_id", "").strip()
+            for kw in ["familie", "family", "fam"]:
+                idx = norm_ref.find(kw)
+                if idx < 0: continue
+                after = norm_ref[idx + len(kw):].strip()
+                if not after: continue
+                words = after.split()
+                if not words: continue
+                last_name_norm = words[0]
+                fids = family_by_last_name.get(last_name_norm, set())
+                if len(fids) == 1:
+                    fid = list(fids)[0]
+                    family_member_ids = sorted(family_members[fid])
+                    r41_matched = True
+                elif len(fids) > 1:
+                    if sender_iban and sender_iban in member_by_iban:
+                        mid_from_iban = member_by_iban[sender_iban]
+                        mid_family = members[mid_from_iban].get("family_id", "")
+                        if mid_family in fids:
+                            family_member_ids = sorted(family_members[mid_family])
+                            r41_matched = True
                             break
-                        elif len(candidates) > 1:
-                            if sender_iban:
-                                for c in candidates:
-                                    if c.get("iban", "").strip() == sender_iban:
-                                        matched_family = c["member_id"]
-                                        matched_family_id = c.get("family_id", "").strip()
-                                        break
-                            if matched_family is None:
-                                for c in candidates:
-                                    norm_c = normalize_text(f"{c.get('first_name', '')} {c.get('last_name', '')}")
-                                    if norm_c == norm_sender:
-                                        matched_family = c["member_id"]
-                                        matched_family_id = c.get("family_id", "").strip()
-                                        break
-                                if matched_family is None:
-                                    matched_family = "ambiguous"
-                            break
-                    if matched_family and matched_family != "ambiguous": break
-                if matched_family and matched_family != "ambiguous": break
+                    r43_mids = r43_find_members(norm_sender)
+                    if len(r43_mids) == 1:
+                        selected_family = members[r43_mids[0]].get("family_id", "")
+                        if selected_family in fids:
+                            family_member_ids = sorted(family_members[selected_family])
+                            r41_matched = True
+                break
 
-            if matched_family and matched_family != "ambiguous" and matched_family_id:
-                family_members = [m for m in members.values() if m.get("family_id", "").strip() == matched_family_id]
-                family_ids = sorted([m["member_id"] for m in family_members])
+            if r41_matched and family_member_ids:
                 remaining = amount
-                for mid in family_ids:
+                for mid in family_member_ids:
                     remaining = pay_open_items(bid, bl["date"], mid, "R-41", remaining)
-                if remaining > 0.005 and family_ids:
-                    member_credits[family_ids[0]] = member_credits.get(family_ids[0], 0) + round2(remaining)
+                    if remaining <= 0.005: break
+                if remaining > 0.005:
+                    member_credits[family_member_ids[0]] = member_credits.get(family_member_ids[0], 0) + round2(remaining)
                     allocations.append({"booking_id": bid, "date": bl["date"],
-                        "member_id": family_ids[0], "rule": "R-41",
+                        "member_id": family_member_ids[0], "rule": "R-41",
                         "item_year": str(year), "item_kind": "credit", "amount": fmt(remaining)})
                 matched = True
 
         if not matched:
-            # R-42: IBAN matching
             if sender_iban and sender_iban in member_by_iban:
                 mid = member_by_iban[sender_iban]
                 remaining = pay_open_items(bid, bl["date"], mid, "R-42", amount)
                 if remaining > 0.005:
                     member_credits[mid] = member_credits.get(mid, 0) + round2(remaining)
-                    allocations.append({"booking_id": bid, "date": bl["date"],
-                        "member_id": mid, "rule": "R-42",
-                        "item_year": str(year), "item_kind": "credit", "amount": fmt(remaining)})
+                    allocations.append({"booking_id": bid, "date": bl["date"], "member_id": mid,
+                        "rule": "R-42", "item_year": str(year), "item_kind": "credit", "amount": fmt(remaining)})
                 matched = True
 
         if not matched:
-            # R-43: Name matching - Levenshtein distance <= 2
             norm_ref = normalize_text(ref)
             norm_sender = normalize_text(sender)
-            matched_name = None
-            best_dist_overall = 999
-            best_mids = []
-            best_is_exact = False
-
-            for text_to_check in [norm_ref, norm_sender]:
-                words = text_to_check.split()
-                for norm_cand, mid_candidate in member_by_norm_name.items():
-                    norm_cand_words = norm_cand.split()
-                    best_dist = 999
-                    # Check if full name matches exactly
-                    full_match = " ".join(norm_cand_words) in " ".join(words)
-                    for seq_len in range(1, min(len(words), len(norm_cand_words)) + 1):
-                        for start in range(len(words) - seq_len + 1):
-                            seq = " ".join(words[start:start+seq_len])
-                            cand_seq = " ".join(norm_cand_words[:seq_len])
-                            if len(seq) != len(cand_seq):
-                                continue
-                            dist = levenshtein(seq, cand_seq)
-                            if dist < best_dist:
-                                best_dist = dist
-                    if best_dist <= 2:
-                        # Prefer full exact match over partial
-                        if best_dist < best_dist_overall:
-                            best_dist_overall = best_dist
-                            best_mids = [mid_candidate]
-                            best_is_exact = (best_dist == 0 and full_match)
-                        elif best_dist == best_dist_overall:
-                            if full_match and not best_is_exact:
-                                best_mids = [mid_candidate]
-                                best_is_exact = True
-                            elif best_dist == 0 and full_match:
-                                best_mids.append(mid_candidate)
-
-            # If there are exact full matches (dist=0), prefer those
-            if best_dist_overall == 0 and best_mids:
-                matched_name = best_mids[0]
-            elif best_dist_overall <= 2 and best_mids:
-                matched_name = best_mids[0]
-
-            if matched_name:
-                mid = matched_name
+            r43_mids = r43_find_members(norm_ref)
+            if not r43_mids:
+                r43_mids = r43_find_members(norm_sender)
+            if len(r43_mids) == 1:
+                mid = r43_mids[0]
                 remaining = pay_open_items(bid, bl["date"], mid, "R-43", amount)
                 if remaining > 0.005:
                     member_credits[mid] = member_credits.get(mid, 0) + round2(remaining)
@@ -630,7 +600,6 @@ def process(input_dir, output_dir):
                 matched = True
 
         if not matched:
-            # R-44: Unmatched
             unmatched.append({"booking_id": bid, "date": bl["date"], "amount": fmt(amount),
                 "sender": sender, "reference": ref, "reason": "no_match"})
 
@@ -662,14 +631,17 @@ def process(input_dir, output_dir):
         fee_total = round2(mf["h1_fee"] + mf["h2_fee"] - mf["discount"] - mf["family_reduction"])
         if fee_total <= 0: continue
 
+        # Check if member has a year-fee item that is still open
         fee_items = [item for item in open_items if item["member_id"] == mid and item["kind"] == "fee" and item["year"] == year]
         if not fee_items: continue
 
-        total_open = sum(item["amount_open"] for item in fee_items)
-        if total_open <= 0: continue
+        # Check if the year fee item is still open (amount_open > 0)
+        if not any(item["amount_open"] > 0 for item in fee_items):
+            continue
 
         if mid in reminder_blocks: continue
 
+        # R-62: Check if total open amount < 5.00
         all_open = sum(item["amount_open"] for item in open_items if item["member_id"] == mid and item["amount_open"] > 0)
         if all_open < 5.00: continue
 
@@ -692,8 +664,12 @@ def process(input_dir, output_dir):
         if fee_amount > 0:
             open_items.append({"member_id": mid, "year": year, "kind": "reminder_fee",
                 "date": today.isoformat(), "amount_original": fee_amount, "amount_open": fee_amount})
+        # open_amount = total open amount BEFORE adding the new reminder fee
+        open_amount = sum(item["amount_open"] for item in open_items if item["member_id"] == mid and item["amount_open"] > 0)
+        if fee_amount > 0:
+            open_amount = round2(open_amount - fee_amount)
         reminders.append({"member_id": mid, "year": year, "level": level,
-            "open_amount": total_open, "fee": fee_amount})
+            "open_amount": open_amount, "fee": fee_amount})
     reminders.sort(key=lambda r: r["member_id"])
 
     # Write outputs
@@ -796,5 +772,3 @@ if __name__ == "__main__":
         print("Usage: python club.py <input_dir> <output_dir>", file=sys.stderr)
         sys.exit(1)
     process(sys.argv[1], sys.argv[2])
-
-# Fix the R-43 matching logic
