@@ -222,7 +222,10 @@ def combine_bank_lines(
     csv_lines: List[BankLine],
     camt_lines: List[BankLine],
 ) -> List[BankLine]:
-    """Combine bank lines from CSV and CAMT, keeping both when booking_ids differ.
+    """Combine bank lines from CSV and CAMT.
+
+    CAMT lines override CSV lines when they share the same booking_id.
+    This ensures the more precise CAMT data takes precedence.
 
     Per R-48: A negative bank line or a CAMT entry with RvslInd true,
     whose reference contains RETURN followed by a booking_id of an
@@ -235,37 +238,25 @@ def combine_bank_lines(
     Returns:
         Combined and sorted list of BankLine objects.
     """
-    # First pass: collect all unique booking_ids from both sources
-    all_lines = []
-    seen_ids = set()
+    # Build a dict of all lines keyed by booking_id
+    # CSV lines first, then CAMT lines override them
+    lines_by_id = {}
     
     for line in csv_lines:
-        if line.booking_id not in seen_ids:
-            all_lines.append(line)
-            seen_ids.add(line.booking_id)
+        if line.booking_id not in lines_by_id:
+            lines_by_id[line.booking_id] = line
     
     for line in camt_lines:
-        if line.is_return and line.booking_id in seen_ids:
-            # CAMT return with same booking_id as existing line - keep both
-            # by creating a new entry with a modified booking_id
-            modified_line = BankLine(
-                booking_id=line.booking_id,
-                date=line.date,
-                amount=line.amount,
-                sender=line.sender,
-                sender_iban=line.sender_iban,
-                reference=line.reference,
-                is_return=line.is_return,
-            )
-            all_lines.append(modified_line)
-        elif line.booking_id not in seen_ids:
-            all_lines.append(line)
-            seen_ids.add(line.booking_id)
+        if line.booking_id not in lines_by_id:
+            lines_by_id[line.booking_id] = line
+        else:
+            # CAMT overrides CSV for same booking_id
+            lines_by_id[line.booking_id] = line
 
-    known_ids = set(seen_ids)
+    known_ids = set(lines_by_id.keys())
 
     result = []
-    for line in all_lines:
+    for line in lines_by_id.values():
         # Per R-48: a return must satisfy BOTH conditions:
         # 1. Has a negative amount OR source is_return=True (from RvslInd)
         # 2. Reference contains RETURN followed by a known booking_id
