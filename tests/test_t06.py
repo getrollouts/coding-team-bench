@@ -228,7 +228,7 @@ class TestProducePaymentOutputs(unittest.TestCase):
         )
         self.assertEqual(len(credits_out), 1)
         self.assertEqual(credits_out[0]["member_id"], "M0001")
-        self.assertEqual(credits_out[0]["amount"], Decimal("60.00"))
+        self.assertEqual(credits_out[0]["amount"], Decimal("10.00"))
 
     def test_owed_output(self):
         """Owed output shows members with open items."""

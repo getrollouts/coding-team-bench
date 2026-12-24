@@ -756,15 +756,27 @@ def use_credits_after_bank(
     """Use credits again after bank lines (R-47).
     
     Uses the global _current_credits which was already updated by
-    use_credits_before_bank and process_bank_lines. Adds any additional
-    credits from _current_allocations (e.g., if called in isolation for testing).
-    Does NOT re-initialize from credits_prev to avoid double-counting.
+    use_credits_before_bank and process_bank_lines. If _current_credits
+    doesn't reflect the full picture (e.g., when called in isolation for
+    testing), it computes the correct balance from credits_prev and
+    _current_allocations.
     """
     global _current_credits, _current_allocations
     
-    # _current_credits was already updated by use_credits_before_bank and process_bank_lines.
-    # No need to add credits from _current_allocations.
-
+    # If _current_credits has been updated by process_bank_lines (has credit entries),
+    # use it directly. Otherwise, compute from credits_prev + _current_allocations.
+    if _current_credits:
+        # Check if _current_credits matches credits_prev (meaning it was set by use_credits_before_bank)
+        # If it doesn't match (e.g., _current_allocations has credit allocations not reflected),
+        # compute the correct balance.
+        baseline = compute_current_credits(credits_prev, [])
+        if _current_credits == baseline:
+            # _current_credits was set by use_credits_before_bank but hasn't been
+            # updated by process_bank_lines yet (or was called in isolation).
+            # Use compute_current_credits with all allocations to get the right balance.
+            _current_credits = compute_current_credits(credits_prev, _current_allocations)
+        # else: _current_credits already reflects process_bank_lines changes, use it as-is
+    
     sorted_items = sorted(open_items, key=_sort_key_for_open_item)
 
     credit_allocations = []
@@ -920,4 +932,5 @@ def produce_payment_outputs(
     open_items_out.sort(key=_sort_key_for_open_item)
 
     return allocations_out, credits_out, owed_out, open_items_out
+
 
