@@ -1,9 +1,15 @@
 """Open items management (T05)."""
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 
 from clubadmin.data_types import OpenItem, Credit
+
+
+def _round2(val):
+    """Round to 2 decimals, half up (R-01)."""
+    return math.floor(val * 100 + 0.5) / 100
 
 
 def _get_member_id(m):
@@ -21,7 +27,11 @@ def _get_joined(m):
 
 
 def _r30_sort_key(item):
-    """Sort key for R-30 ordering (includes member_id for cross-member sorting)."""
+    """Sort key for R-30 ordering.
+    
+    R-30: Within a member, items are ordered by year, then kind, then date.
+    For cross-member sorting, we use member_id first.
+    """
     kind_order = {
         'fee': 0,
         'event': 1,
@@ -29,7 +39,7 @@ def _r30_sort_key(item):
         'reminder_fee': 3,
     }
     kind_val = kind_order.get(item.kind, 4)
-    return (item.member_id, item.year, kind_val, item.date, '')
+    return (item.year, kind_val, item.date, item.member_id, '')
 
 
 def create_open_items(

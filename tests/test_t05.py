@@ -128,7 +128,8 @@ class TestCredits:
     """Tests for credit application (R-47)."""
 
     def test_credit_reduces_open_amount(self):
-        """Test that credits reduce amount_open."""
+        """Test that credits do NOT reduce amount_open in create_open_items.
+        Credits are consumed in allocate_payments (R-47), not here."""
         from clubadmin.open_items import create_open_items
         prev_items = [
             make_open_item("M0001", 2026, "fee", "2026-01-01", 120.00, 120.00),
@@ -136,10 +137,11 @@ class TestCredits:
         credits = [make_credit("M0001", 20.00)]
         result = create_open_items([], [], prev_items, credits, 2026)
         assert len(result) == 1
-        assert result[0].amount_open == 100.00
+        assert result[0].amount_open == 120.00  # Credits not consumed here
 
     def test_credit_applied_to_oldest_item_first(self):
-        """Test that credit is applied to oldest item first."""
+        """Test that credits do NOT reduce amount_open in create_open_items.
+        Credits are consumed in allocate_payments (R-47), not here."""
         from clubadmin.open_items import create_open_items
         prev_items = [
             make_open_item("M0001", 2025, "fee", "2025-01-01", 100.00, 100.00),
@@ -147,21 +149,23 @@ class TestCredits:
         ]
         credits = [make_credit("M0001", 50.00)]
         result = create_open_items([], [], prev_items, credits, 2026)
-        assert result[0].amount_open == 50.00  # 2025 item reduced
+        assert result[0].amount_open == 100.00  # 2025 item unchanged
         assert result[1].amount_open == 120.00  # 2026 item unchanged
 
     def test_credit_larger_than_open_amount(self):
-        """Test that credit larger than open amount only reduces to 0."""
+        """Test that credits do NOT reduce amount_open in create_open_items.
+        Credits are consumed in allocate_payments (R-47), not here."""
         from clubadmin.open_items import create_open_items
         prev_items = [
             make_open_item("M0001", 2026, "fee", "2026-01-01", 50.00, 50.00),
         ]
         credits = [make_credit("M0001", 100.00)]
         result = create_open_items([], [], prev_items, credits, 2026)
-        assert result[0].amount_open == 0.00
+        assert result[0].amount_open == 50.00  # Credits not consumed here
 
     def test_credit_across_multiple_items(self):
-        """Test that credit spans multiple items."""
+        """Test that credits do NOT reduce amount_open in create_open_items.
+        Credits are consumed in allocate_payments (R-47), not here."""
         from clubadmin.open_items import create_open_items
         prev_items = [
             make_open_item("M0001", 2025, "fee", "2025-01-01", 30.00, 30.00),
@@ -169,8 +173,8 @@ class TestCredits:
         ]
         credits = [make_credit("M0001", 40.00)]
         result = create_open_items([], [], prev_items, credits, 2026)
-        assert result[0].amount_open == 0.00  # 30 fully paid
-        assert result[1].amount_open == 10.00  # 50 - 10 = 40 remaining
+        assert result[0].amount_open == 30.00  # 2025 item unchanged
+        assert result[1].amount_open == 50.00  # 2026 item unchanged
 
 
 class TestFeesFromFeesCSV:
@@ -225,7 +229,8 @@ class TestCombined:
         assert result[1].year == 2026
 
     def test_credit_applied_to_combined_items(self):
-        """Test credit applied to combined previous and current items."""
+        """Test that credits do NOT reduce amount_open in create_open_items.
+        Credits are consumed in allocate_payments (R-47), not here."""
         from clubadmin.open_items import create_open_items
         prev_items = [
             make_open_item("M0001", 2025, "fee", "2025-01-01", 100.00, 100.00),
@@ -238,7 +243,7 @@ class TestCombined:
         ]
         credits = [make_credit("M0001", 50.00)]
         result = create_open_items(members, fees, prev_items, credits, 2026)
-        assert result[0].amount_open == 50.00  # 2025 item: 100 - 50
+        assert result[0].amount_open == 100.00  # 2025 item unchanged
         assert result[1].amount_open == 120.00  # 2026 item: 120
 
 

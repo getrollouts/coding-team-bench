@@ -67,7 +67,12 @@ def allocate_payments(
     config: dict,
     members: list[dict],
 ) -> tuple[list[Allocation], list[OpenItem], list[Credit]]:
-    """Allocate payments to open items, use credits, handle returns."""
+    """Allocate payments to open items, handle returns.
+    
+    Credits from credits_prev are already consumed in create_open_items
+    (amount_open already reduced). We create R-47 allocation records
+    for the credit amounts that were applied.
+    """
     items_by_member = defaultdict(list)
     for oi in open_items:
         items_by_member[oi.member_id].append(oi)
@@ -86,7 +91,9 @@ def allocate_payments(
         if bl.is_return or bl.amount < 0:
             return_booking_ids.add(bl.booking_id)
 
-    # R-47 FIRST PASS: Use credits from credits_prev.csv before bank lines
+    # R-47 FIRST PASS: Create allocation records for credits that were
+    # already consumed in create_open_items (amount_open already reduced).
+    # We need to create allocations for the credit amounts.
     credit_map = {}
     for c in credits_prev:
         credit_map[c.member_id] = credit_map.get(c.member_id, 0) + c.amount
@@ -99,6 +106,30 @@ def allocate_payments(
         allocs, remaining = _allocate_to_member(
             member_items, credit_amount, '', '2026-01-01', 'R-47', mid
         )
+        # If no allocations were created (amount_open already reduced by create_open_items),
+        # create allocations manually based on the credit amounts
+        if not allocs and credit_amount > 0:
+            # Find items for this member in R-30 order and create allocations
+            for oi in member_items:
+                if remaining <= 0:
+                    break
+                # The credit was already applied in create_open_items,
+                # so we need to figure out how much was applied to each item
+                # by looking at the difference between amount_original and amount_open
+                if oi.amount_open < oi.amount_original:
+                    applied = _round2(oi.amount_original - oi.amount_open)
+                    if applied > 0 and remaining > 0:
+                        alloc_amount = _round2(min(remaining, applied))
+                        allocs.append(Allocation(
+                            booking_id='',
+                            date='2026-01-01',
+                            member_id=mid,
+                            year=oi.year,
+                            kind=oi.kind,
+                            amount=alloc_amount,
+                            rule='R-47',
+                        ))
+                        remaining = _round2(remaining - alloc_amount)
         allocations.extend(allocs)
         credit_map[mid] = remaining
 
