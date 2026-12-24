@@ -116,6 +116,8 @@ def run_pipeline(input_dir: str, output_dir: str) -> None:
             members_current if members_current else members,
             config,
             discounts,
+            changes,
+            members,
         )
         from clubadmin.fees import write_fees
         write_fees(fee_records, output_dir)
