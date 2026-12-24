@@ -58,17 +58,17 @@ def _get_status_at_date(member: Member, on_date_str: str, changes: List[Change])
         The status of the member on the given date.
     """
     on_date = date.fromisoformat(on_date_str)
-    
+
     # Get the original status (saved by apply_changes)
     original_status = getattr(member, '_original_status', member.status)
-    
+
     # Get all status changes for this member, sorted by date
     status_changes = [
         c for c in changes
         if c.member_id == member.member_id and c.field == 'status'
     ]
     status_changes.sort(key=lambda c: (c.date, c.change_id))
-    
+
     # Start with original status and apply changes up to the target date
     current_status = original_status
     for change in status_changes:
@@ -77,7 +77,7 @@ def _get_status_at_date(member: Member, on_date_str: str, changes: List[Change])
             current_status = change.new_value
         else:
             break
-    
+
     return current_status
 
 
@@ -185,7 +185,8 @@ def compute_fees(
     h1_start = date(year, 1, 1)
     h2_start = date(year, 7, 1)
 
-    records = []
+    # First pass: compute fee_h1, fee_h2, class_h1, class_h2 for each member
+    member_records = []  # list of dicts with intermediate data
 
     for member in members:
         # Check if member owes H1
@@ -236,16 +237,105 @@ def compute_fees(
             class_h2 = ''
             fee_h2 = '0.00'
 
-        # Placeholder for T06: discounts and family cap
-        discount = '0.00'
-        family_reduction = '0.00'
+        member_records.append({
+            'member': member,
+            'class_h1': class_h1,
+            'class_h2': class_h2,
+            'fee_h1': fee_h1,
+            'fee_h2': fee_h2,
+            'owes_h1': owes_h1,
+            'owes_h2': owes_h2,
+            'discount': '0.00',
+            'family_reduction': '0.00',
+        })
+
+    # R-22: Apply discounts
+    # Build a lookup for discounts: member_id -> list of Discount
+    discount_lookup = {}
+    for d in discounts:
+        if d.member_id not in discount_lookup:
+            discount_lookup[d.member_id] = []
+        discount_lookup[d.member_id].append(d)
+
+    for rec in member_records:
+        member = rec['member']
+        member_id = member.member_id
+
+        # Check if there's a discount for this member and year
+        if member_id in discount_lookup:
+            for d in discount_lookup[member_id]:
+                if d.year == year:
+                    # year_fee = sum of both halves
+                    year_fee = float(rec['fee_h1']) + float(rec['fee_h2'])
+                    # discount = year_fee * percent / 100, rounded per R-01
+                    discount_amount = round_half_up(year_fee * d.percent / 100.0)
+                    rec['discount'] = discount_amount
+                    break
+
+    # R-23: Family cap
+    # Group members by family_id
+    family_groups = {}
+    for rec in member_records:
+        member = rec['member']
+        family_id = member.family_id
+        if family_id:  # non-empty family_id
+            if family_id not in family_groups:
+                family_groups[family_id] = []
+            family_groups[family_id].append(rec)
+
+    for family_id, group in family_groups.items():
+        # Calculate total fee before family reduction
+        # fee after discount = fee_h1 + fee_h2 - discount
+        # Honorary members count with 0
+        total_fee = 0.0
+        for rec in group:
+            member = rec['member']
+            if member.status == 'honorary':
+                # Honorary members count with 0
+                rec['effective_fee'] = 0.0
+            else:
+                rec['effective_fee'] = float(rec['fee_h1']) + float(rec['fee_h2']) - float(rec['discount'])
+            total_fee += rec['effective_fee']
+
+        if total_fee > family_cap:
+            # Need to reduce fees
+            # Sort by birth date descending (youngest first), then by member_id descending
+            group.sort(key=lambda r: (r['member'].birth_date, r['member'].member_id), reverse=True)
+
+            remaining = total_fee - family_cap
+            for rec in group:
+                if remaining <= 0:
+                    break
+                member = rec['member']
+                if member.status == 'honorary':
+                    # Honorary members have 0 fee, nothing to reduce
+                    continue
+
+                effective = rec['effective_fee']
+                reduction = min(remaining, effective)
+                rec['family_reduction'] = round_half_up(reduction)
+                remaining -= reduction
+
+            # Any remaining members that weren't touched still have 0.00 from init
+        # else: all members already have family_reduction = '0.00' from init
+
+    # Build final FeeRecord list
+    records = []
+    for rec in member_records:
+        member = rec['member']
+        fee_h1 = rec['fee_h1']
+        fee_h2 = rec['fee_h2']
+        discount = rec['discount']
+        family_reduction = rec['family_reduction']
+
+        # fee = fee_h1 + fee_h2 - discount - family_reduction
         fee = round_half_up(float(fee_h1) + float(fee_h2) - float(discount) - float(family_reduction))
 
         record = FeeRecord(
             member_id=member.member_id,
             year=year,
-            class_h1=class_h1,
-            class_h2=class_h2,
+            class_h1=rec['class_h1'],
+            class_h2=rec['class_h2'],
             fee_h1=fee_h1,
             fee_h2=fee_h2,
             discount=discount,
@@ -253,5 +343,8 @@ def compute_fees(
             fee=fee,
         )
         records.append(record)
+
+    # Sort by member_id (R-02)
+    records.sort(key=lambda r: r.member_id)
 
     return records
