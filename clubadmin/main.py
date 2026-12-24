@@ -184,6 +184,11 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         print(f"WARNING: Step 7 (credits before bank) failed: {e}", file=sys.stderr)
         state["credit_allocs_before"] = []
 
+    # Merge credit allocations before bank into allocations
+    if "allocations" not in state or state["allocations"] is None:
+        state["allocations"] = []
+    state["allocations"].extend(state.get("credit_allocs_before", []))
+
     # Process bank lines (R-40 to R-45)
     try:
         state["allocations"], state["open_items"], state["unmatched"] = \
@@ -197,7 +202,6 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         print("Step 8 (bank lines): OK")
     except Exception as e:
         print(f"WARNING: Step 8 (bank lines) failed: {e}", file=sys.stderr)
-        state["allocations"] = []
         state["unmatched"] = []
 
     # Process returns (R-48)
@@ -214,6 +218,9 @@ def run_batch(input_dir: str, output_dir: str) -> None:
     except Exception as e:
         print(f"WARNING: Step 9 (returns) failed: {e}", file=sys.stderr)
 
+    # Set module-level allocations for use_credits_after_bank
+    payments_mod._current_allocations = state.get("allocations", [])
+
     # Use credits after bank (R-47)
     try:
         state["open_items"], state["credit_allocs_after"] = \
@@ -225,6 +232,10 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         print("Step 10 (credits after bank): OK")
     except Exception as e:
         print(f"WARNING: Step 10 (credits after bank) failed: {e}", file=sys.stderr)
+        state["credit_allocs_after"] = []
+
+    # Merge credit allocations after bank into allocations
+    state["allocations"].extend(state.get("credit_allocs_after", []))
 
     # Produce payment outputs (F-20, F-22, F-23, F-24)
     try:
@@ -512,13 +523,13 @@ def write_fees(fees, path: str) -> None:
 
 def write_allocations(allocations, path: str) -> None:
     """Write F-20 allocations.csv."""
-    header = ["booking_id", "date", "member_id", "item_year", "item_kind",
-              "rule", "amount"]
+    header = ["booking_id", "date", "member_id", "rule", "item_year", "item_kind",
+              "amount"]
     rows = []
     for a in allocations:
         rows.append([
             a["booking_id"], a["date"], a["member_id"],
-            a["item_year"], a["item_kind"], a["rule"],
+            a["rule"], a["item_year"], a["item_kind"],
             fmt_amount(a["amount"]),
         ])
     write_csv_file(path, rows, header)
@@ -526,10 +537,11 @@ def write_allocations(allocations, path: str) -> None:
 
 def write_unmatched(unmatched, path: str) -> None:
     """Write F-21 unmatched.csv."""
-    header = ["booking_id", "date", "amount", "reason"]
+    header = ["booking_id", "date", "amount", "sender", "reference", "reason"]
     rows = []
     for u in unmatched:
-        rows.append([u["booking_id"], u["date"], fmt_amount(u["amount"]), u["reason"]])
+        rows.append([u["booking_id"], u["date"], fmt_amount(u["amount"]),
+                     u.get("sender", ""), u.get("reference", ""), u["reason"]])
     write_csv_file(path, rows, header)
 
 
