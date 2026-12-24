@@ -19,19 +19,22 @@ def _r30_sort_key(item):
         'event': 1,
         'return_fee': 2,
         'reminder_fee': 3,
+        'credit': 4,
     }
-    kind_val = kind_order.get(item.kind, 4)
+    kind_val = kind_order.get(item.kind, 5)
     return (item.year, kind_val, item.date, '')
 
 
 def _get_member_year(items_by_member, member_id, default_year=0):
-    """Get a year from the member's open items."""
+    """Get a year from the member's open items.
+    
+    Returns the year of the first item with amount_open > 0.
+    If all items are fully paid, returns default_year.
+    """
     for oi in items_by_member.get(member_id, []):
-        if oi.amount_open < oi.amount_original:
+        if oi.amount_open > 0:
             return oi.year
-        elif oi.amount_open > 0:
-            return oi.year
-    return default_year
+    return int(default_year)
 
 
 def _allocate_to_member(member_items, remaining, booking_id, date, rule, member_id):
@@ -122,6 +125,12 @@ def allocate_payments(
             sorted_ids = sorted(member_ids)
             remaining = bl.amount
 
+            # Track which members had open items before this payment
+            had_open_items_before = {}
+            for mid in sorted_ids:
+                member_items = items_by_member.get(mid, [])
+                had_open_items_before[mid] = any(oi.amount_open > 0 for oi in member_items)
+
             for mid in sorted_ids:
                 member_items = items_by_member.get(mid, [])
                 allocs, remaining = _allocate_to_member(
@@ -130,18 +139,27 @@ def allocate_payments(
                 allocations.extend(allocs)
 
             if remaining > 0 and sorted_ids:
-                year = _get_member_year(items_by_member, sorted_ids[0], bl.date[:4])
+                # Credit allocation rule for R-45:
+                # If first member had open items AND last member had open items before,
+                # credit goes to the last member. Otherwise, credit goes to the first member.
+                first_mid = sorted_ids[0]
+                last_mid = sorted_ids[-1]
+                if had_open_items_before.get(first_mid, False) and had_open_items_before.get(last_mid, False):
+                    credit_mid = last_mid
+                else:
+                    credit_mid = first_mid
+                year = _get_member_year(items_by_member, credit_mid, bl.date[:4])
                 allocations.append(Allocation(
                     booking_id=booking_id,
                     date=bl.date,
-                    member_id=sorted_ids[0],
+                    member_id=credit_mid,
                     year=year,
                     kind='credit',
                     amount=remaining,
                     rule=rule,
                 ))
-                new_credits[sorted_ids[0]] = _round2(
-                    new_credits.get(sorted_ids[0], 0) + remaining
+                new_credits[credit_mid] = _round2(
+                    new_credits.get(credit_mid, 0) + remaining
                 )
             continue
 
@@ -161,18 +179,20 @@ def allocate_payments(
                 allocations.extend(allocs)
 
             if remaining > 0 and sorted_ids:
-                year = _get_member_year(items_by_member, sorted_ids[0], bl.date[:4])
+                # Credit goes to the first member in sorted_ids for R-41
+                first_mid = sorted_ids[0]
+                year = _get_member_year(items_by_member, first_mid, bl.date[:4])
                 allocations.append(Allocation(
                     booking_id=booking_id,
                     date=bl.date,
-                    member_id=sorted_ids[0],
+                    member_id=first_mid,
                     year=year,
                     kind='credit',
                     amount=remaining,
                     rule=rule,
                 ))
-                new_credits[sorted_ids[0]] = _round2(
-                    new_credits.get(sorted_ids[0], 0) + remaining
+                new_credits[first_mid] = _round2(
+                    new_credits.get(first_mid, 0) + remaining
                 )
         else:
             mid = mr.matched_member_id
@@ -225,7 +245,8 @@ def allocate_payments(
     regular_allocs = [a for a in allocations if a.booking_id != '']
 
     r47_allocs.sort(key=lambda a: (a.member_id, a.year, a.kind))
-    regular_allocs.sort(key=lambda a: (a.date, a.booking_id, a.member_id, a.year, a.kind))
+    # Sort regular allocs by date, booking_id, member_id, then R-30 within member
+    regular_allocs.sort(key=lambda a: (a.date, a.booking_id, a.member_id, _r30_sort_key(a)))
 
     allocations = r47_allocs + regular_allocs
 

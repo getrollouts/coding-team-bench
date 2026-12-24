@@ -69,7 +69,6 @@ def _find_single_member_by_name(normalized_text, candidates):
     """
     matches = []
     for m in candidates:
-        # Try both name orders as per R-43 spec
         for full_name in [
             _normalize(m.first_name + " " + m.last_name),
             _normalize(m.last_name + " " + m.first_name),
@@ -107,8 +106,6 @@ def _try_family_match(
                 if len(candidates) == 1:
                     return [candidates[0].member_id]
                 elif len(candidates) > 1:
-                    # Multiple families with same last name
-                    # R-42: Check if sender IBAN matches one of them
                     if sender_iban in member_by_iban:
                         iban_member = member_by_iban[sender_iban]
                         if iban_member in candidates:
@@ -117,7 +114,6 @@ def _try_family_match(
                                 [m.member_id for m in candidates if m.family_id == family_id]
                             )
                             return family_members
-                    # R-43 applied to the sender only
                     name_match = _find_single_member_by_name(normalized_sender, candidates)
                     if name_match:
                         for m in candidates:
@@ -127,8 +123,7 @@ def _try_family_match(
                                     [mm.member_id for mm in candidates if mm.family_id == family_id]
                                 )
                                 return family_members
-                    # Fallback: return all candidates sorted by member_id
-                    return sorted([m.member_id for m in candidates])
+                    return None
 
     return None
 
@@ -139,17 +134,20 @@ def _try_name_match(normalized_ref, normalized_sender, members):
     For each member, try both "first_name last_name" and "last_name first_name" orders.
     Returns a member ID if exactly one member matches, None otherwise.
     """
+    seen = set()
     matches = []
 
     for normalized_text in [normalized_ref, normalized_sender]:
         for m in members:
-            # Try both name orders as per R-43 spec
+            if m.member_id in seen:
+                continue
             for full_name in [
                 _normalize(m.first_name + " " + m.last_name),
                 _normalize(m.last_name + " " + m.first_name),
             ]:
                 if _find_name_match(full_name, normalized_text):
                     matches.append(m.member_id)
+                    seen.add(m.member_id)
                     break
 
     if len(matches) == 1:

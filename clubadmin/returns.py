@@ -13,6 +13,19 @@ def _round2(val):
     return math.floor(val * 100 + 0.5) / 100
 
 
+def _r30_sort_key_alloc(a):
+    """Sort key for allocation R-30 ordering."""
+    kind_order = {
+        'fee': 0,
+        'event': 1,
+        'return_fee': 2,
+        'reminder_fee': 3,
+        'credit': 4,
+    }
+    kind_val = kind_order.get(a.kind, 5)
+    return (a.year, kind_val, a.date, '')
+
+
 def process_returns(
     bank_lines: list[BankLine],
     open_items: list[OpenItem],
@@ -123,7 +136,7 @@ def process_returns(
     from clubadmin.open_items import _r30_sort_key
     open_items.sort(key=_r30_sort_key)
     
-    # Sort allocations
-    allocations.sort(key=lambda a: (a.date, a.booking_id, a.member_id, a.year, a.kind))
+    # Sort allocations by date, booking_id, then R-30 order
+    allocations.sort(key=lambda a: (a.date, a.booking_id, a.member_id, _r30_sort_key_alloc(a)))
     
     return allocations, open_items, credits

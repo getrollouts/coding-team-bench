@@ -19,7 +19,7 @@ def _get_joined(m):
 
 
 def _r30_sort_key(item):
-    """Sort key for R-30 ordering."""
+    """Sort key for R-30 ordering (includes member_id for cross-member sorting)."""
     kind_order = {
         'fee': 0,
         'event': 1,
@@ -27,7 +27,7 @@ def _r30_sort_key(item):
         'reminder_fee': 3,
     }
     kind_val = kind_order.get(item.kind, 4)
-    return (item.year, kind_val, item.date, '')
+    return (item.member_id, item.year, kind_val, item.date, '')
 
 
 def create_open_items(
