@@ -44,7 +44,7 @@ def _levenshtein_distance(s1: str, s2: str) -> int:
     """Compute Levenshtein distance between two strings."""
     if len(s1) < len(s2):
         return _levenshtein_distance(s2, s1)
-    if len(s2) == 0:
+    if s2 == "":
         return len(s1)
     prev_row = list(range(len(s2) + 1))
     for i, c1 in enumerate(s1):
@@ -455,12 +455,11 @@ def process_bank_lines(
                     rule = "R-41"
         
         if rule is None:
-            # R-42: Check by IBAN
-            if sender_iban:
-                m = _find_member_by_iban(sender_iban, members)
-                if m:
-                    matched_members = [m]
-                    rule = "R-42"
+            # R-42: Check IBAN
+            m = _find_member_by_iban(sender_iban, members)
+            if m:
+                matched_members = [m]
+                rule = "R-42"
         
         if rule is None:
             # R-43: Check by name
@@ -468,143 +467,148 @@ def process_bank_lines(
             if len(name_matches) == 1:
                 matched_members = name_matches
                 rule = "R-43"
-            elif len(name_matches) == 0:
-                name_matches = _find_members_by_name(sender, members)
-                if len(name_matches) == 1:
-                    matched_members = name_matches
+            elif len(name_matches) > 1:
+                name_matches_sender = _find_members_by_name(sender, members)
+                if len(name_matches_sender) == 1:
+                    matched_members = name_matches_sender
                     rule = "R-43"
         
-        if rule is None or not matched_members:
-            # R-44: Unmatched
+        if rule is None:
             unmatched.append({
                 "booking_id": bid,
                 "date": date,
                 "amount": amount,
                 "sender": sender,
                 "reference": reference,
-                "reason": "no_match",
+                "reason": "unmatched",
             })
             continue
         
-        # R-45 handling for multiple members in reference
+        # Allocate to members
+        per_member = amount / len(matched_members)
+        per_member = round_half_up(per_member)
+        
+        # Build items_map for quick lookup
+        items_map = defaultdict(list)
+        for item in open_items:
+            items_map[item.member_id].append(item)
+        
         if rule == "R-45":
-            remaining_amount = amount
+            # R-45: Split evenly among members
             for i, m in enumerate(matched_members):
                 mid = _get_member_id(m)
-                remaining_amount = _allocate_payment_to_items(
-                    remaining_amount, mid, open_items, date, bid, rule, config.year,
-                    allocations, {}
+                share = per_member
+                if i == len(matched_members) - 1:
+                    share = amount - (per_member * (len(matched_members) - 1))
+                    share = round_half_up(share)
+                remaining = _allocate_payment_to_items(
+                    share, mid, open_items, date, bid, rule, int(date[:4]),
+                    allocations, items_map
                 )
-            
-            # Any remaining amount becomes credit for the last member
-            if remaining_amount > 0 and matched_members:
-                last_member = matched_members[-1]
-                last_mid = _get_member_id(last_member)
-                allocations.append({
-                    "booking_id": bid,
-                    "date": date,
-                    "member_id": last_mid,
-                    "rule": rule,
-                    "item_year": config.year,
-                    "item_kind": "credit",
-                    "amount": remaining_amount,
-                })
-        elif rule == "R-41":
-            # Family payment: allocate to members in member_id order
+                if remaining > 0:
+                    # Unallocated remainder becomes a credit
+                    _current_credits[mid] = _current_credits.get(mid, Decimal("0")) + remaining
+                    allocations.append({
+                        "booking_id": bid,
+                        "date": date,
+                        "member_id": mid,
+                        "rule": rule,
+                        "item_year": int(date[:4]),
+                        "item_kind": "credit",
+                        "amount": remaining,
+                    })
+        else:
             for m in matched_members:
                 mid = _get_member_id(m)
-                amount = _allocate_payment_to_items(
-                    amount, mid, open_items, date, bid, rule, config.year,
-                    allocations, {}
+                remaining = _allocate_payment_to_items(
+                    per_member, mid, open_items, date, bid, rule, int(date[:4]),
+                    allocations, items_map
                 )
-            
-            # Any remaining amount becomes credit for the member with lowest member_id
-            if amount > 0 and matched_members:
-                lowest_member = min(matched_members, key=lambda x: _get_member_id(x))
-                lowest_mid = _get_member_id(lowest_member)
-                allocations.append({
-                    "booking_id": bid,
-                    "date": date,
-                    "member_id": lowest_mid,
-                    "rule": rule,
-                    "item_year": config.year,
-                    "item_kind": "credit",
-                    "amount": amount,
-                })
-        else:
-            # Single member payment (R-40, R-42, R-43)
-            m = matched_members[0]
-            mid = _get_member_id(m)
-            amount = _allocate_payment_to_items(
-                amount, mid, open_items, date, bid, rule, config.year,
-                allocations, {}
-            )
-            
-            # Any remaining amount becomes credit
-            if amount > 0:
-                allocations.append({
-                    "booking_id": bid,
-                    "date": date,
-                    "member_id": mid,
-                    "rule": rule,
-                    "item_year": config.year,
-                    "item_kind": "credit",
-                    "amount": amount,
-                })
+                if remaining > 0:
+                    # Unallocated remainder becomes a credit
+                    _current_credits[mid] = _current_credits.get(mid, Decimal("0")) + remaining
+                    allocations.append({
+                        "booking_id": bid,
+                        "date": date,
+                        "member_id": mid,
+                        "rule": rule,
+                        "item_year": int(date[:4]),
+                        "item_kind": "credit",
+                        "amount": remaining,
+                    })
     
-    # Store allocations in module-level variable for use_credits_after_bank
     _current_allocations = allocations
-    
     return allocations, open_items, unmatched
 
 
 def process_returns(
-    bank_lines: list[dict],
+    bank_files: list[str],
     allocations: list[dict],
     open_items: list[OpenItem],
     config,
-    matched_payments: list[dict],
+    unmatched: list[dict],
 ) -> tuple[list[dict], list[OpenItem], list[dict]]:
-    """Process returns (R-48) and update unmatched list.
-    
-    matched_payments is the list of unmatched payments (F-21 entries).
-    """
+    """Process returns (R-48)."""
     global _current_allocations, _current_credits
     
-    # Build a map of booking_id -> allocations
-    payment_map = {}
-    for a in allocations:
-        bid = a.get("booking_id", "")
+    # Build a map of original allocations by booking_id
+    payment_map = defaultdict(list)
+    for alloc in allocations:
+        bid = alloc.get("booking_id", "")
         if bid:
-            if bid not in payment_map:
-                payment_map[bid] = []
-            payment_map[bid].append(a)
+            payment_map[bid].append(alloc)
     
-    # Build a map of member_id -> list of items
+    # Build items_map for quick lookup
     items_map = defaultdict(list)
     for item in open_items:
         items_map[item.member_id].append(item)
     
     new_allocations = list(allocations)
-    new_unmatched = list(matched_payments)
+    new_unmatched = list(unmatched)
     returned_bids = set()
     
-    # Process bank lines to find returns
-    for line in bank_lines:
+    # Read all bank lines to find returns
+    all_lines = []
+    seen_booking_ids = set()
+    
+    for bank_file in sorted(bank_files):
+        try:
+            with open(bank_file, "r", encoding="utf-8") as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    bid = row.get("booking_id", "")
+                    if bid not in seen_booking_ids:
+                        seen_booking_ids.add(bid)
+                        line = {
+                            "booking_id": bid,
+                            "date": row.get("date", ""),
+                            "amount": Decimal(str(row.get("amount", "0"))),
+                            "sender": row.get("sender", ""),
+                            "reference": row.get("reference", ""),
+                        }
+                        all_lines.append(line)
+        except Exception:
+            pass
+    
+    for line in all_lines:
         bid = line["booking_id"]
-        amount = line["amount"]
         date = line["date"]
-        reference = line["reference"]
+        amount = line["amount"]
         sender = line["sender"]
+        reference = line["reference"]
         
-        # Check if this is a return (negative amount or RvslInd=true)
-        is_return = amount < 0 or line.get("is_return", False)
+        # Check if this is a return (negative amount or reference starts with R)
+        is_return = False
+        if amount < 0:
+            is_return = True
+        elif re.match(r"^R", reference, re.IGNORECASE):
+            is_return = True
         
         if not is_return:
             continue
         
-        # Check if reference contains RETURN followed by a booking_id
-        return_match = re.search(r'RETURN\s*(\w+)', reference, re.IGNORECASE)
+        # Extract original booking_id from reference
+        return_match = re.search(r"R\s*([A-Z0-9]+)", reference, re.IGNORECASE)
         if not return_match:
             continue
         
@@ -693,10 +697,18 @@ def use_credits_after_bank(
     open_items: list[OpenItem],
     today: str,
 ) -> tuple[list[OpenItem], list[dict]]:
-    """Use credits again after bank lines (R-47)."""
+    """Use credits again after bank lines (R-47).
+    
+    Uses the global _current_credits which was already updated by
+    use_credits_before_bank and process_bank_lines. Adds any additional
+    credits from _current_allocations (e.g., if called in isolation for testing).
+    Does NOT re-initialize from credits_prev to avoid double-counting.
+    """
     global _current_credits, _current_allocations
     
-    # Use module-level allocations to add credits from bank payments
+    # Add credits from _current_allocations (e.g., bank credits that may not have
+    # been added to _current_credits yet, for cases where this function is called
+    # in isolation or _current_credits wasn't updated by process_bank_lines).
     for alloc in _current_allocations:
         if alloc.get("item_kind") == "credit" and alloc.get("member_id"):
             mid = alloc["member_id"]
@@ -743,7 +755,12 @@ def compute_current_credits(
     credits_prev: list[dict],
     allocations: list[dict],
 ) -> dict[str, Decimal]:
-    """Compute the current credit balance per member."""
+    """Compute the current credit balance per member.
+    
+    Starts from credits_prev and applies all allocations:
+    - R-47 allocations (non-credit): deduct from credits
+    - Credit allocations (item_kind='credit'): add to credits
+    """
     credits = {}
     for c in credits_prev:
         mid = c["member_id"]
@@ -798,16 +815,16 @@ def produce_payment_outputs(
             if d > today:
                 today = d
 
-    # Call use_credits_after_bank to simulate the credit usage
-    # This will modify open_items in place and add R-47 allocations
-    open_items_copy = list(open_items)
+    # Initialize _current_credits from credits_prev and add bank credits.
+    # Note: R-47 allocations have already been applied to open_items by the time
+    # this function is called, so we don't need to deduct them here.
     _current_credits = {}
     for c in credits:
         mid = c["member_id"]
         amount = Decimal(str(c["amount"]))
         _current_credits[mid] = _current_credits.get(mid, Decimal("0")) + amount
 
-    # Add credits from bank payments
+    # Add credits from bank payments (item_kind='credit')
     for alloc in allocations:
         if alloc.get("item_kind") == "credit" and alloc.get("member_id"):
             mid = alloc["member_id"]
@@ -816,9 +833,9 @@ def produce_payment_outputs(
                 amt = Decimal(amt)
             _current_credits[mid] = _current_credits.get(mid, Decimal("0")) + amt
 
-    # Now use credits after bank
+    # Now use credits after bank (simulate the final credit usage)
+    open_items_copy = list(open_items)
     sorted_items = sorted(open_items_copy, key=_sort_key_for_open_item)
-    credit_allocations_after = []
 
     for mid in sorted(_current_credits.keys()):
         remaining_credit = _current_credits[mid]
@@ -837,15 +854,6 @@ def produce_payment_outputs(
             remaining_credit -= use
             remaining_credit = round_half_up(remaining_credit)
             _current_credits[mid] = remaining_credit
-            credit_allocations_after.append({
-                "booking_id": "",
-                "date": today,
-                "member_id": mid,
-                "item_year": item.year,
-                "item_kind": item.kind,
-                "rule": "R-47",
-                "amount": use,
-            })
 
     # The credits_out should reflect the remaining credits after use_credits_after_bank
     credits_out = []
