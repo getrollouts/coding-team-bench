@@ -276,32 +276,38 @@ def main() -> None:
                 "booking_id": a.booking_id,
                 "date": a.date,
                 "member_id": a.member_id,
-                "year": a.year,
-                "kind": a.kind,
+                "rule": a.rule,
+                "item_year": a.year,
+                "item_kind": a.kind,
                 "amount": fmt_amount(a.amount),
             })
         write_csv(
             os.path.join(output_dir, "allocations.csv"),
             alloc_dicts,
-            ["booking_id", "date", "member_id", "year", "kind", "amount"],
+            ["booking_id", "date", "member_id", "rule", "item_year", "item_kind", "amount"],
         )
 
         # F-21: unmatched.csv
-        unmatched_list = [b for b in bank_lines_list if b.is_return is False]
+        # Find unmatched bookings from match_results
+        matched_booking_ids = set()
+        for mr in match_results_list:
+            if mr.rule_applied != 'R-44':
+                matched_booking_ids.add(mr.booking_id)
         unmatched_dicts = []
-        for b in unmatched_list:
-            unmatched_dicts.append({
-                "booking_id": b.booking_id,
-                "date": b.date,
-                "amount": fmt_amount(b.amount),
-                "sender": b.sender,
-                "sender_iban": b.sender_iban,
-                "reference": b.reference,
-            })
+        for b in bank_lines_list:
+            if b.booking_id not in matched_booking_ids:
+                unmatched_dicts.append({
+                    "booking_id": b.booking_id,
+                    "date": b.date,
+                    "amount": fmt_amount(b.amount),
+                    "sender": b.sender,
+                    "reference": b.reference,
+                    "reason": "no_match",
+                })
         write_csv(
             os.path.join(output_dir, "unmatched.csv"),
             unmatched_dicts,
-            ["booking_id", "date", "amount", "sender", "sender_iban", "reference"],
+            ["booking_id", "date", "amount", "sender", "reference", "reason"],
         )
 
         # F-22: credits.csv

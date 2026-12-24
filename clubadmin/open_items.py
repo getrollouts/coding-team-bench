@@ -19,11 +19,7 @@ def _get_joined(m):
 
 
 def _r30_sort_key(item):
-    """Sort key for R-30 ordering.
-    
-    Order: older year first; within a year: fee, event, return_fee, reminder_fee;
-    then by date; then event_id.
-    """
+    """Sort key for R-30 ordering."""
     kind_order = {
         'fee': 0,
         'event': 1,
@@ -31,8 +27,6 @@ def _r30_sort_key(item):
         'reminder_fee': 3,
     }
     kind_val = kind_order.get(item.kind, 4)
-    # For event items, we also need to sort by event_id, but OpenItem doesn't have event_id
-    # We'll use a placeholder (empty string)
     return (item.year, kind_val, item.date, '')
 
 
@@ -46,22 +40,11 @@ def create_open_items(
     """Create open items from previous items and current fees.
 
     Returns list of OpenItem objects sorted by R-30.
+    Credits are NOT consumed here - they are consumed in allocate_payments (R-47).
     """
-    # Build a lookup for member join dates
     member_joined = {}
     for m in members:
         member_joined[_get_member_id(m)] = _get_joined(m)
-
-    # Build credits lookup: member_id -> total credit amount
-    credit_map = {}
-    for c in credits_prev:
-        if isinstance(c, Credit):
-            mid = c.member_id
-            amt = c.amount
-        else:
-            mid = c['member_id']
-            amt = c['amount']
-        credit_map[mid] = credit_map.get(mid, 0) + amt
 
     items = []
 
@@ -101,7 +84,6 @@ def create_open_items(
             fee_amount = fee.fee
 
         if fee_amount > 0:
-            # Date is 01-01 of the year or join date if later
             joined = member_joined.get(member_id, f"{year}-01-01")
             if joined > f"{year}-01-01":
                 item_date = joined
@@ -117,25 +99,7 @@ def create_open_items(
                 amount_open=fee_amount,
             ))
 
-    # 3. Apply credits from credits_prev.csv (R-47)
-    # Credits are used before bank lines, to pay open items in R-30 order
-    for member_id, credit_amount in credit_map.items():
-        if credit_amount <= 0:
-            continue
-        # Find all open items for this member, sorted by R-30
-        member_items = [oi for oi in items if oi.member_id == member_id]
-        member_items.sort(key=lambda x: _r30_sort_key(x))
-
-        remaining_credit = credit_amount
-        for oi in member_items:
-            if remaining_credit <= 0:
-                break
-            if oi.amount_open > 0:
-                payment = min(remaining_credit, oi.amount_open)
-                oi.amount_open -= payment
-                remaining_credit -= payment
-
-    # 4. Sort all items by R-30
+    # 3. Sort all items by R-30
     items.sort(key=lambda x: _r30_sort_key(x))
 
     return items

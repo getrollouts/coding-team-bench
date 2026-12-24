@@ -82,6 +82,7 @@ class Allocation:
     year: int
     kind: str
     amount: float
+    rule: str  # R-40, R-41, R-42, R-43, R-45, R-47
 
 
 @dataclass
@@ -202,7 +203,7 @@ class Event:
 
 @dataclass
 class Registration:
-    """A registration."""
+    """An event registration."""
     reg_id: str
     event_id: str
     member_id: Optional[str]  # empty string for guests
