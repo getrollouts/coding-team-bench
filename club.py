@@ -223,13 +223,13 @@ def process(input_dir, output_dir):
         h1_class = ""; h2_class = ""; h1_fee = 0.0; h2_fee = 0.0
         h1_first = None
         joined = parse_date(m.get("joined", ""))
-        if joined and date(year, 1, 1) <= joined <= date(year, 6, 30): h1_first = joined
+        if joined and date(year, 1, 1) <= joined <= date(year, 6, 30) and is_member_on_date(m, joined): h1_first = joined
         elif is_member_on_date(m, date(year, 1, 1)): h1_first = date(year, 1, 1)
         if h1_first:
             h1_class = get_fee_class_for_date(m, h1_first)
             if h1_class and h1_class in fees_config: h1_fee = round2(fees_config[h1_class] / 2)
         h2_first = None
-        if joined and date(year, 7, 1) <= joined <= date(year, 12, 31): h2_first = joined
+        if joined and date(year, 7, 1) <= joined <= date(year, 12, 31) and is_member_on_date(m, joined): h2_first = joined
         elif is_member_on_date(m, date(year, 7, 1)): h2_first = date(year, 7, 1)
         if h2_first:
             h2_class = get_fee_class_for_date(m, h2_first)
@@ -276,7 +276,6 @@ def process(input_dir, output_dir):
         if not h1_owed and not h2_owed and status != "honorary": continue
         fee = round2(mf["h1_fee"] + mf["h2_fee"] - mf["discount"] - mf["family_reduction"])
         # Only include members who owe at least one half (honorary with 0.00 too)
-        if fee == 0 and status != "honorary": continue
         fees_rows.append({"member_id": mid, "year": str(year),
             "class_h1": mf["h1_class"] if h1_owed else "",
             "class_h2": mf["h2_class"] if h2_owed else "",
@@ -629,7 +628,6 @@ def process(input_dir, output_dir):
         if mid not in member_fees: continue
         mf = member_fees[mid]
         fee_total = round2(mf["h1_fee"] + mf["h2_fee"] - mf["discount"] - mf["family_reduction"])
-        if fee_total <= 0: continue
 
         # Check if member has a year-fee item that is still open
         fee_items = [item for item in open_items if item["member_id"] == mid and item["kind"] == "fee" and item["year"] == year]
@@ -684,6 +682,7 @@ def process(input_dir, output_dir):
         ["date", "change_id", "member_id", "field", "old_value", "new_value"])
     write_csv_file(os.path.join(output_dir, "fees.csv"), fees_rows,
         ["member_id", "year", "class_h1", "class_h2", "fee_h1", "fee_h2", "discount", "family_reduction", "fee"])
+    allocations.sort(key=lambda r: (r["date"], r["booking_id"], r["member_id"], r["rule"]))
     write_csv_file(os.path.join(output_dir, "allocations.csv"), allocations,
         ["booking_id", "date", "member_id", "rule", "item_year", "item_kind", "amount"])
     write_csv_file(os.path.join(output_dir, "unmatched.csv"), unmatched,
@@ -738,8 +737,6 @@ def process(input_dir, output_dir):
         items_text = ""
         for item in member_items:
             items_text += "  " + str(item["year"]) + " " + item["kind"] + " " + fmt(item["amount_open"]) + "\n"
-        if fee > 0:
-            items_text += "  " + str(year) + " reminder_fee " + fmt(fee) + "\n"
         total = round2(open_amount + fee)
         if level == 1: deadline_text = "Please pay within 30 days."
         elif level == 2: deadline_text = "Please pay within 14 days."
