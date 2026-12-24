@@ -119,20 +119,30 @@ def _try_family_match(
                                     [mm.member_id for mm in candidates if mm.family_id == family_id]
                                 )
                                 return family_members
+                    # Fallback: return all candidates sorted by member_id
+                    return sorted([m.member_id for m in candidates])
 
     return None
 
 
 def _try_name_match(normalized_ref, normalized_sender, members):
-    """Try R-43 name matching."""
+    """Try R-43 name matching.
+
+    For each member, try both "first_name last_name" and "last_name first_name" orders.
+    Returns a member ID if exactly one member matches, None otherwise.
+    """
     matches = []
 
     for normalized_text in [normalized_ref, normalized_sender]:
         for m in members:
-            full_name = _normalize(m.first_name + " " + m.last_name)
-            if _find_name_match(full_name, normalized_text):
-                matches.append(m.member_id)
-                break
+            # Try both name orders as per R-43 spec
+            for full_name in [
+                _normalize(m.first_name + " " + m.last_name),
+                _normalize(m.last_name + " " + m.first_name),
+            ]:
+                if _find_name_match(full_name, normalized_text):
+                    matches.append(m.member_id)
+                    break
 
     if len(matches) == 1:
         return matches[0]
