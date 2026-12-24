@@ -7,6 +7,7 @@ This module provides the function signatures and stubs.
 """
 from typing import List, Dict, Tuple, Optional
 from .data_types import Member, Change, RejectedChange, AuditEntry, Duplicate
+from .config import normalize_name
 
 
 MEMBER_COLUMNS = [
@@ -119,7 +120,44 @@ def detect_duplicates(
 
     Implemented by: T04
     """
-    raise NotImplementedError
+    duplicates = []
+    n = len(members)
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            m1 = members[i]
+            m2 = members[j]
+
+            # Ensure member_id_a < member_id_b
+            if m1.member_id >= m2.member_id:
+                m1, m2 = m2, m1
+
+            # Check condition (a): same email (case-insensitive, not empty)
+            email1 = m1.email.strip()
+            email2 = m2.email.strip()
+            has_email_dup = email1 and email2 and email1.lower() == email2.lower()
+
+            # Check condition (b): same birth date AND normalized name distance <= 2
+            has_name_dup = False
+            if m1.birth_date == m2.birth_date:
+                name1 = normalize_name(f"{m1.first_name} {m1.last_name}")
+                name2 = normalize_name(f"{m2.first_name} {m2.last_name}")
+                dist = levenshtein_distance(name1, name2)
+                has_name_dup = dist <= 2
+
+            # Determine if this is a duplicate pair
+            if has_email_dup or has_name_dup:
+                # 'email' reason wins if both conditions apply
+                reason = 'email' if has_email_dup else 'name_birth'
+                duplicates.append(Duplicate(
+                    member_id_a=m1.member_id,
+                    member_id_b=m2.member_id,
+                    reason=reason
+                ))
+
+    # Sort by member_id_a then member_id_b
+    duplicates.sort(key=lambda d: (d.member_id_a, d.member_id_b))
+    return duplicates
 
 
 def anonymise_deleted(
