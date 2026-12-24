@@ -6,13 +6,16 @@ from collections import defaultdict
 import re
 import unicodedata
 
-from clubadmin.data_types import Member, Change
+from clubadmin.data_types import Member, Change, PrivacyRequest
 
 
 def apply_member_changes(
     members: list[Member],
     changes: list[Change],
     today: str,
+    privacy_requests: list[PrivacyRequest] = None,
+    open_items: list = None,
+    credits: list = None,
 ) -> tuple[list[Member], list[Change], list[dict]]:
     """Apply member changes in date/change_id order.
 
@@ -73,6 +76,60 @@ def apply_member_changes(
             "new_value": change.new_value,
         })
 
+    # Process privacy requests for deletions (R-91)
+    # After all member changes have been applied, process privacy requests
+    # Deletions come after regular changes in the audit log
+    if privacy_requests:
+        # Sort privacy requests by date, then request_id
+        sorted_requests = sorted(privacy_requests, key=lambda r: (r.date, r.request_id))
+        
+        # Build sets for quick lookup of open items and credits
+        open_item_member_ids = set()
+        if open_items:
+            for oi in open_items:
+                if oi.amount_open > 0:
+                    open_item_member_ids.add(oi.member_id)
+        
+        credit_member_ids = set()
+        if credits:
+            for c in credits:
+                if c.amount > 0:
+                    credit_member_ids.add(c.member_id)
+        
+        for req in sorted_requests:
+            if req.request_type != "delete":
+                continue
+            
+            member_id = req.member_id
+            if member_id not in members_dict:
+                # Unknown member - skip (no audit line needed for unknown)
+                continue
+            
+            member = members_dict[member_id]
+            
+            # R-91: Delete only if member has left and no open items/credits
+            if member.left == "" or member.left > req.date:
+                # Member not left or left date is after request date - refuse
+                continue
+            
+            # Check for open items or credits
+            if member_id in open_item_member_ids or member_id in credit_member_ids:
+                # Has open items or credits - refuse
+                continue
+            
+            # Anonymize the member (R-91)
+            members_dict[member_id] = anonymize_member(member)
+            
+            # Add audit line for deletion (R-13, F-04)
+            audit_lines.append({
+                "date": req.date,
+                "change_id": req.request_id,
+                "member_id": member_id,
+                "field": "*",
+                "old_value": "",
+                "new_value": "deleted",
+            })
+
     return list(members_dict.values()), rejected_changes, audit_lines
 
 
@@ -95,10 +152,10 @@ def normalize_name(name: str) -> str:
     """Normalize a name for comparison (R-11)."""
     # Replace special characters
     name = name.lower()
-    name = name.replace("ä", "ae")
-    name = name.replace("ö", "oe")
-    name = name.replace("ü", "ue")
-    name = name.replace("ß", "ss")
+    name = name.replace("\u00e4", "ae")
+    name = name.replace("\u00f6", "oe")
+    name = name.replace("\u00fc", "ue")
+    name = name.replace("\u00df", "ss")
 
     # Remove accents
     name = unicodedata.normalize("NFD", name)

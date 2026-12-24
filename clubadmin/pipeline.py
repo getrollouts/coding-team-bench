@@ -123,6 +123,9 @@ def main() -> None:
     # =========================================================================
     # Step 1: Member changes (T02)
     # Outputs: F-03 (rejected_changes.csv), F-04 (audit.csv)
+    # Note: Only regular member changes are applied here. Deletion audit lines
+    # are added later after all processing (privacy requests are handled after
+    # all other processing per Section 12).
     # =========================================================================
     def step1():
         from clubadmin.members import apply_member_changes
@@ -378,6 +381,79 @@ def main() -> None:
             config, output_dir
         )
     try_step("Step 8 (reminders)", step8_reminders)
+
+    # =========================================================================
+    # Step 9: Privacy requests (Section 12)
+    # R-91 Deletion: after all processing, delete members who have left and
+    # no open items/credits. Add deletion audit lines to audit.csv.
+    # =========================================================================
+    def step9_privacy():
+        nonlocal members_current, audit_lines
+        from clubadmin.members import anonymize_member
+        
+        # Build sets for quick lookup of open items and credits
+        open_item_member_ids = set()
+        for oi in open_items_list:
+            if oi.amount_open > 0:
+                open_item_member_ids.add(oi.member_id)
+        
+        credit_member_ids = set()
+        for c in credits_list:
+            if c.amount > 0:
+                credit_member_ids.add(c.member_id)
+        
+        # Sort privacy requests by date, then request_id
+        sorted_requests = sorted(privacy_requests, key=lambda r: (r.date, r.request_id))
+        
+        for req in sorted_requests:
+            if req.request_type != "delete":
+                continue
+            
+            member_id = req.member_id
+            # Find the member in members_current
+            member = None
+            for m in members_current:
+                if m.member_id == member_id:
+                    member = m
+                    break
+            
+            if member is None:
+                # Unknown member - skip (no audit line needed)
+                continue
+            
+            # R-91: Delete only if member has left and no open items/credits
+            if member.left == "" or member.left > req.date:
+                # Member not left or left date is after request date - refuse
+                continue
+            
+            # Check for open items or credits
+            if member_id in open_item_member_ids or member_id in credit_member_ids:
+                # Has open items or credits - refuse
+                continue
+            
+            # Anonymize the member (R-91)
+            for i, m in enumerate(members_current):
+                if m.member_id == member_id:
+                    members_current[i] = anonymize_member(m)
+                    break
+            
+            # Add audit line for deletion (R-13, F-04)
+            audit_lines.append({
+                "date": req.date,
+                "change_id": req.request_id,
+                "member_id": member_id,
+                "field": "*",
+                "old_value": "",
+                "new_value": "deleted",
+            })
+        
+        # Rewrite audit.csv with deletion lines
+        write_csv(
+            os.path.join(output_dir, "audit.csv"),
+            audit_lines,
+            ["date", "change_id", "member_id", "field", "old_value", "new_value"],
+        )
+    try_step("Step 9 (privacy requests)", step9_privacy)
 
     # If serve mode, start HTTP server
     if mode == "serve":
