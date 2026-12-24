@@ -123,6 +123,25 @@ def run_batch(input_dir: str, output_dir: str) -> None:
 
     # Section 4: Fees (T04) - R-20, R-21, R-22, R-23
     try:
+        # Attach status history and original status to members for fee computation
+        status_history_map = {}
+        original_status_map = {}
+        for change in state["member_changes"]:
+            if change.field == "status":
+                mid = change.member_id
+                if mid not in status_history_map:
+                    status_history_map[mid] = []
+                status_history_map[mid].append((change.date, change.new_value))
+        for m in state["members"]:
+            original_status_map[m.member_id] = m.status
+        for m in state["members_current"]:
+            if m.member_id in status_history_map:
+                m._status_history = sorted(status_history_map[m.member_id], key=lambda x: x[0])
+                m._original_status = original_status_map.get(m.member_id, m.status)
+            else:
+                m._status_history = []
+                m._original_status = m.status
+        
         state["fees"] = fees_mod.compute_fees(
             state["members_current"],
             config.year,
