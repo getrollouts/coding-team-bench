@@ -1,0 +1,139 @@
+{
+ "tickets": {
+  "T01": {
+   "id": "T01",
+   "title": "Project skeleton and infrastructure",
+   "description": "Create the project skeleton: run.sh entry point, package layout (clubadmin/), shared data types (dataclasses/namedtypes for members, changes, fees), input reading infrastructure (config.json parser, CSV readers), and the test runner tests/run_all.py. Also implement contract tests that validate CSV format compliance. This ticket establishes the foundation so all subsequent tickets can depend on it.",
+   "rules": [
+    "R-01",
+    "R-02",
+    "R-03"
+   ],
+   "outputs": [],
+   "files": [
+    "run.sh",
+    "clubadmin/__init__.py",
+    "clubadmin/data_types.py",
+    "clubadmin/input_reader.py",
+    "tests/run_all.py",
+    "tests/contract_tests.py"
+   ],
+   "depends_on": [],
+   "status": "merged",
+   "attempts": 1
+  },
+  "T02": {
+   "id": "T02",
+   "title": "Apply member changes (R-10) and produce rejected_changes.csv and audit.csv",
+   "description": "Read member_changes.csv and apply changes to members according to R-10. Changes with date <= today are applied in order of date then change_id. Field status changes status from the change date on (old status applies until day before). Other fields take the final value after all changes. Field left sets the leaving date. Empty new_value clears the field. Changes for unknown members are rejected with reason unknown_member. Changes for unknown fields (or member_id) are rejected with reason unknown_field. Write rejected_changes.csv (F-03) in processing order. Each applied change produces one audit line (F-04) with date, change_id, member_id, field, old_value, new_value. Also handle R-91: deleted members are anonymised in F-01.",
+   "rules": [
+    "R-10",
+    "R-13",
+    "R-91"
+   ],
+   "outputs": [
+    "rejected_changes.csv",
+    "audit.csv"
+   ],
+   "files": [
+    "clubadmin/members.py"
+   ],
+   "depends_on": [
+    "T01"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T03": {
+   "id": "T03",
+   "title": "Produce members_current.csv (F-01) with applied changes and anonymization",
+   "description": "Read members.csv, apply all changes from T02, and produce members_current.csv (F-01) with all columns of members.csv as of today, for all members including former members. Deleted members (R-91) must have first_name=deleted, and first_name, last_name, street, zip, city, email, iban set to empty string. Apply R-11 normalisation for comparisons but keep original values in output. Output must be sorted by member_id ascending (R-02, R-03).",
+   "rules": [
+    "R-10",
+    "R-11",
+    "R-91"
+   ],
+   "outputs": [
+    "members_current.csv"
+   ],
+   "files": [
+    "clubadmin/members.py"
+   ],
+   "depends_on": [
+    "T02"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T04": {
+   "id": "T04",
+   "title": "Detect duplicate members (R-12) and produce duplicates.csv",
+   "description": "Using members_current.csv (F-01), detect probable duplicates per R-12. Two members are duplicates if: (a) same email (case-insensitive, not empty), or (b) same birth date AND Levenshtein distance between normalised first_name last_name is at most 2. Normalisation per R-11: lowercase, ae/oe/ue/ss for umlauts, accents removed, non a-z replaced by space, spaces collapsed. If both conditions apply, use email as reason. Write duplicates.csv (F-02) with member_id_a < member_id_b, sorted by member_id_a then member_id_b.",
+   "rules": [
+    "R-11",
+    "R-12"
+   ],
+   "outputs": [
+    "duplicates.csv"
+   ],
+   "files": [
+    "clubadmin/members.py"
+   ],
+   "depends_on": [
+    "T03"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T05": {
+   "id": "T05",
+   "title": "Compute fee classes (R-20) and half-year fees (R-21)",
+   "description": "For each member in members_current.csv, determine the fee class for H1 (Jan-Jun) and H2 (Jul-Dec) per R-20: honorary > youth (under 18 on that day) > student > pensioner (65+ or pensioner status) > adult. Age changes on birthday. Then per R-21, determine which halves the member owes: a member owes a half if they are a member on at least one day of that half (from joined to left inclusive, empty left means still a member). The fee for a half is half the annual fee of the class valid on the first day the member is a member in that half. Use fee values from config.json. Round per R-01 (half up, 2 decimals).",
+   "rules": [
+    "R-01",
+    "R-20",
+    "R-21"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/fees.py"
+   ],
+   "depends_on": [
+    "T03"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T06": {
+   "id": "T06",
+   "title": "Apply discounts (R-22) and family cap (R-23), produce fees.csv (F-10)",
+   "description": "For each member, apply discount from discounts.csv per R-22: the year fee (sum of both halves) is reduced by the discount percent, rounded per R-01. Then apply family cap (R-23): members with the same non-empty family_id together pay at most family_cap per year (after discounts). If the sum exceeds the cap, reduce fees starting with the youngest member (latest birth date; ties: higher member_id first), each reduced at most to 0, until sum equals cap. Honorary members count with 0. Write fees.csv (F-10) with columns: member_id, year, class_h1, class_h2, fee_h1, fee_h2, discount, family_reduction, fee. Only members who owe at least one half (honorary too with 0.00). Empty class and 0.00 for halves not owed. Sorted by member_id ascending.",
+   "rules": [
+    "R-01",
+    "R-22",
+    "R-23"
+   ],
+   "outputs": [
+    "fees.csv"
+   ],
+   "files": [
+    "clubadmin/fees.py"
+   ],
+   "depends_on": [
+    "T05"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "review_blocking": [],
+   "cont": "030ad00994b467f8403938979b1947969a026263"
+  }
+ },
+ "merged": 5,
+ "known_failing": [],
+ "events": [],
+ "main_fails": []
+}
