@@ -4,6 +4,13 @@ from __future__ import annotations
 from .data_types import Member, AuditEntry
 
 
+def _sort_key_for_id(change_id: str):
+    """Return a sort key for change_id: numeric if all digits, else string."""
+    if change_id.isdigit():
+        return (0, int(change_id))
+    return (1, change_id)
+
+
 def process_privacy_requests(
     requests,
     members,
@@ -140,6 +147,8 @@ def process_privacy_requests(
 
     updated_members.sort(key=lambda m: m.member_id)
 
+    # Merge all audit entries and sort by date, then by change_id/request_id
     all_audit_entries = list(audit_entries) + deletion_audit_entries
+    all_audit_entries.sort(key=lambda e: (e.date, _sort_key_for_id(e.change_id)))
 
     return privacy_log, updated_members, all_audit_entries
