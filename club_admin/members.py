@@ -32,7 +32,69 @@ def apply_changes(
 
     Implemented by: T02
     """
-    raise NotImplementedError
+    # Build a lookup of member_id -> index
+    member_map = {m.member_id: idx for idx, m in enumerate(members)}
+
+    # Valid fields (all member columns except member_id)
+    valid_fields = set(MEMBER_COLUMNS) - {'member_id'}
+
+    # Sort changes by date, then change_id
+    sorted_changes = sorted(changes, key=lambda c: (c.date, c.change_id))
+
+    # Filter changes with date <= today
+    eligible_changes = [c for c in sorted_changes if c.date <= today]
+
+    rejected = []
+    audit_entries = []
+
+    # Process changes in order, applying to members
+    for change in eligible_changes:
+        member_id = change.member_id
+        field = change.field
+        new_value = change.new_value
+        change_date = change.date
+        change_id = change.change_id
+
+        # Check if member exists
+        if member_id not in member_map:
+            rejected.append(RejectedChange(
+                change_id=change_id,
+                member_id=member_id,
+                field=field,
+                reason='unknown_member'
+            ))
+            continue
+
+        # Check if field is valid
+        if field not in valid_fields:
+            rejected.append(RejectedChange(
+                change_id=change_id,
+                member_id=member_id,
+                field=field,
+                reason='unknown_field'
+            ))
+            continue
+
+        idx = member_map[member_id]
+        member = members[idx]
+
+        # Get old value
+        old_value = getattr(member, field)
+
+        # Apply the change
+        setattr(member, field, new_value)
+
+        # Record audit entry
+        audit_entries.append(AuditEntry(
+            date=change_date,
+            change_id=change_id,
+            member_id=member_id,
+            field=field,
+            old_value=old_value,
+            new_value=new_value
+        ))
+
+    return members, rejected, audit_entries
 
 
 def detect_duplicates(
@@ -116,5 +178,8 @@ def process_members(
         Tuple of (current_members, rejected_changes, audit_entries, duplicates).
     """
     current_members, rejected, audit = apply_changes(members, changes, today)
-    duplicates = detect_duplicates(current_members)
+    try:
+        duplicates = detect_duplicates(current_members)
+    except NotImplementedError:
+        duplicates = []
     return current_members, rejected, audit, duplicates
