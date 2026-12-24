@@ -16,6 +16,7 @@ from .data_types import (
 from . import input as input_mod
 from . import members as members_mod
 from . import fees as fees_mod
+from . import open_items as open_items_mod
 from . import payments as payments_mod
 from . import reminders as reminders_mod
 from . import bookkeeping as bookkeeping_mod
@@ -160,7 +161,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
 
     # Section 5: Open items (T05) - R-30
     try:
-        state["open_items"] = build_open_items(
+        state["open_items"] = open_items_mod.build_open_items(
             state["open_items_prev"],
             state["fees"],
             state["members_current"],
@@ -647,44 +648,6 @@ def write_privacy_log(log, path: str) -> None:
             l["type"], l["result"],
         ])
     write_csv_file(path, rows, header)
-
-
-def build_open_items(open_items_prev, fees, members) -> list:
-    """Build open items from previous items and fees (R-30)."""
-    items = []
-    for item in open_items_prev:
-        items.append(OpenItem(
-            member_id=item.member_id,
-            year=item.year,
-            kind=item.kind,
-            date=item.date,
-            amount_original=Decimal("0.00"),
-            amount_open=Decimal("0.00"),
-        ))
-    for fee in fees:
-        if fee.fee > 0:
-            join_date = "0001-01-01"
-            for m in members:
-                if m.member_id == fee.member_id:
-                    join_date = m.joined
-                    break
-            item_date = join_date if join_date > f"{fee.year}-01-01" else f"{fee.year}-01-01"
-            items.append(OpenItem(
-                member_id=fee.member_id,
-                year=fee.year,
-                kind="fee",
-                date=item_date,
-                amount_original=fee.fee,
-                amount_open=fee.fee,
-            ))
-    items.sort(key=lambda x: (x.member_id, x.year, _item_sort_key(x.kind), x.date))
-    return items
-
-
-def _item_sort_key(kind: str) -> int:
-    """Sort key for open item kinds (R-30)."""
-    order = {"fee": 0, "event": 1, "return_fee": 2, "reminder_fee": 3}
-    return order.get(kind, 99)
 
 
 def main():

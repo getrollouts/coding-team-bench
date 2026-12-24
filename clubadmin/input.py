@@ -4,6 +4,7 @@ import csv
 import glob
 import json
 import os
+from decimal import Decimal
 from typing import Optional
 from .data_types import Config, Member, MemberChange, OpenItem
 
@@ -84,13 +85,14 @@ def read_open_items_prev(input_dir: str) -> list[OpenItem]:
         reader = csv.DictReader(f)
         for row in reader:
             year = int(row["year"])
+            amount = Decimal(row["amount"])
             items.append(OpenItem(
                 member_id=row["member_id"],
                 year=year,
                 kind=row["kind"],
                 date=f"{year}-01-01",
-                amount_original=0,  # Will be set later
-                amount_open=0,  # Will be set later
+                amount_original=amount,
+                amount_open=amount,
             ))
     return items
 
