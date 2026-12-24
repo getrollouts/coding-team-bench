@@ -170,6 +170,8 @@ def detect_duplicates(members_current):
     (b) same birth date AND Levenshtein distance between normalised
         "first_name last_name" is at most 2.
 
+    If both conditions apply, use email as reason.
+
     Args:
         members_current: List of member dicts from members_current.csv
 
@@ -179,4 +181,90 @@ def detect_duplicates(members_current):
 
     Implements R-11, R-12.
     """
-    raise NotImplementedError("T04: detect_duplicates not yet implemented")
+    duplicates = []
+    n = len(members_current)
+
+    # Pre-compute normalised names and emails for efficiency
+    member_info = []
+    for m in members_current:
+        mid = m['member_id']
+        email = m.get('email', '')
+        birth_date = m.get('birth_date', '')
+        norm_name = normalize_text(f"{m.get('first_name', '')} {m.get('last_name', '')}")
+        member_info.append({
+            'member_id': mid,
+            'email': email.lower() if email else '',
+            'birth_date': birth_date,
+            'norm_name': norm_name,
+        })
+
+    # Build index for email-based matching: email -> list of member_ids
+    email_index = {}
+    for info in member_info:
+        email = info['email']
+        if email:  # only non-empty emails
+            if email not in email_index:
+                email_index[email] = []
+            email_index[email].append(info['member_id'])
+
+    # Build index for birth_date-based matching: birth_date -> list of member_ids
+    birth_index = {}
+    for info in member_info:
+        bd = info['birth_date']
+        if bd:
+            if bd not in birth_index:
+                birth_index[bd] = []
+            birth_index[bd].append(info['member_id'])
+
+    # Track which pairs we've already found (to avoid duplicates)
+    found_pairs = set()
+
+    # (a) Check email-based duplicates
+    for email, member_ids in email_index.items():
+        if len(member_ids) < 2:
+            continue
+        # Sort the member_ids to ensure consistent ordering
+        member_ids.sort()
+        for i in range(len(member_ids)):
+            for j in range(i + 1, len(member_ids)):
+                a, b = member_ids[i], member_ids[j]
+                pair = (min(a, b), max(a, b))
+                if pair not in found_pairs:
+                    found_pairs.add(pair)
+                    duplicates.append({
+                        'member_id_a': pair[0],
+                        'member_id_b': pair[1],
+                        'reason': 'email'
+                    })
+
+    # (b) Check birth_date + Levenshtein-based duplicates
+    for birth_date, member_ids in birth_index.items():
+        if len(member_ids) < 2:
+            continue
+        # Sort the member_ids
+        member_ids.sort()
+        # Build a lookup from member_id to norm_name
+        name_lookup = {info['member_id']: info['norm_name'] for info in member_info}
+        for i in range(len(member_ids)):
+            for j in range(i + 1, len(member_ids)):
+                a, b = member_ids[i], member_ids[j]
+                pair = (min(a, b), max(a, b))
+                # Skip if already found via email
+                if pair in found_pairs:
+                    continue
+                # Check Levenshtein distance
+                name_a = name_lookup[a]
+                name_b = name_lookup[b]
+                dist = levenshtein_distance(name_a, name_b)
+                if dist <= 2:
+                    found_pairs.add(pair)
+                    duplicates.append({
+                        'member_id_a': pair[0],
+                        'member_id_b': pair[1],
+                        'reason': 'name_birth'
+                    })
+
+    # Sort by member_id_a, then member_id_b
+    duplicates.sort(key=lambda d: (d['member_id_a'], d['member_id_b']))
+
+    return duplicates
