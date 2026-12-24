@@ -8,7 +8,7 @@ Handles:
 
 Dependencies: T01 (infrastructure)
 """
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Tuple, Set
 from datetime import date
 from clubadmin.data_types import normalize_text, levenshtein_distance
 
@@ -19,19 +19,25 @@ VALID_MEMBER_FIELDS = {
     'email', 'iban', 'family_id', 'status', 'joined', 'left'
 }
 
+# Fields to anonymize for deleted members (R-91), excluding first_name
+# which is set to 'deleted' separately
+R91_CLEAR_FIELDS = {
+    'last_name', 'street', 'zip', 'city', 'email', 'iban'
+}
+
 
 def apply_changes(members_data, changes_data, config, today):
     """Apply member changes and produce rejected/audit records.
-    
+
     Args:
         members_data: List of member dicts from members.csv
         changes_data: List of change dicts from member_changes.csv
         config: Configuration dict
         today: Today's date
-    
+
     Returns:
         Dict with 'rejected' list of rejected changes and 'audit' list of audit entries
-    
+
     Implements R-10, R-13.
     """
     # Filter changes with date <= today
@@ -41,23 +47,23 @@ def apply_changes(members_data, changes_data, config, today):
         change_date = date.fromisoformat(change['date'])
         if change_date <= today:
             eligible_changes.append(change)
-    
+
     # Sort by date, then change_id
     eligible_changes.sort(key=lambda c: (c['date'], c['change_id']))
-    
+
     # Build a lookup of current member data
     members_by_id = {m['member_id']: dict(m) for m in members_data}
-    
+
     rejected = []
     audit = []
-    
+
     for change in eligible_changes:
         change_id = change['change_id']
         member_id = change['member_id']
         field = change['field']
         new_value = change.get('new_value', '')
         change_date = change['date']
-        
+
         # Check if member exists
         if member_id not in members_by_id:
             rejected.append({
@@ -67,7 +73,7 @@ def apply_changes(members_data, changes_data, config, today):
                 'reason': 'unknown_member'
             })
             continue
-        
+
         # Check if field is valid
         if field not in VALID_MEMBER_FIELDS:
             rejected.append({
@@ -77,19 +83,19 @@ def apply_changes(members_data, changes_data, config, today):
                 'reason': 'unknown_field'
             })
             continue
-        
+
         # Get the member
         member = members_by_id[member_id]
-        
+
         # Get old value
         old_value = member.get(field, '')
-        
+
         # Handle empty new_value (clear the field)
         actual_new_value = new_value if new_value else ''
-        
+
         # Apply the change
         member[field] = actual_new_value
-        
+
         # Record audit entry
         audit.append({
             'date': change_date,
@@ -99,7 +105,7 @@ def apply_changes(members_data, changes_data, config, today):
             'old_value': old_value,
             'new_value': actual_new_value
         })
-    
+
     return {
         'rejected': rejected,
         'audit': audit,
@@ -107,52 +113,70 @@ def apply_changes(members_data, changes_data, config, today):
     }
 
 
-def produce_members_current(members_data, changes_data, config, today):
+def _anonymize_member(member: Dict[str, str]) -> Dict[str, str]:
+    """Anonymize a deleted member per R-91.
+
+    Sets first_name='deleted' and clears last_name, street, zip,
+    city, email, iban to empty string.
+
+    Args:
+        member: Member dict to anonymize
+
+    Returns:
+        Anonymized member dict (modified in place)
+    """
+    member['first_name'] = 'deleted'
+    for field in R91_CLEAR_FIELDS:
+        member[field] = ''
+    return member
+
+
+def produce_members_current(members_data, changes_data, config, today, deleted_members: Set[str] = None):
     """Produce members_current.csv (F-01) with applied changes and anonymization.
-    
+
     Args:
         members_data: List of member dicts from members.csv
         changes_data: List of change dicts from member_changes.csv
         config: Configuration dict
         today: Today's date
-    
+        deleted_members: Optional set of member_ids that have been deleted (R-91)
+
     Returns:
         List of member dicts sorted by member_id ascending
-    
+
     Implements R-10, R-11, R-91.
     """
-    # First, apply changes
+    # Apply changes (R-10)
     result = apply_changes(members_data, changes_data, config, today)
     members_by_id = result['members']
-    
+
     # R-91: Anonymise deleted members
-    # A member is deleted only if there is a privacy deletion request
-    # that has been processed. For now (T02/T03), no privacy processing has happened yet,
-    # so no members are deleted.
-    # The anonymization would set first_name='deleted' and clear sensitive fields
-    # This is handled later when privacy requests are processed (T07+)
-    
-    # Sort by member_id ascending
+    if deleted_members:
+        for member_id in deleted_members:
+            if member_id in members_by_id:
+                _anonymize_member(members_by_id[member_id])
+
+    # Sort by member_id ascending (R-02, R-03)
     members_list = sorted(members_by_id.values(), key=lambda m: m['member_id'])
-    
+
     return members_list
 
 
 def detect_duplicates(members_current):
     """Detect probable duplicate members (R-12).
-    
+
     Two members are duplicates if:
     (a) same email (case-insensitive, not empty), or
     (b) same birth date AND Levenshtein distance between normalised
         "first_name last_name" is at most 2.
-    
+
     Args:
         members_current: List of member dicts from members_current.csv
-    
+
     Returns:
         List of duplicate records with member_id_a < member_id_b,
         sorted by member_id_a then member_id_b
-    
+
     Implements R-11, R-12.
     """
     raise NotImplementedError("T04: detect_duplicates not yet implemented")
