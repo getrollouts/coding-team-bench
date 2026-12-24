@@ -135,6 +135,8 @@ def run_pipeline(input_dir: str, output_dir: str) -> None:
             config,
             fee_records,
             open_items_prev,
+            events=events,
+            registrations=registrations,
         )
         from clubadmin.open_items import write_open_items
         write_open_items(open_items, output_dir)
