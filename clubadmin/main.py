@@ -121,17 +121,6 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         print(f"WARNING: Step 3 (rejected_changes) failed: {e}", file=sys.stderr)
         state["rejected_changes"] = []
 
-    # Write F-04 audit.csv
-    try:
-        write_audit(
-            state["audit_entries"],
-            os.path.join(output_dir, "audit.csv")
-        )
-        print("Step 4 (audit): OK")
-    except Exception as e:
-        print(f"WARNING: Step 4 (audit) failed: {e}", file=sys.stderr)
-        state["audit_entries"] = []
-
     # Section 4: Fees (T04) - R-20, R-21, R-22, R-23
     try:
         state["fees"] = fees_mod.compute_fees(
@@ -358,17 +347,23 @@ def run_batch(input_dir: str, output_dir: str) -> None:
 
     # Section 12: Privacy (R-90, R-91, F-80)
     try:
-        state["privacy_log"], state["members_current"] = \
+        state["privacy_log"], state["members_current"], state["audit_entries"] = \
             privacy_mod.process_privacy_requests(
                 state["privacy_requests"],
                 state["members_current"],
                 state["audit_entries"],
-                state["fees"],
-                state["allocations"],
-                state["open_items"],
-                state["reminders"],
-                state["participants"],
+                state.get("fees", []),
+                state.get("allocations", []),
+                state.get("open_items", []),
+                state.get("reminders", []),
+                state.get("participants", []),
             )
+        # Write F-04 audit.csv (after privacy to include deletions)
+        write_audit(
+            state["audit_entries"],
+            os.path.join(output_dir, "audit.csv")
+        )
+        print("Step 4 (audit): OK")
         write_privacy_log(
             state["privacy_log"],
             os.path.join(output_dir, "privacy_log.csv")
@@ -380,6 +375,16 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         print("Step 17 (privacy): OK")
     except Exception as e:
         print(f"WARNING: Step 17 (privacy) failed: {e}", file=sys.stderr)
+        state["privacy_log"] = []
+        state["audit_entries"] = []
+        # Still write audit with whatever we have
+        try:
+            write_audit(
+                state["audit_entries"],
+                os.path.join(output_dir, "audit.csv")
+            )
+        except Exception:
+            pass
 
     print("Batch processing complete.")
 

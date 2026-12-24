@@ -1,30 +1,145 @@
 """Privacy processing module (R-90, R-91, F-80)."""
 from __future__ import annotations
 
+from .data_types import Member, AuditEntry
+
 
 def process_privacy_requests(
-    requests: list[dict],
-    members: list[dict],
-    audit_entries: list[dict],
-    fees: list[dict],
-    allocations: list[dict],
-    open_items: list[dict],
-    reminders: list[dict],
-    participants: list[dict],
-) -> tuple[list[dict], list[dict]]:
-    """Process privacy requests (R-90, R-91, F-80).
+    requests,
+    members,
+    audit_entries,
+    fees=None,
+    allocations=None,
+    open_items=None,
+    reminders=None,
+    participants=None,
+):
+    if fees is None:
+        fees = []
+    if allocations is None:
+        allocations = []
+    if open_items is None:
+        open_items = []
+    if reminders is None:
+        reminders = []
+    if participants is None:
+        participants = []
 
-    Args:
-        requests: List of privacy requests.
-        members: List of current members.
-        audit_entries: List of audit entries.
-        fees: List of fee records.
-        allocations: List of allocations.
-        open_items: List of open items.
-        reminders: List of reminders.
-        participants: List of event participants.
+    members_dict = {}
+    for m in members:
+        members_dict[m.member_id] = dict(
+            member_id=m.member_id,
+            first_name=m.first_name,
+            last_name=m.last_name,
+            birth_date=m.birth_date,
+            street=m.street,
+            zip=m.zip,
+            city=m.city,
+            email=m.email,
+            iban=m.iban,
+            family_id=m.family_id,
+            status=m.status,
+            joined=m.joined,
+            left=m.left,
+        )
 
-    Returns:
-        Tuple of (privacy_log, updated_members).
-    """
-    raise NotImplementedError
+    privacy_log = []
+    deletion_audit_entries = []
+
+    for req in requests:
+        request_id = req["request_id"]
+        request_date = req["date"]
+        member_id = req["member_id"]
+        req_type = req["type"]
+
+        if req_type == "delete":
+            if member_id not in members_dict:
+                privacy_log.append(dict(
+                    request_id=request_id, date=request_date,
+                    member_id=member_id, type="delete", result="refused"))
+                continue
+
+            member_data = members_dict[member_id]
+            left_date = member_data["left"]
+
+            if not left_date:
+                privacy_log.append(dict(
+                    request_id=request_id, date=request_date,
+                    member_id=member_id, type="delete", result="refused"))
+                continue
+
+            if left_date > request_date:
+                privacy_log.append(dict(
+                    request_id=request_id, date=request_date,
+                    member_id=member_id, type="delete", result="refused"))
+                continue
+
+            has_open_items = any(
+                item.member_id == member_id and item.amount_open > 0
+                for item in open_items)
+            if has_open_items:
+                privacy_log.append(dict(
+                    request_id=request_id, date=request_date,
+                    member_id=member_id, type="delete", result="refused"))
+                continue
+
+            has_credits = any(
+                alloc.get("member_id") == member_id
+                for alloc in allocations)
+            if has_credits:
+                privacy_log.append(dict(
+                    request_id=request_id, date=request_date,
+                    member_id=member_id, type="delete", result="refused"))
+                continue
+
+            member_data["first_name"] = "deleted"
+            member_data["last_name"] = ""
+            member_data["birth_date"] = ""
+            member_data["street"] = ""
+            member_data["zip"] = ""
+            member_data["city"] = ""
+            member_data["email"] = ""
+            member_data["iban"] = ""
+
+            deletion_audit_entries.append(AuditEntry(
+                date=request_date,
+                change_id=request_id,
+                member_id=member_id,
+                field="*",
+                old_value="",
+                new_value="deleted",
+            ))
+
+            privacy_log.append(dict(
+                request_id=request_id, date=request_date,
+                member_id=member_id, type="delete", result="deleted"))
+
+        elif req_type == "access":
+            privacy_log.append(dict(
+                request_id=request_id, date=request_date,
+                member_id=member_id, type="access", result="granted"))
+
+    updated_members = []
+    for m in members:
+        d = members_dict[m.member_id]
+        updated_members.append(Member(
+            member_id=d["member_id"],
+            first_name=d["first_name"],
+            last_name=d["last_name"],
+            birth_date=d["birth_date"],
+            street=d["street"],
+            zip=d["zip"],
+            city=d["city"],
+            email=d["email"],
+            iban=d["iban"],
+            family_id=d["family_id"],
+            status=d["status"],
+            joined=d["joined"],
+            left=d["left"],
+        ))
+
+    updated_members.sort(key=lambda m: m.member_id)
+
+    all_audit_entries = list(audit_entries) + deletion_audit_entries
+
+    return privacy_log, updated_members, all_audit_entries

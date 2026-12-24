@@ -370,3 +370,313 @@ def run():
 
 if __name__ == "__main__":
     run()
+
+
+class TestDeletionAuditEntry(unittest.TestCase):
+    """Tests for deletion audit entries (R-91, R-13)."""
+
+    def test_deletion_audit_entry(self):
+        """A deleted member produces an audit entry with field='*' and new_value='deleted'."""
+        from clubadmin.privacy import process_privacy_requests
+        from clubadmin.data_types import AuditEntry
+
+        members = [
+            Member(
+                member_id="M0001", first_name="John", last_name="Doe",
+                birth_date="1980-01-01", street="Main St", zip="12345",
+                city="Springfield", email="john@example.com", iban="CH123",
+                family_id="F001", status="regular", joined="2020-01-01", left="2025-12-31",
+            ),
+        ]
+        audit_entries = []
+        requests = [
+            {"request_id": "R001", "date": "2026-12-15", "member_id": "M0001", "type": "delete"},
+        ]
+
+        privacy_log, updated_members, all_audit = process_privacy_requests(
+            requests, members, audit_entries
+        )
+
+        # Find the deletion audit entry
+        deletion_entries = [e for e in all_audit if e.field == "*" and e.new_value == "deleted"]
+        self.assertEqual(len(deletion_entries), 1)
+        entry = deletion_entries[0]
+        self.assertEqual(entry.date, "2026-12-15")
+        self.assertEqual(entry.change_id, "R001")
+        self.assertEqual(entry.member_id, "M0001")
+        self.assertEqual(entry.field, "*")
+        self.assertEqual(entry.old_value, "")
+        self.assertEqual(entry.new_value, "deleted")
+
+    def test_deletion_audit_entry_type(self):
+        """Deletion audit entries are AuditEntry instances."""
+        from clubadmin.privacy import process_privacy_requests
+        from clubadmin.data_types import AuditEntry
+
+        members = [
+            Member(
+                member_id="M0001", first_name="John", last_name="Doe",
+                birth_date="1980-01-01", street="Main St", zip="12345",
+                city="Springfield", email="john@example.com", iban="CH123",
+                family_id="F001", status="regular", joined="2020-01-01", left="2025-12-31",
+            ),
+        ]
+
+        privacy_log, updated_members, all_audit = process_privacy_requests(
+            [{"request_id": "R001", "date": "2026-12-15", "member_id": "M0001", "type": "delete"}],
+            members, []
+        )
+
+        deletion_entries = [e for e in all_audit if e.field == "*" and e.new_value == "deleted"]
+        self.assertTrue(all(isinstance(e, AuditEntry) for e in deletion_entries))
+
+    def test_deletion_refused_when_member_not_left(self):
+        """Deletion is refused if member has not left (left is empty)."""
+        from clubadmin.privacy import process_privacy_requests
+
+        members = [
+            Member(
+                member_id="M0001", first_name="John", last_name="Doe",
+                birth_date="1980-01-01", street="Main St", zip="12345",
+                city="Springfield", email="john@example.com", iban="CH123",
+                family_id="F001", status="regular", joined="2020-01-01", left="",
+            ),
+        ]
+
+        privacy_log, updated_members, all_audit = process_privacy_requests(
+            [{"request_id": "R001", "date": "2026-12-15", "member_id": "M0001", "type": "delete"}],
+            members, []
+        )
+
+        self.assertEqual(len(privacy_log), 1)
+        self.assertEqual(privacy_log[0]["result"], "refused")
+        # No deletion audit entry
+        deletion_entries = [e for e in all_audit if e.field == "*" and e.new_value == "deleted"]
+        self.assertEqual(len(deletion_entries), 0)
+
+    def test_deletion_refused_when_left_date_after_request(self):
+        """Deletion is refused if member left after the request date."""
+        from clubadmin.privacy import process_privacy_requests
+
+        members = [
+            Member(
+                member_id="M0001", first_name="John", last_name="Doe",
+                birth_date="1980-01-01", street="Main St", zip="12345",
+                city="Springfield", email="john@example.com", iban="CH123",
+                family_id="F001", status="regular", joined="2020-01-01", left="2026-12-31",
+            ),
+        ]
+
+        privacy_log, updated_members, all_audit = process_privacy_requests(
+            [{"request_id": "R001", "date": "2026-12-15", "member_id": "M0001", "type": "delete"}],
+            members, []
+        )
+
+        self.assertEqual(len(privacy_log), 1)
+        self.assertEqual(privacy_log[0]["result"], "refused")
+
+    def test_deletion_refused_with_open_items(self):
+        """Deletion is refused if member has open items."""
+        from clubadmin.data_types import OpenItem
+        from clubadmin.privacy import process_privacy_requests
+        from decimal import Decimal
+
+        members = [
+            Member(
+                member_id="M0001", first_name="John", last_name="Doe",
+                birth_date="1980-01-01", street="Main St", zip="12345",
+                city="Springfield", email="john@example.com", iban="CH123",
+                family_id="F001", status="regular", joined="2020-01-01", left="2025-12-31",
+            ),
+        ]
+        open_items = [
+            OpenItem(
+                member_id="M0001", year=2026, kind="fee", date="2026-01-01",
+                amount_original=Decimal("100"), amount_open=Decimal("50"),
+            ),
+        ]
+
+        privacy_log, updated_members, all_audit = process_privacy_requests(
+            [{"request_id": "R001", "date": "2026-12-15", "member_id": "M0001", "type": "delete"}],
+            members, [], open_items=open_items
+        )
+
+        self.assertEqual(len(privacy_log), 1)
+        self.assertEqual(privacy_log[0]["result"], "refused")
+
+    def test_deletion_anonymizes_member(self):
+        """A deleted member is anonymized (first_name='deleted', other PII cleared)."""
+        from clubadmin.privacy import process_privacy_requests
+
+        members = [
+            Member(
+                member_id="M0001", first_name="John", last_name="Doe",
+                birth_date="1980-01-01", street="Main St", zip="12345",
+                city="Springfield", email="john@example.com", iban="CH123",
+                family_id="F001", status="regular", joined="2020-01-01", left="2025-12-31",
+            ),
+        ]
+
+        privacy_log, updated_members, all_audit = process_privacy_requests(
+            [{"request_id": "R001", "date": "2026-12-15", "member_id": "M0001", "type": "delete"}],
+            members, []
+        )
+
+        self.assertEqual(len(updated_members), 1)
+        m = updated_members[0]
+        self.assertEqual(m.first_name, "deleted")
+        self.assertEqual(m.last_name, "")
+        self.assertEqual(m.birth_date, "")
+        self.assertEqual(m.street, "")
+        self.assertEqual(m.zip, "")
+        self.assertEqual(m.city, "")
+        self.assertEqual(m.email, "")
+        self.assertEqual(m.iban, "")
+        self.assertEqual(m.family_id, "F001")
+        self.assertEqual(m.status, "regular")
+        self.assertEqual(m.joined, "2020-01-01")
+        self.assertEqual(m.left, "2025-12-31")
+
+
+class TestAuditOrderWithDeletions(unittest.TestCase):
+    """Tests for audit ordering: changes before deletions (R-13)."""
+
+    def test_deletions_after_changes(self):
+        """Deletion audit entries appear after all change audit entries."""
+        from clubadmin.privacy import process_privacy_requests
+        from clubadmin.members import apply_member_changes
+
+        members = [
+            Member(
+                member_id="M0001", first_name="John", last_name="Doe",
+                birth_date="1980-01-01", street="Main St", zip="12345",
+                city="Springfield", email="john@example.com", iban="CH123",
+                family_id="F001", status="regular", joined="2020-01-01", left="",
+            ),
+            Member(
+                member_id="M0002", first_name="Jane", last_name="Smith",
+                birth_date="1985-05-05", street="Oak St", zip="67890",
+                city="Shelbyville", email="jane@example.com", iban="CH456",
+                family_id="F001", status="regular", joined="2020-01-01", left="2025-12-31",
+            ),
+        ]
+        today = "2026-12-15"
+
+        # Apply a member change
+        changes = [
+            MemberChange(
+                change_id="C01", date="2026-06-01", member_id="M0001",
+                field="street", new_value="New St",
+            ),
+        ]
+        updated_members, rejected, audit_entries = apply_member_changes(
+            members, changes, today
+        )
+
+        # Now process a deletion
+        requests = [
+            {"request_id": "R001", "date": "2026-12-15", "member_id": "M0002", "type": "delete"},
+        ]
+        privacy_log, final_members, all_audit = process_privacy_requests(
+            requests, updated_members, audit_entries
+        )
+
+        # Check ordering: all change entries before all deletion entries
+        change_indices = []
+        deletion_indices = []
+        for i, entry in enumerate(all_audit):
+            if entry.field != "*" and entry.new_value != "deleted":
+                change_indices.append(i)
+            elif entry.field == "*" and entry.new_value == "deleted":
+                deletion_indices.append(i)
+
+        if change_indices and deletion_indices:
+            # Last change index must be before first deletion index
+            self.assertLess(max(change_indices), min(deletion_indices))
+
+        # Verify specific entries
+        self.assertEqual(len(audit_entries), 1)  # One change
+        self.assertEqual(len(all_audit), 2)  # One change + one deletion
+        self.assertEqual(all_audit[0].change_id, "C01")  # Change first
+        self.assertEqual(all_audit[1].field, "*")  # Deletion second
+        self.assertEqual(all_audit[1].new_value, "deleted")
+
+    def test_multiple_changes_then_deletions(self):
+        """Multiple changes followed by multiple deletions maintain correct order."""
+        from clubadmin.privacy import process_privacy_requests
+        from clubadmin.members import apply_member_changes
+
+        members = [
+            Member(
+                member_id="M0001", first_name="John", last_name="Doe",
+                birth_date="1980-01-01", street="Main St", zip="12345",
+                city="Springfield", email="john@example.com", iban="CH123",
+                family_id="F001", status="regular", joined="2020-01-01", left="",
+            ),
+            Member(
+                member_id="M0002", first_name="Jane", last_name="Smith",
+                birth_date="1985-05-05", street="Oak St", zip="67890",
+                city="Shelbyville", email="jane@example.com", iban="CH456",
+                family_id="F001", status="regular", joined="2020-01-01", left="2025-12-31",
+            ),
+            Member(
+                member_id="M0003", first_name="Bob", last_name="Jones",
+                birth_date="1990-03-15", street="Elm St", zip="11111",
+                city="Capital", email="bob@example.com", iban="CH789",
+                family_id="F002", status="regular", joined="2021-06-01", left="2025-06-30",
+            ),
+        ]
+        today = "2026-12-15"
+
+        # Apply two changes
+        changes = [
+            MemberChange(
+                change_id="C01", date="2026-01-01", member_id="M0001",
+                field="street", new_value="New St",
+            ),
+            MemberChange(
+                change_id="C02", date="2026-06-01", member_id="M0001",
+                field="city", new_value="New City",
+            ),
+        ]
+        updated_members, rejected, audit_entries = apply_member_changes(
+            members, changes, today
+        )
+
+        # Delete two members
+        requests = [
+            {"request_id": "R001", "date": "2026-12-15", "member_id": "M0002", "type": "delete"},
+            {"request_id": "R002", "date": "2026-12-15", "member_id": "M0003", "type": "delete"},
+        ]
+        privacy_log, final_members, all_audit = process_privacy_requests(
+            requests, updated_members, audit_entries
+        )
+
+        self.assertEqual(len(all_audit), 4)  # 2 changes + 2 deletions
+        self.assertEqual(all_audit[0].change_id, "C01")
+        self.assertEqual(all_audit[1].change_id, "C02")
+        self.assertEqual(all_audit[2].field, "*")
+        self.assertEqual(all_audit[3].field, "*")
+        # All deletions come after all changes
+        for i in range(2, 4):
+            self.assertEqual(all_audit[i].new_value, "deleted")
+
+
+def run():
+    """Run all tests for T03."""
+    loader = unittest.TestLoader()
+    suite = unittest.TestSuite()
+    suite.addTests(loader.loadTestsFromTestCase(TestAuditLog))
+    suite.addTests(loader.loadTestsFromTestCase(TestWriteAudit))
+    suite.addTests(loader.loadTestsFromTestCase(TestAuditOrderWithMultipleDates))
+    suite.addTests(loader.loadTestsFromTestCase(TestAuditStatusChangeBehavior))
+    suite.addTests(loader.loadTestsFromTestCase(TestDeletionAuditEntry))
+    suite.addTests(loader.loadTestsFromTestCase(TestAuditOrderWithDeletions))
+    runner = unittest.TextTestRunner(verbosity=2)
+    result = runner.run(suite)
+    if result.failures or result.errors:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    run()
