@@ -8,6 +8,17 @@ from typing import List, Dict, Optional
 from clubadmin.data_types import BankLine
 
 
+def _sort_key_booking_id(bid: str):
+    """Sort key for booking_id per R-02.
+    
+    Where ids are sorted, an id that consists only of digits is compared as a number,
+    any other id as text.
+    """
+    if bid.isdigit():
+        return (0, int(bid), "")
+    return (1, 0, bid)
+
+
 def read_bank_csv(input_dir: str) -> List[BankLine]:
     """Read all bank_*.csv files from input_dir.
 
@@ -291,17 +302,17 @@ def combine_bank_lines(
     for line in camt_lines:
         combined[line.booking_id] = line
 
-    # Handle returns: if a line has is_return=True, mark it
-    # Also check if the amount is negative (bank CSV uses negative for returns)
+    # Handle returns: if amount is negative, mark as return
+    # Per spec: amount < 0 is money returned by the bank (6.4)
+    # Also CAMT entries with RvslInd=true are returns
     result = []
     for line in combined.values():
-        # If amount is negative, it's a return
         if line.amount < 0:
             line.is_return = True
         result.append(line)
 
-    # Sort by date, then booking_id
-    result.sort(key=lambda x: (x.date, x.booking_id))
+    # Sort by date, then booking_id (per R-02: numeric IDs as numbers)
+    result.sort(key=lambda x: (x.date, _sort_key_booking_id(x.booking_id)))
     return result
 
 
