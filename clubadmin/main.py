@@ -19,7 +19,6 @@ from clubadmin.inputs import (
     read_open_items_prev,
     read_credits_prev,
     read_discounts,
-    read_bank_lines,
     read_reminder_blocks,
     read_reminders_prev,
     read_mandates,
@@ -52,7 +51,7 @@ def run_pipeline(input_dir: str, output_dir: str) -> None:
     open_items_prev = read_open_items_prev(input_dir)
     credits_prev = read_credits_prev(input_dir)
     discounts = read_discounts(input_dir)
-    bank_lines_raw = read_bank_lines(input_dir)
+    # Bank lines will be read in section 6 from bank.py
     reminder_blocks = read_reminder_blocks(input_dir)
     reminders_prev = read_reminders_prev(input_dir)
     mandates = read_mandates(input_dir)
@@ -148,9 +147,11 @@ def run_pipeline(input_dir: str, output_dir: str) -> None:
     # 6. Process bank lines and payments
     try:
         print("Processing bank lines and payments...", file=sys.stderr)
-        from clubadmin.bank import combine_bank_lines
+        from clubadmin.bank import read_bank_csv, read_camt_xml, combine_bank_lines
         from clubadmin.payments import process_payments
-        bank_lines = combine_bank_lines(bank_lines_raw, [])
+        csv_lines = read_bank_csv(input_dir)
+        camt_lines = read_camt_xml(input_dir)
+        bank_lines = combine_bank_lines(csv_lines, camt_lines)
         allocations, unmatched, credits, open_items = process_payments(
             bank_lines,
             members_current if members_current else members,
