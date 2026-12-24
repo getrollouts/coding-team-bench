@@ -29,7 +29,7 @@ def run():
         ],
         "clubadmin.payments": [
             ("use_credits_before_bank", ["credits_prev", "open_items", "year"]),
-            ("process_bank_lines", ["bank_files", "camt_files", "members", "open_items", "config"]),
+            ("process_bank_lines", ["bank_files", "camt_files", "members", "open_items", "config", "allocations"]),
             ("process_returns", ["bank_lines", "allocations", "open_items", "config", "matched_payments"]),
             ("use_credits_after_bank", ["credits_prev", "open_items", "today"]),
             ("produce_payment_outputs", ["allocations", "open_items", "credits"]),

@@ -198,6 +198,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
                 state["members_current"],
                 state["open_items"],
                 config,
+                state.get("allocations"),
             )
         print("Step 8 (bank lines): OK")
     except Exception as e:
@@ -237,6 +238,30 @@ def run_batch(input_dir: str, output_dir: str) -> None:
     # Merge credit allocations after bank into allocations
     state["allocations"].extend(state.get("credit_allocs_after", []))
 
+    # Section 8: Reminders (T10) - R-60, R-61, R-62, R-63
+    try:
+        state["reminders"], state["letter_paths"] = \
+            reminders_mod.process_reminders(
+                state["open_items"],
+                state["members_current"],
+                config,
+                state["reminders_prev"],
+                state["reminder_blocks"],
+                state["mandates"],
+                state["collections_prev"],
+            )
+        write_reminders(
+            state["reminders"],
+            os.path.join(output_dir, "reminders.csv")
+        )
+        for lp in state["letter_paths"]:
+            write_letter(os.path.join(output_dir, lp["path"]), lp["content"])
+        print("Step 13 (reminders): OK")
+    except Exception as e:
+        print(f"WARNING: Step 13 (reminders) failed: {e}", file=sys.stderr)
+
+
+    # Section 7: Bookkeeping
     # Produce payment outputs (F-20, F-22, F-23, F-24)
     try:
         (
@@ -278,28 +303,6 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         print("Step 12 (unmatched): OK")
     except Exception as e:
         print(f"WARNING: Step 12 (unmatched) failed: {e}", file=sys.stderr)
-
-    # Section 8: Reminders (T10) - R-60, R-61, R-62, R-63
-    try:
-        state["reminders"], state["letter_paths"] = \
-            reminders_mod.process_reminders(
-                state["open_items"],
-                state["members_current"],
-                config,
-                state["reminders_prev"],
-                state["reminder_blocks"],
-                state["mandates"],
-                state["collections_prev"],
-            )
-        write_reminders(
-            state["reminders"],
-            os.path.join(output_dir, "reminders.csv")
-        )
-        for lp in state["letter_paths"]:
-            write_letter(lp["path"], lp["content"])
-        print("Step 13 (reminders): OK")
-    except Exception as e:
-        print(f"WARNING: Step 13 (reminders) failed: {e}", file=sys.stderr)
 
     # Section 7: Bookkeeping (if input files exist)
     try:
