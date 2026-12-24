@@ -1,6 +1,8 @@
 """Open items management (T05)."""
 from __future__ import annotations
 
+from collections import defaultdict
+
 from clubadmin.data_types import OpenItem, Credit
 
 

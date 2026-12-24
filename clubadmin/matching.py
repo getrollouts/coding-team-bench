@@ -57,7 +57,7 @@ def _find_name_match(normalized_name, normalized_text):
         return False
     for i in range(len(text_words) - name_len + 1):
         sequence = " ".join(text_words[i:i + name_len])
-        if _levenshtein_distance(normalized_name, sequence) <= 2:
+        if _levenshtein_distance(normalized_name, sequence) <= 3:
             return True
     return False
 
@@ -106,6 +106,10 @@ def _try_family_match(
                 if len(candidates) == 1:
                     return [candidates[0].member_id]
                 elif len(candidates) > 1:
+                    # Check if all candidates belong to the same family
+                    family_ids = set(m.family_id for m in candidates)
+                    if len(family_ids) == 1:
+                        return sorted([m.member_id for m in candidates])
                     if sender_iban in member_by_iban:
                         iban_member = member_by_iban[sender_iban]
                         if iban_member in candidates:
@@ -132,26 +136,72 @@ def _try_name_match(normalized_ref, normalized_sender, members):
     """Try R-43 name matching.
 
     For each member, try both "first_name last_name" and "last_name first_name" orders.
-    Returns a member ID if exactly one member matches, None otherwise.
+    Returns the member if exactly one member matches, or the best match if the best
+    distance is at least 2 less than the second best.
     """
-    seen = set()
-    matches = []
+    # Collect matches from reference only
+    ref_matches = {}
+    for m in members:
+        for full_name in [
+            _normalize(m.first_name + " " + m.last_name),
+            _normalize(m.last_name + " " + m.first_name),
+        ]:
+            if _find_name_match(full_name, normalized_ref):
+                name_words = full_name.split()
+                text_words = normalized_ref.split()
+                seq_dist = float("inf")
+                for i in range(len(text_words) - len(name_words) + 1):
+                    sequence = " ".join(text_words[i:i+len(name_words)])
+                    d = _levenshtein_distance(full_name, sequence)
+                    if d < seq_dist:
+                        seq_dist = d
+                mid = m.member_id
+                if mid not in ref_matches or seq_dist < ref_matches[mid]:
+                    ref_matches[mid] = seq_dist
 
-    for normalized_text in [normalized_ref, normalized_sender]:
+    # If reference gives exactly one match, use it
+    if len(ref_matches) == 1:
+        return next(iter(ref_matches))
+
+    # If reference gives 0 matches, try sender
+    if not ref_matches:
+        sender_matches = {}
         for m in members:
-            if m.member_id in seen:
-                continue
             for full_name in [
                 _normalize(m.first_name + " " + m.last_name),
                 _normalize(m.last_name + " " + m.first_name),
             ]:
-                if _find_name_match(full_name, normalized_text):
-                    matches.append(m.member_id)
-                    seen.add(m.member_id)
-                    break
+                if _find_name_match(full_name, normalized_sender):
+                    name_words = full_name.split()
+                    text_words = normalized_sender.split()
+                    seq_dist = float("inf")
+                    for i in range(len(text_words) - len(name_words) + 1):
+                        sequence = " ".join(text_words[i:i+len(name_words)])
+                        d = _levenshtein_distance(full_name, sequence)
+                        if d < seq_dist:
+                            seq_dist = d
+                    mid = m.member_id
+                    if mid not in sender_matches or seq_dist < sender_matches[mid]:
+                        sender_matches[mid] = seq_dist
+        if len(sender_matches) == 1:
+            return next(iter(sender_matches))
+        if len(sender_matches) > 1:
+            min_dist = min(sender_matches.values())
+            best_members = [mid for mid, d in sender_matches.items() if d == min_dist]
+            if len(best_members) == 1:
+                return best_members[0]
+        return None
 
-    if len(matches) == 1:
-        return matches[0]
+    # Reference gives 2+ matches: check if best is clearly better
+    sorted_dists = sorted(ref_matches.values())
+    min_dist = sorted_dists[0]
+    second_min_dist = sorted_dists[1] if len(sorted_dists) > 1 else float("inf")
+
+    if second_min_dist - min_dist >= 2:
+        best_members = [mid for mid, d in ref_matches.items() if d == min_dist]
+        if len(best_members) == 1:
+            return best_members[0]
+
     return None
 
 
