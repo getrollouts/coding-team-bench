@@ -5,8 +5,14 @@ import os
 import glob
 import csv
 import xml.etree.ElementTree as ET
+from decimal import Decimal, ROUND_HALF_UP
 
 from clubadmin.data_types import BankLine
+
+
+def _round_amount(amount) -> float:
+    """Round an amount to 2 decimal places, half up."""
+    return float(Decimal(str(amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
 def read_bank_csv(input_dir: str) -> list[BankLine]:
@@ -30,7 +36,7 @@ def read_bank_csv(input_dir: str) -> list[BankLine]:
                     continue
                 seen_booking_ids.add(booking_id)
                 
-                amount = float(row["amount"].strip())
+                amount = _round_amount(row["amount"].strip())
                 
                 bank_line = BankLine(
                     booking_id=booking_id,
@@ -107,7 +113,7 @@ def read_camt_xml(input_dir: str) -> list[BankLine]:
             amt_elem = ntry.find(ns + "Amt")
             if amt_elem is None or amt_elem.text is None:
                 continue
-            amount = float(amt_elem.text)
+            amount = _round_amount(amt_elem.text)
             
             # Check CdtDbtInd
             cdt_dbt_ind = ntry.find(ns + "CdtDbtInd")
@@ -188,7 +194,10 @@ def merge_bank_lines(
     csv_lines: list[BankLine],
     camt_lines: list[BankLine],
 ) -> list[BankLine]:
-    """Merge bank lines, CAMT wins over CSV for duplicate booking_ids."""
+    """Merge bank lines, CAMT wins over CSV for duplicate booking_ids.
+    
+    Result is sorted by date, then booking_id (R-02).
+    """
     merged = {}
     
     for line in csv_lines:
@@ -197,4 +206,5 @@ def merge_bank_lines(
     for line in camt_lines:
         merged[line.booking_id] = line  # CAMT wins
     
-    return list(merged.values())
+    # Sort by date, then booking_id (R-02)
+    return sorted(merged.values(), key=lambda line: (line.date, line.booking_id))
