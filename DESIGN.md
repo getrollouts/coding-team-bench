@@ -8,7 +8,7 @@ The club administration system is organized as a Python package `club_admin/` wi
 run.sh                          # Entry point (bash script)
 club_admin/
   __init__.py                   # Package init
-  types.py                      # Shared data types (dataclasses)
+  data_types.py                 # Shared data types (dataclasses)
   config.py                     # Configuration loading and normalization
   io.py                         # Input/output utilities
   members.py                    # Member management (changes, duplicates)
@@ -22,10 +22,10 @@ tests/
 
 ## Modules and Functions
 
-### club_admin.types (Shared Data Types)
+### club_admin.data_types (Shared Data Types)
 - `Member` - member record (13 fields)
 - `Change` - change request (5 fields)
-- `FeeRecord` - fee computation result (9+ fields)
+- `FeeRecord` - fee computation result (9 fields)
 - `Duplicate` - duplicate pair (3 fields)
 - `RejectedChange` - rejected change (4 fields)
 - `AuditEntry` - audit log entry (6 fields)
@@ -54,22 +54,27 @@ tests/
 - `process_members(members, changes, today) -> (current, rejected, audit, duplicates)` - full pipeline
 - `levenshtein_distance(s1, s2) -> int` - helper for R-12
 
-**Tickets:** T02 (apply_changes), T03 (members_current), T04 (duplicates)
+**Tickets:**
+- T02: `apply_changes` - apply member changes
+- T03: `members_current` (in main.py) - produce F-01
+- T04: `detect_duplicates` - find duplicate members
 
 ### club_admin.fees (Fee Computation)
-- `round_half_up(value) -> str` - R-01 rounding
-- `determine_fee_class(member, date) -> str` - R-20
+- `round_half_up(value) -> str` - R-01 rounding (utility, already implemented)
+- `determine_fee_class_at_date(member, date) -> str` - R-20
 - `member_owes_half(member, half, year) -> bool` - R-21
 - `compute_fees(members, config_fees, year, discounts, family_cap) -> List[FeeRecord]` - R-20 to R-23
 
-**Tickets:** T05 (fee class, half-year), T06 (discounts, family cap)
+**Tickets:**
+- T05: `determine_fee_class_at_date`, `member_owes_half` - fee class and half-year
+- T06: `compute_fees` - discounts and family cap
 
 ### club_admin.main (Main Orchestration)
-- `run_batch(input_dir, output_dir)` - batch mode
+- `run_batch(input_dir, output_dir)` - batch mode with independent try/except per output
 - `serve(input_dir, port)` - HTTP serve mode
 - `main()` - CLI entry point
 
-## Output Files
+## Output Files (Small Version: sections 1-4)
 
 | File | Ticket | Description |
 |------|--------|-------------|
@@ -83,25 +88,29 @@ tests/
 
 1. Load config.json
 2. Read members.csv, member_changes.csv, discounts.csv
-3. Apply member changes (members.py)
-4. Detect duplicates (members.py)
-5. Compute fees (fees.py)
-6. Write all output files
+3. Apply member changes (members.py - T02)
+4. Detect duplicates (members.py - T04)
+5. Compute fees (fees.py - T05, T06)
+6. Write all output files (each in independent try/except)
 
 ## Error Handling
 
-Each output file is written in its own try/except block. If a step fails, it prints a warning to stderr and continues with other outputs. Missing optional files are treated as empty data. Missing required files cause exit code 2.
+Each output file is written in its own try/except block. If a step fails (including NotImplementedError), it prints a warning to stderr and continues with other outputs. Missing optional files are treated as empty data. Missing required files cause exit code 2.
+
+## Stub Status
+
+All business logic functions in `members.py` and `fees.py` contain `raise NotImplementedError` stubs. The `run.sh examples <out>` command exits with code 0, producing empty output files (headers only) for all outputs while stubs are in place.
 
 ## Rules Implemented
 
-- R-01: Half-up rounding with Decimal
+- R-01: Half-up rounding with Decimal (utility function)
 - R-02: Sorting by member_id, then date
 - R-03: ID comparison (numeric for digit-only, text otherwise)
-- R-10: Change application
+- R-10: Change application (stub)
 - R-11: Name normalization
-- R-12: Duplicate detection
-- R-13: Audit logging
-- R-20: Fee class determination
-- R-21: Half-year fee computation
-- R-22: Discounts
-- R-23: Family cap
+- R-12: Duplicate detection (stub)
+- R-13: Audit logging (stub)
+- R-20: Fee class determination (stub)
+- R-21: Half-year fee computation (stub)
+- R-22: Discounts (stub)
+- R-23: Family cap (stub)
