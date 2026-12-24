@@ -13,10 +13,14 @@ from datetime import date
 from clubadmin.data_types import normalize_text, levenshtein_distance
 
 
-def apply_changes(members_data: List[Dict[str, str]],
-                  changes_data: List[Dict[str, str]],
-                  config: Dict[str, Any],
-                  today: date) -> Dict[str, Any]:
+# Valid fields from members.csv (excluding member_id)
+VALID_MEMBER_FIELDS = {
+    'first_name', 'last_name', 'birth_date', 'street', 'zip', 'city',
+    'email', 'iban', 'family_id', 'status', 'joined', 'left'
+}
+
+
+def apply_changes(members_data, changes_data, config, today):
     """Apply member changes and produce rejected/audit records.
     
     Args:
@@ -30,13 +34,80 @@ def apply_changes(members_data: List[Dict[str, str]],
     
     Implements R-10, R-13.
     """
-    raise NotImplementedError("T02: apply_changes not yet implemented")
+    # Filter changes with date <= today
+    # Sort by date, then change_id
+    eligible_changes = []
+    for change in changes_data:
+        change_date = date.fromisoformat(change['date'])
+        if change_date <= today:
+            eligible_changes.append(change)
+    
+    # Sort by date, then change_id
+    eligible_changes.sort(key=lambda c: (c['date'], c['change_id']))
+    
+    # Build a lookup of current member data
+    members_by_id = {m['member_id']: dict(m) for m in members_data}
+    
+    rejected = []
+    audit = []
+    
+    for change in eligible_changes:
+        change_id = change['change_id']
+        member_id = change['member_id']
+        field = change['field']
+        new_value = change.get('new_value', '')
+        change_date = change['date']
+        
+        # Check if member exists
+        if member_id not in members_by_id:
+            rejected.append({
+                'change_id': change_id,
+                'member_id': member_id,
+                'field': field,
+                'reason': 'unknown_member'
+            })
+            continue
+        
+        # Check if field is valid
+        if field not in VALID_MEMBER_FIELDS:
+            rejected.append({
+                'change_id': change_id,
+                'member_id': member_id,
+                'field': field,
+                'reason': 'unknown_field'
+            })
+            continue
+        
+        # Get the member
+        member = members_by_id[member_id]
+        
+        # Get old value
+        old_value = member.get(field, '')
+        
+        # Handle empty new_value (clear the field)
+        actual_new_value = new_value if new_value else ''
+        
+        # Apply the change
+        member[field] = actual_new_value
+        
+        # Record audit entry
+        audit.append({
+            'date': change_date,
+            'change_id': change_id,
+            'member_id': member_id,
+            'field': field,
+            'old_value': old_value,
+            'new_value': actual_new_value
+        })
+    
+    return {
+        'rejected': rejected,
+        'audit': audit,
+        'members': members_by_id
+    }
 
 
-def produce_members_current(members_data: List[Dict[str, str]],
-                            changes_data: List[Dict[str, str]],
-                            config: Dict[str, Any],
-                            today: date) -> List[Dict[str, str]]:
+def produce_members_current(members_data, changes_data, config, today):
     """Produce members_current.csv (F-01) with applied changes and anonymization.
     
     Args:
@@ -50,10 +121,24 @@ def produce_members_current(members_data: List[Dict[str, str]],
     
     Implements R-10, R-11, R-91.
     """
-    raise NotImplementedError("T03: produce_members_current not yet implemented")
+    # First, apply changes
+    result = apply_changes(members_data, changes_data, config, today)
+    members_by_id = result['members']
+    
+    # R-91: Anonymise deleted members
+    # A member is deleted only if there is a privacy deletion request
+    # that has been processed. For now (T02/T03), no privacy processing has happened yet,
+    # so no members are deleted.
+    # The anonymization would set first_name='deleted' and clear sensitive fields
+    # This is handled later when privacy requests are processed (T07+)
+    
+    # Sort by member_id ascending
+    members_list = sorted(members_by_id.values(), key=lambda m: m['member_id'])
+    
+    return members_list
 
 
-def detect_duplicates(members_current: List[Dict[str, str]]) -> List[Dict[str, str]]:
+def detect_duplicates(members_current):
     """Detect probable duplicate members (R-12).
     
     Two members are duplicates if:
