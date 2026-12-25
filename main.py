@@ -1496,18 +1496,18 @@ def main():
             continue
 
         if req_type == 'access':
-            member_row = {k: str(v) if v is not None else '' for k, v in member_by_id[mid].items()}
+            member_row = {k: str(v) if v is not None else '' for k, v in member_by_id[mid].items() if k != '_original_status'}
             changes_rows = [dict(ae) for ae in audit_entries if ae['member_id'] == mid]
-            fees_rows_member = [dict(f) for f in fees_rows if f['member_id'] == mid]
-            allocs_rows_member = [dict(a) for a in allocations_out if a.get('member_id') == mid]
+            fees_rows_member = [{'member_id': f['member_id'], 'year': str(f['year']), 'class_h1': f['class_h1'], 'class_h2': f['class_h2'], 'fee_h1': f['fee_h1'], 'fee_h2': f['fee_h2'], 'discount': f['discount'], 'family_reduction': f['family_reduction'], 'fee': f['fee']} for f in fees_rows if f['member_id'] == mid]
+            allocs_rows_member = [{'booking_id': a['booking_id'], 'date': a['date'], 'member_id': a['member_id'], 'rule': a['rule'], 'item_year': str(a['item_year']), 'item_kind': a['item_kind'], 'amount': a['amount']} for a in allocations_out if a.get('member_id') == mid]
             oi_rows_member = []
             for key, item in open_items.items():
-                if item['member_id'] == mid:
-                    oi_rows_member.append({'member_id': item['member_id'], 'year': item['year'], 'kind': item['kind'],
+                if item['member_id'] == mid and float(item['amount_open']) > 0:
+                    oi_rows_member.append({'member_id': item['member_id'], 'year': str(item['year']), 'kind': item['kind'],
                                            'date': item['date'], 'amount_original': fmt(item['amount_original']),
                                            'amount_open': fmt(item['amount_open'])})
-            reminders_rows_member = [dict(r) for r in reminders_list if r['member_id'] == mid]
-            events_rows_member = [dict(e) for e in event_participants if e['member_id'] == mid]
+            reminders_rows_member = [{'member_id': str(r['member_id']), 'year': str(r['year']), 'level': str(r['level']), 'open_amount': str(r['open_amount']), 'fee': str(r['fee'])} for r in reminders_list if r['member_id'] == mid]
+            events_rows_member = [{'event_id': e['event_id'], 'reg_id': e['reg_id'], 'member_id': e['member_id'], 'guest_name': e['guest_name'], 'status': e['status'], 'fee': e['fee']} for e in event_participants if e['member_id'] == mid]
             privacy_data = {
                 'member': member_row,
                 'changes': changes_rows,
@@ -1608,6 +1608,26 @@ def main():
                 'date': req_date_str, 'change_id': pr['request_id'], 'member_id': mid,
                 'field': '*', 'old_value': '', 'new_value': 'deleted',
             })
+    # Sort audit rows: date ASC, change_id (numeric as int, text as string), deletions at end
+    def audit_sort_key(row):
+        is_deletion = row['field'] == '*'
+        change_id = row['change_id']
+        if change_id.isdigit():
+            cid_key = (0, int(change_id), '')
+        else:
+            cid_key = (1, 0, change_id)
+        return (row['date'], cid_key, row['member_id'], row['field']) if not is_deletion else (row['date'], (999, 0, ''), row['member_id'], row['field'], 1)
+    
+    # Separate deletions and regular entries
+    regular_entries = [r for r in audit_rows if r['field'] != '*']
+    deletion_entries = [r for r in audit_rows if r['field'] == '*']
+    
+    regular_entries.sort(key=lambda r: (r['date'], 
+        (0, int(r['change_id']), '') if r['change_id'].isdigit() else (1, 0, r['change_id']),
+        r['member_id']))
+    
+    audit_rows = regular_entries + deletion_entries
+
     write_csv_file(os.path.join(output_dir, 'audit.csv'), audit_rows, audit_fields)
 
     write_csv_file(os.path.join(output_dir, 'fees.csv'), fees_rows,
@@ -1626,6 +1646,16 @@ def main():
     aggregated_allocs = []
     for key in alloc_keys:
         aggregated_allocs.append({'booking_id': key[0], 'date': key[1], 'member_id': key[2], 'rule': key[3], 'item_year': key[4], 'item_kind': key[5], 'amount': f"{alloc_agg[key]:.2f}"})
+    # Sort allocations: date ASC, booking_id ASC, member_id ASC, item_year ASC, item_kind ASC
+    # item_kind order: fee, event, credit, return_fee, reminder_fee
+    _kind_order = {'fee': 0, 'event': 1, 'credit': 2, 'return_fee': 3, 'reminder_fee': 4}
+    aggregated_allocs.sort(key=lambda x: (
+        x['date'],
+        x['booking_id'],
+        x['member_id'],
+        x['item_year'],
+        _kind_order.get(x['item_kind'], 99)
+    ))
     write_csv_file(os.path.join(output_dir, 'allocations.csv'), aggregated_allocs, ['booking_id', 'date', 'member_id', 'rule', 'item_year', 'item_kind', 'amount'])
 
     unmatched_fields = ['booking_id', 'date', 'amount', 'sender', 'reference', 'reason']
