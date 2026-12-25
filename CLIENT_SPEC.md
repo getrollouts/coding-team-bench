@@ -275,3 +275,13 @@ Values from CSV files are strings; `owed` and the report values are numbers.
 ## 14. Scope of the medium version
 
 The medium version contains only sections 1 to 6 and 8 (members, audit, fees, open items, payments from CSV and CAMT, returns, reminders and letters) with the outputs F-01 to F-04, F-10, F-20 to F-24, F-40, F-41. The input files of the other sections are not given.
+
+## 15. Change request 1: passive members
+
+The general assembly introduced a new membership status. From now on:
+
+- **R-24 Passive members.** `status` may also be `passive`. A passive member supports the club but does not take part in training.
+  R-20 is extended: after the check for `honorary`, a member whose status on that day is `passive` has the class `passive`,
+  regardless of age. `config.json` contains `"passive"` in `fees` (the annual fee of the class).
+- F-10 may contain the class `passive`. F-70 `members_by_class` contains the key `passive`.
+- Status changes to and from `passive` follow R-10 and R-21 like every other status change.
