@@ -34,18 +34,22 @@ def _is_under_12(birth_date: str, event_date: str) -> bool:
 def _calculate_fee(event, reg, member_status, member_birth_date, event_date):
     """Calculate the fee for a registration according to R-71.
     
-    Order of rules:
-    1. Honorary members pay fee_member (R-71)
-    2. Children under 12 pay 0 (R-71) - but honorary overrides
-    3. Members pay fee_member, guests pay fee_guest (R-71)
+    R-71 states:
+    - Members pay fee_member, guests fee_guest
+    - Children under 12 on the event date (members, or guests with a guest_birth_date) pay 0
+    - Honorary members pay fee_member
+    
+    The under-12 rule applies to ALL members and guests, including honorary members.
+    So we check under-12 first, then honorary, then regular.
     """
     if reg.member_id:
-        # Honorary members pay fee_member regardless of age
-        if member_status == "honorary":
-            return round_amount(event.fee_member)
-        # Regular members: check under_12
+        # Children under 12 pay 0 regardless of status (including honorary)
         if member_birth_date and _is_under_12(member_birth_date, event_date):
             return 0.0
+        # Honorary members pay fee_member
+        if member_status == "honorary":
+            return round_amount(event.fee_member)
+        # Regular members pay fee_member
         return round_amount(event.fee_member)
     else:
         # Guests
