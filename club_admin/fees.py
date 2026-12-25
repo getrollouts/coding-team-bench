@@ -1,7 +1,7 @@
 """Module T05: Fee computation.
 
 Implements:
-- compute_fees: Section 4, R-20, R-21, R-22, R-23
+- compute_fees: Section 4, R-20, R-21, R-22, R-23, R-24
 """
 from __future__ import annotations
 
@@ -27,6 +27,8 @@ def _compute_age(birth_date: str, on_date: str) -> int:
 def _get_fee_class(status: str, birth_date: str, on_date: str) -> str:
     if status == "honorary":
         return "honorary"
+    if status == "passive":
+        return "passive"
     age = _compute_age(birth_date, on_date)
     if age < 18:
         return "youth"
