@@ -694,7 +694,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
 
     # Step 11: Privacy requests (T13)
     try:
-        from club_admin.privacy import handle_privacy_requests
+        from club_admin.privacy import handle_privacy_requests, get_privacy_data
         priv_log, updated_members, deletion_audit = handle_privacy_requests(
             privacy_requests, processed["members"], processed["audit"],
             processed["fees"], processed["allocations"],
@@ -708,18 +708,24 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         write_privacy_log(os.path.join(output_dir, "privacy_log.csv"), priv_log)
         # Re-write members with privacy updates
         write_member_csv(os.path.join(output_dir, "members_current.csv"), updated_members)
+        # Write privacy files for access requests
+        privacy_dir = os.path.join(output_dir, "privacy")
+        os.makedirs(privacy_dir, exist_ok=True)
+        for member_id, data in get_privacy_data().items():
+            write_json_file(os.path.join(privacy_dir, f"{member_id}.json"), data)
         print("Step 11 (privacy): OK")
     except NotImplementedError:
         print("WARNING: Step 11 (privacy) not yet implemented", file=sys.stderr)
         processed["privacy_log"] = []
         write_privacy_log(os.path.join(output_dir, "privacy_log.csv"), [])
         write_audit(os.path.join(output_dir, "audit.csv"), processed["audit"])
+        os.makedirs(os.path.join(output_dir, "privacy"), exist_ok=True)
     except Exception as e:
         print(f"WARNING: Step 11 (privacy) failed: {e}", file=sys.stderr)
         processed["privacy_log"] = []
         write_privacy_log(os.path.join(output_dir, "privacy_log.csv"), [])
         write_audit(os.path.join(output_dir, "audit.csv"), processed["audit"])
-
+        os.makedirs(os.path.join(output_dir, "privacy"), exist_ok=True)
 
 
 def generate_letter_text(member_id: str, reminder: Reminder, members: list[Member], config) -> str:
