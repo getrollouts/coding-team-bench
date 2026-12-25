@@ -14,13 +14,13 @@ club_admin/
 ├── io.py                # Input/output utilities (CSV, JSON, XML reading)
 ├── members.py           # T02/T03: Member changes, duplicate detection
 ├── events.py            # T06: Event management
-├── fees.py              # T05: Fee computation
+├── fees.py              # T05/C12: Fee computation
 ├── openitems.py         # T07: Open items and credit management
 ├── payments.py          # T08: Bank payment processing
 ├── reminders.py         # T09: Reminder letters
 ├── directdebit.py       # T10: Direct debit (SEPA)
 ├── bookkeeping.py       # T11: Bookkeeping
-├── report.py            # T12: Reports
+├── report.py            # T12/C13: Reports
 ├── privacy.py           # T13: Privacy requests
 └── serve.py             # T14: HTTP interface
 ```
@@ -114,6 +114,9 @@ Each step in the main flow is wrapped in try/except so that:
 | T12 | report.py | Reports | F-70 |
 | T13 | privacy.py | Privacy requests | F-80, privacy/ |
 | T14 | serve.py | HTTP interface | HTTP |
+| C11 | members.py | Passive status in member changes | (none) |
+| C12 | fees.py | Passive fee class | F-10 |
+| C13 | report.py | Passive in members_by_class | F-70 |
 
 ## Function Signatures
 
@@ -170,6 +173,7 @@ def send_reminders(
 def process_events(
     events: list[Event],
     registrations: list[Registration],
+    members: list,
     today: str,
 ) -> tuple[list[EventParticipant], list[EventSummary]]:
     """Section 10: Process event registrations."""
@@ -219,7 +223,7 @@ def handle_privacy_requests(
     credits: list[Credit],
     reminders: list[Reminder],
     participants: list[EventParticipant],
-) -> tuple[list[PrivacyLogEntry], list[Member]]:
+) -> tuple[list[PrivacyLogEntry], list[Member], list[AuditEntry]]:
     """Section 12: Handle privacy requests (access and deletion)."""
 
 def serve_http(
@@ -229,3 +233,33 @@ def serve_http(
 ) -> None:
     """Section 13: HTTP interface."""
 ```
+
+## Change Request 1: Passive Members (C11, C12, C13)
+
+### Overview
+The general assembly introduced a new membership status: `passive`. Passive members support the club but do not take part in training.
+
+### Changes
+
+#### C11: Member changes (members.py)
+- Status `passive` is already handled as a valid value in the `valid_fields` set for the `status` field.
+- No code changes needed: `status` changes to/from `passive` follow R-10 and R-21 like every other status change.
+- Passive members appear in `members_current.csv` (F-01) with their status.
+
+#### C12: Fee computation (fees.py)
+- **R-24**: After checking for `honorary`, a member whose status on a given day is `passive` has the class `passive`, regardless of age.
+- The fee for passive class is read from `config.json` fees dict (e.g., `"passive": 40`).
+- Half-year fee = half of the annual fee of the passive class.
+- F-10 may contain class `passive` in `class_h1` and `class_h2` columns.
+- Passive members are included in fee computation and family cap calculations.
+- Honorary members still count with 0 for family cap purposes.
+
+#### C13: Report (report.py)
+- F-70 `members_by_class` must include the key `passive` with the count of members who have class `passive` on `today`.
+- Members active on today with status `passive` are counted under `passive` in `members_by_class`.
+- `members_total` includes passive members.
+
+### Design Impact
+- The `_get_fee_class` function in `fees.py` must check for `passive` status after `honorary` and before other checks.
+- The report module must include `passive` in the default members_by_class template and count passive members.
+- All existing code paths that handle fee classes must work with `passive` (family cap, open items, etc.).
