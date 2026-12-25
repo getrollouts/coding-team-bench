@@ -1783,7 +1783,7 @@ def main():
         mid = m['member_id']
         joined = parse_date(m.get('joined', ''))
         left = parse_date(m.get('left', ''))
-        if (not joined or joined <= today) and (not left or left > today):
+        if (not joined or joined <= today) and (not left or left >= today):
             members_total += 1
             status_m = get_fee_class_for_date(m, today, member_changes_map)
             if status_m in members_by_class:
