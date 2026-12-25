@@ -62,6 +62,9 @@ def _get_status_on_date(original_member: Member, changes: list[MemberChange], on
 def _get_first_active_day_in_half(member: Member, half_start: str, half_end: str) -> str | None:
     joined = member.joined
     left = member.left
+    # If the member left before joining, they were never active
+    if left and left < joined:
+        return None
     if joined > half_end:
         return None
     if left and left < half_start:
