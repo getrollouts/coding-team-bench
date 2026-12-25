@@ -554,12 +554,11 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         write_donations(os.path.join(output_dir, "donations.csv"), donations_list)
         processed["donations"] = donations_list
         
-        # Apply R-47 credits to remaining open items (second application after bank payments)
-        from club_admin.models import Allocation as AllocModel
-        credit_allocations = []
         # Add R-47 allocations from compute_open_items (credits used before bank lines)
+        from club_admin.models import Allocation as AllocModel
+        r47_allocations_list = []
         for r47 in r47_allocations:
-            credit_allocations.append(AllocModel(
+            r47_allocations_list.append(AllocModel(
                 booking_id="",
                 date=f"{config.year}-01-01",
                 member_id=r47["member_id"],
@@ -568,38 +567,21 @@ def run_batch(input_dir: str, output_dir: str) -> None:
                 item_kind=r47["item_kind"],
                 amount=r47["amount"],
             ))
-        remaining_credits = processed.get("credits", [])
-        for credit in remaining_credits:
-            if credit.amount <= 0:
-                continue
-            remaining_credit = credit.amount
-            for item in processed["open_items"]:
-                if item.member_id != credit.member_id or item.amount_open <= 0:
-                    continue
-                if remaining_credit <= 0:
-                    break
-                alloc_amount = min(remaining_credit, item.amount_open)
-                credit_allocations.append(AllocModel(
-                    booking_id="",
-                    date=config.today[:10],
-                    member_id=credit.member_id,
-                    rule="R-47",
-                    item_year=item.year,
-                    item_kind=item.kind,
-                    amount=alloc_amount,
-                ))
-                item.amount_open = round_amount(item.amount_open - alloc_amount)
-                remaining_credit = round_amount(remaining_credit - alloc_amount)
-        processed["allocations"] = allocations + credit_allocations
+        # R-47 credits were already applied in compute_open_items (Step 5)
+        # No second application needed - credits are consumed
+        processed["allocations"] = r47_allocations_list + allocations
         write_allocations(os.path.join(output_dir, "allocations.csv"), processed["allocations"])
         processed["unmatched"] = unmatched
         write_unmatched(os.path.join(output_dir, "unmatched.csv"), unmatched)
-        # Aggregate credits from both remaining credits and allocation credits
+        # credits.csv: show remaining credits from credits_prev that were NOT applied,
+        # plus credits from bank overpayments (item_kind == "credit")
         from collections import defaultdict
         credit_totals = defaultdict(float)
+        # Add remaining credits from Step 5 (credits_prev not applied to any items)
         for c in credits:
             credit_totals[c.member_id] += c.amount
-        for alloc in processed["allocations"]:
+        # Add credits from bank overpayments
+        for alloc in allocations:
             if alloc.item_kind == "credit" and alloc.amount > 0:
                 credit_totals[alloc.member_id] += alloc.amount
         final_credits = [Credit(member_id=mid, amount=round_amount(amt)) for mid, amt in credit_totals.items() if amt > 0]
@@ -696,7 +678,8 @@ def run_batch(input_dir: str, output_dir: str) -> None:
             processed["reminders"], expenses, opening_balances,
             processed["event_participants"], processed["unmatched"],
             processed["credits"], processed["collections"],
-            [b for b in all_bank_lines if b.is_return]
+            [b for b in all_bank_lines if b.is_return],
+            processed.get("donations", [])
         )
         processed["journal"] = journal
         processed["trial_balance"] = trial_bal

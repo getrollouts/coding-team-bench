@@ -85,22 +85,24 @@ def compute_open_items(
                 'event_id': p.event_id,
             })
     
-    # 5. Sort items per R-30: older year first, within year: fee/event/return_fee/reminder_fee,
-    #    then by date, then event_id
+    # 5. Sort items per R-30 within each member, then by member_id (R-02)
+    # R-30: older year first; within year: fee, event, return_fee, reminder_fee;
+    #        then by date; then event_id
     kind_order = {'fee': 0, 'event': 1, 'return_fee': 2, 'reminder_fee': 3}
     
     def sort_key(item):
         return (
+            item['member_id'],
             item['year'],
             kind_order.get(item['kind'], 99),
             item['date'],
             item.get('event_id', ''),
-            item['member_id'],
         )
     
     all_items.sort(key=sort_key)
     
     # 6. Apply R-47: use previous credits to reduce open items
+    # Credits are applied in R-30 order to open items
     credit_by_member: dict[str, float] = defaultdict(float)
     for c in credits_prev:
         if hasattr(c, 'member_id'):
@@ -122,18 +124,17 @@ def compute_open_items(
                 'amount': credit_amount,
             })
     
-    # 7. Create OpenItem objects for items with amount_open > 0
+    # 7. Create OpenItem objects for all items (including those with amount_open = 0)
     open_items: list[OpenItem] = []
     for item in all_items:
-        if item['amount_open'] > 0:
-            open_items.append(OpenItem(
-                member_id=item['member_id'],
-                year=item['year'],
-                kind=item['kind'],
-                date=item['date'],
-                amount_original=item['amount_original'],
-                amount_open=item['amount_open'],
-            ))
+        open_items.append(OpenItem(
+            member_id=item['member_id'],
+            year=item['year'],
+            kind=item['kind'],
+            date=item['date'],
+            amount_original=item['amount_original'],
+            amount_open=item['amount_open'],
+        ))
     
     # 8. Remaining credits after R-47
     remaining_credits: list[Credit] = []

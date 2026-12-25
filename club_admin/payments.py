@@ -130,10 +130,10 @@ def _find_family_match(member_lookup, normalized_ref, normalized_sender, sender_
                             break
                 
                 # If IBAN didn't narrow it down, try name matching within families
+                # We need to find ALL members with dist <= 2, then check if exactly one
                 if family_match_member_id is None:
                     sender_words = normalized_sender.split() if normalized_sender else []
-                    best_match = None
-                    best_distance = 3
+                    all_matches = []  # list of (member_id, distance)
                     for fid, mids in matching_families.items():
                         for mid in mids:
                             member = member_lookup.get(mid)
@@ -147,22 +147,18 @@ def _find_family_match(member_lookup, normalized_ref, normalized_sender, sender_
                                     for i in range(len(sender_words) - len(name_words) + 1):
                                         seq = " ".join(sender_words[i:i+len(name_words)])
                                         dist = levenshtein_distance(name, seq)
-                                        if dist <= 2 and dist < best_distance:
-                                            best_distance = dist
-                                            best_match = mid
-                                        if dist == 0:
-                                            best_match = mid
-                                            best_distance = 0
+                                        if dist <= 2:
+                                            all_matches.append((mid, dist))
                                             break
-                                    if best_distance == 0:
+                                    if any(m[0] == mid for m in all_matches):
                                         break
-                            if best_distance == 0:
-                                break
-                        if best_distance == 0:
-                            break
-                    if best_match and best_distance <= 2:
-                        family_match_member_id = best_match
-                        family_match_family_id = member_lookup[best_match].family_id
+                    
+                    # Check if exactly one member matches
+                    if len(all_matches) == 1:
+                        family_match_member_id = all_matches[0][0]
+                        family_match_family_id = member_lookup[family_match_member_id].family_id
+                        break
+                    # If multiple or zero matches, R-41 fails
                 
                 # If we found a match within families, use it
                 if family_match_member_id:
@@ -307,32 +303,36 @@ def process_payments(
             iban_matches = []
             for member_id, member in member_lookup.items():
                 if member.iban and member.iban.replace(" ", "").upper() == iban_normalized:
-                    if member_id in items_by_member and items_by_member[member_id]:
-                        iban_matches.append(member_id)
+                    iban_matches.append(member_id)
             
             if len(iban_matches) == 1:
                 mid = iban_matches[0]
-                remaining = _apply_payment_to_items(allocations, line, mid, amount,
-                                                   items_by_member[mid], config, "R-42")
-                if remaining > 0:
+                if mid in items_by_member and items_by_member[mid]:
+                    remaining = _apply_payment_to_items(allocations, line, mid, amount,
+                                                       items_by_member[mid], config, "R-42")
+                    if remaining > 0:
+                        allocations.append(Allocation(
+                            booking_id=line.booking_id, date=line.date, member_id=mid,
+                            rule="R-42", item_year=config.year, item_kind="credit",
+                            amount=round_amount(remaining),
+                        ))
+                else:
+                    # No open items - entire payment is credit
                     allocations.append(Allocation(
                         booking_id=line.booking_id, date=line.date, member_id=mid,
                         rule="R-42", item_year=config.year, item_kind="credit",
-                        amount=round_amount(remaining),
+                        amount=round_amount(amount),
                     ))
                 continue
 
-        # R-43: Name matching (non-family)
+        # R-43: Name matching (non-family) - must find exactly one member among ALL members
         if normalized_ref or normalized_sender:
             ref_words = normalized_ref.split() if normalized_ref else []
             sender_words = normalized_sender.split() if normalized_sender else []
             
-            best_match = None
-            best_distance = 3
-            
+            # Find all members with dist <= 2 (among ALL members, not just those with open items)
+            all_name_matches = []
             for member_id, member in member_lookup.items():
-                if member_id not in items_by_member or not items_by_member[member_id]:
-                    continue
                 names_to_check = []
                 if member.first_name and member.last_name:
                     names_to_check.append(normalize(f"{member.first_name} {member.last_name}"))
@@ -344,30 +344,28 @@ def process_payments(
                         for i in range(len(words) - len(name_words) + 1):
                             seq = " ".join(words[i:i+len(name_words)])
                             dist = levenshtein_distance(name, seq)
-                            if dist <= 2 and dist < best_distance:
-                                best_distance = dist
-                                best_match = member_id
-                            if dist == 0:
-                                best_match = member_id
-                                best_distance = 0
+                            if dist <= 2:
+                                if member_id not in all_name_matches:
+                                    all_name_matches.append(member_id)
                                 break
-                        if best_distance == 0:
+                        if member_id in all_name_matches:
                             break
-                    if best_distance == 0:
+                    if member_id in all_name_matches:
                         break
-                if best_distance == 0:
-                    break
             
-            if best_match:
-                mid = best_match
-                remaining = _apply_payment_to_items(allocations, line, mid, amount,
-                                                   items_by_member[mid], config, "R-43")
-                if remaining > 0:
-                    allocations.append(Allocation(
-                        booking_id=line.booking_id, date=line.date, member_id=mid,
-                        rule="R-43", item_year=config.year, item_kind="credit",
-                        amount=round_amount(remaining),
-                    ))
+            # R-43 requires exactly one member to match
+            if len(all_name_matches) == 1:
+                mid = all_name_matches[0]
+                # Check if this member has open items
+                if mid in items_by_member and items_by_member[mid]:
+                    remaining = _apply_payment_to_items(allocations, line, mid, amount,
+                                                       items_by_member[mid], config, "R-43")
+                    if remaining > 0:
+                        allocations.append(Allocation(
+                            booking_id=line.booking_id, date=line.date, member_id=mid,
+                            rule="R-43", item_year=config.year, item_kind="credit",
+                            amount=round_amount(remaining),
+                        ))
                 continue
 
         # R-44: Unmatched
