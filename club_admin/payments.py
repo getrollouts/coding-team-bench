@@ -2,6 +2,7 @@
 
 Implements:
 - process_payments: Section 6, R-40 to R-46, R-48
+- donations detection (R-39)
 """
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ import unicodedata
 from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 
-from club_admin.models import Allocation, BankLine, Config, Member, OpenItem
+from club_admin.models import Allocation, BankLine, Config, Donation, Member, OpenItem
 
 
 def round_amount(val: float) -> float:
@@ -23,7 +24,7 @@ def normalize(text: str) -> str:
     if not text:
         return ""
     text = text.lower()
-    text = text.replace("\u00e4", "ae").replace("\u00f6", "oe").replace("\u00fc", "ue").replace("\u00df", "ss")
+    text = text.replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
     text = unicodedata.normalize("NFD", text)
     text = "".join(c for c in text if not unicodedata.category(c).startswith("M"))
     text = re.sub(r"[^a-z ]", " ", text)
@@ -58,8 +59,17 @@ def extract_member_ids(reference: str) -> list[str]:
     return [f"M{int(m):04d}" for m in matches]
 
 
-def _apply_payment_to_items(allocations: list, line: BankLine, member_id: str, 
-                           remaining: float, items: list, config: Config, rule: str):
+def is_donation(reference: str, sender: str) -> bool:
+    """Check if a payment is a donation (R-39)."""
+    normalized_ref = normalize(reference)
+    normalized_sender = normalize(sender)
+    for keyword in ["spende", "donation"]:
+        if keyword in normalized_ref or keyword in normalized_sender:
+            return True
+    return False
+
+
+def _apply_payment_to_items(allocations, line, member_id, remaining, items, config, rule):
     """Apply a payment to open items and return remaining amount."""
     for item in items:
         if remaining <= 0:
@@ -81,13 +91,103 @@ def _apply_payment_to_items(allocations: list, line: BankLine, member_id: str,
     return remaining
 
 
+def _find_family_match(member_lookup, normalized_ref, normalized_sender, sender_iban, items_by_member):
+    """Find family match per R-41. Returns (family_member_ids, rule) or None if no match."""
+    family_match_member_id = None
+    family_match_family_id = None
+    
+    for keyword in ["familie", "family", "fam"]:
+        if keyword in normalized_ref or keyword in normalized_sender:
+            matching_families = {}
+            for member_id, member in member_lookup.items():
+                if member.family_id and member.last_name:
+                    normalized_last = normalize(member.last_name)
+                    if normalized_last in normalized_ref or normalized_last in normalized_sender:
+                        fid = member.family_id
+                        if fid not in matching_families:
+                            matching_families[fid] = []
+                        matching_families[fid].append(member_id)
+            
+            if len(matching_families) == 1:
+                # Exactly one family - R-41
+                fid = list(matching_families.keys())[0]
+                family_match_member_id = matching_families[fid][0]
+                family_match_family_id = fid
+                break
+            elif len(matching_families) > 1:
+                # Multiple families - try to narrow down
+                # R-42: IBAN matching within families
+                if sender_iban:
+                    iban_normalized = sender_iban.replace(" ", "").upper()
+                    for fid, mids in matching_families.items():
+                        for mid in mids:
+                            member = member_lookup.get(mid)
+                            if member and member.iban and member.iban.replace(" ", "").upper() == iban_normalized:
+                                family_match_member_id = mid
+                                family_match_family_id = member_lookup[mid].family_id
+                                break
+                        if family_match_member_id:
+                            break
+                
+                # If IBAN didn't narrow it down, try name matching within families
+                if family_match_member_id is None:
+                    sender_words = normalized_sender.split() if normalized_sender else []
+                    best_match = None
+                    best_distance = 3
+                    for fid, mids in matching_families.items():
+                        for mid in mids:
+                            member = member_lookup.get(mid)
+                            if member and member.first_name and member.last_name:
+                                names_to_check = [
+                                    normalize(f"{member.first_name} {member.last_name}"),
+                                    normalize(f"{member.last_name} {member.first_name}")
+                                ]
+                                for name in names_to_check:
+                                    name_words = name.split()
+                                    for i in range(len(sender_words) - len(name_words) + 1):
+                                        seq = " ".join(sender_words[i:i+len(name_words)])
+                                        dist = levenshtein_distance(name, seq)
+                                        if dist <= 2 and dist < best_distance:
+                                            best_distance = dist
+                                            best_match = mid
+                                        if dist == 0:
+                                            best_match = mid
+                                            best_distance = 0
+                                            break
+                                    if best_distance == 0:
+                                        break
+                            if best_distance == 0:
+                                break
+                        if best_distance == 0:
+                            break
+                    if best_match and best_distance <= 2:
+                        family_match_member_id = best_match
+                        family_match_family_id = member_lookup[best_match].family_id
+                
+                # If we found a match within families, use it
+                if family_match_member_id:
+                    break
+                # Otherwise, R-41 fails - fall through to R-44
+                break
+            else:
+                break
+    
+    if family_match_member_id and family_match_family_id:
+        family_member_ids = sorted([m for m in member_lookup if member_lookup[m].family_id == family_match_family_id])
+        if not family_member_ids:
+            family_member_ids = [family_match_member_id]
+        return family_member_ids, "R-41"
+    
+    return None, None
+
+
 def process_payments(
-    bank_lines: list[BankLine],
-    open_items: list[OpenItem],
-    members: list[Member],
-    config: Config,
-) -> tuple[list[Allocation], list[BankLine]]:
-    """Match bank payments to open items."""
+    bank_lines,
+    open_items,
+    members,
+    config,
+):
+    """Match bank payments to open items. Returns allocations, unmatched lines, and donations."""
     def sort_key(line):
         return (line.date, line.booking_id)
 
@@ -102,7 +202,7 @@ def process_payments(
 
     member_lookup = {m.member_id: m for m in members}
 
-    items_by_member: dict[str, list[OpenItem]] = defaultdict(list)
+    items_by_member = defaultdict(list)
     for item in open_items:
         items_by_member[item.member_id].append(item)
 
@@ -114,14 +214,26 @@ def process_payments(
     for member_id in items_by_member:
         items_by_member[member_id].sort(key=item_sort_key)
 
-    allocations: list[Allocation] = []
-    unmatched: list[BankLine] = []
+    allocations = []
+    unmatched = []
+    donations = []
 
     for line in unique_lines:
         if line.is_return or line.amount < 0:
             continue
 
         amount = line.amount
+
+        # R-39: Check for donations first
+        if is_donation(line.reference, line.sender):
+            donations.append(Donation(
+                booking_id=line.booking_id,
+                date=line.date,
+                amount=amount,
+                sender=line.sender,
+            ))
+            continue
+
         member_ids = extract_member_ids(line.reference)
 
         # R-40: Exactly one member ID in reference
@@ -141,6 +253,7 @@ def process_payments(
         # R-45: Multiple member IDs in reference
         if len(member_ids) > 1:
             remaining = amount
+            last_mid = member_ids[-1]
             for mid in member_ids:
                 if remaining <= 0:
                     break
@@ -148,9 +261,9 @@ def process_payments(
                     continue
                 remaining = _apply_payment_to_items(allocations, line, mid, remaining,
                                                    items_by_member[mid], config, "R-45")
-            if remaining > 0 and member_ids:
+            if remaining > 0:
                 allocations.append(Allocation(
-                    booking_id=line.booking_id, date=line.date, member_id=member_ids[-1],
+                    booking_id=line.booking_id, date=line.date, member_id=last_mid,
                     rule="R-45", item_year=config.year, item_kind="credit",
                     amount=round_amount(remaining),
                 ))
@@ -159,107 +272,36 @@ def process_payments(
         # R-41: Family matching
         normalized_ref = normalize(line.reference)
         normalized_sender = normalize(line.sender)
-
-        family_match_member_id = None
-        family_match_family_id = None
         
-        for keyword in ["familie", "family", "fam"]:
-            if keyword in normalized_ref or keyword in normalized_sender:
-                matching_families: dict[str, list[str]] = {}
-                for member_id, member in member_lookup.items():
-                    if member.family_id and member.last_name:
-                        normalized_last = normalize(member.last_name)
-                        if normalized_last in normalized_ref or normalized_last in normalized_sender:
-                            fid = member.family_id
-                            if fid not in matching_families:
-                                matching_families[fid] = []
-                            matching_families[fid].append(member_id)
-                
-                if len(matching_families) == 1:
-                    fid = list(matching_families.keys())[0]
-                    family_match_member_id = matching_families[fid][0]
-                    family_match_family_id = fid
-                elif len(matching_families) > 1:
-                    # Try R-42 (IBAN matching) on the sender
-                    if line.sender_iban:
-                        iban_normalized = line.sender_iban.replace(" ", "").upper()
-                        iban_match_member = None
-                        for fid, mids in matching_families.items():
-                            for mid in mids:
-                                member = member_lookup.get(mid)
-                                if member and member.iban and member.iban.replace(" ", "").upper() == iban_normalized:
-                                    if iban_match_member is None:
-                                        iban_match_member = mid
-                                    else:
-                                        iban_match_member = None
-                                        break
-                            if iban_match_member is None:
-                                break
-                        if iban_match_member:
-                            family_match_member_id = iban_match_member
-                            family_match_family_id = member_lookup[iban_match_member].family_id
-                    
-                    # If IBAN didn't narrow it down, try R-43 on sender
-                    if family_match_member_id is None:
-                        sender_words = normalized_sender.split() if normalized_sender else []
-                        best_match = None
-                        best_distance = 3
-                        for fid, mids in matching_families.items():
-                            for mid in mids:
-                                member = member_lookup.get(mid)
-                                if member and member.first_name and member.last_name:
-                                    names_to_check = [
-                                        normalize(f"{member.first_name} {member.last_name}"),
-                                        normalize(f"{member.last_name} {member.first_name}")
-                                    ]
-                                    for name in names_to_check:
-                                        name_words = name.split()
-                                        for i in range(len(sender_words) - len(name_words) + 1):
-                                            seq = " ".join(sender_words[i:i+len(name_words)])
-                                            dist = levenshtein_distance(name, seq)
-                                            if dist <= 2 and dist < best_distance:
-                                                best_distance = dist
-                                                best_match = mid
-                                            if dist == 0:
-                                                best_match = mid
-                                                best_distance = 0
-                                                break
-                                        if best_distance == 0:
-                                            break
-                                if best_distance == 0:
-                                    break
-                            if best_distance == 0:
-                                break
-                        if best_match and best_distance <= 2:
-                            family_match_member_id = best_match
-                            family_match_family_id = member_lookup[best_match].family_id
-                
-                break
-
-        if family_match_member_id and family_match_family_id:
-            family_member_ids = sorted([m for m in member_lookup if member_lookup[m].family_id == family_match_family_id])
-            if not family_member_ids:
-                family_member_ids = [family_match_member_id]
-            
+        family_result, rule = _find_family_match(
+            member_lookup, normalized_ref, normalized_sender, line.sender_iban, items_by_member
+        )
+        
+        if family_result:
+            family_member_ids = family_result
             remaining = amount
+            credit_member_id = family_member_ids[0] if family_member_ids else None
+            
             for mid in family_member_ids:
                 if remaining <= 0:
                     break
                 if mid not in items_by_member:
                     continue
                 remaining = _apply_payment_to_items(allocations, line, mid, remaining,
-                                                   items_by_member[mid], config, "R-41")
+                                                   items_by_member[mid], config, rule)
+                if remaining > 0 and credit_member_id is None:
+                    credit_member_id = mid
             
-            if remaining > 0 and family_member_ids:
+            if remaining > 0 and credit_member_id:
                 allocations.append(Allocation(
                     booking_id=line.booking_id, date=line.date,
-                    member_id=family_member_ids[0], rule="R-41",
+                    member_id=credit_member_id, rule=rule,
                     item_year=config.year, item_kind="credit",
                     amount=round_amount(remaining),
                 ))
             continue
 
-        # R-42: IBAN matching
+        # R-42: IBAN matching (non-family)
         if line.sender_iban:
             iban_normalized = line.sender_iban.replace(" ", "").upper()
             iban_matches = []
@@ -280,7 +322,7 @@ def process_payments(
                     ))
                 continue
 
-        # R-43: Name matching
+        # R-43: Name matching (non-family)
         if normalized_ref or normalized_sender:
             ref_words = normalized_ref.split() if normalized_ref else []
             sender_words = normalized_sender.split() if normalized_sender else []
@@ -331,4 +373,4 @@ def process_payments(
         # R-44: Unmatched
         unmatched.append(line)
 
-    return allocations, unmatched
+    return allocations, unmatched, donations

@@ -25,9 +25,16 @@ def compute_open_items(
     year: int,
     members: list | None = None,
 ) -> tuple[list[OpenItem], list[Credit], list]:
-    """Create open items and apply previous credits."""
+    """Create open items and apply previous credits (R-47).
+    
+    Returns:
+        - open_items: list of OpenItem with amount_open after R-47 application
+        - credits: remaining credits after R-47 application
+        - r47_allocations: list of dicts with credit allocations made
+    """
     all_items: list[dict] = []
     
+    # 1. Add open items from previous years (open_items_prev.csv)
     for item in open_items_prev:
         all_items.append({
             'member_id': item.member_id,
@@ -39,13 +46,14 @@ def compute_open_items(
             'event_id': '',
         })
     
-    # Build a lookup of join dates from members
+    # 2. Build a lookup of join dates from members
     join_dates = {}
     if members:
         for m in members:
             if m.member_id and m.joined:
                 join_dates[m.member_id] = m.joined
     
+    # 3. Add year fee items from F-10
     for fee in fees:
         if fee.fee > 0:
             # Use join date if later than 01-01 of the year
@@ -64,6 +72,7 @@ def compute_open_items(
                 'event_id': '',
             })
     
+    # 4. Add event fee items from participants (T06)
     for p in participants:
         if p.status in ('place', 'cancelled_late') and p.fee > 0 and p.member_id:
             all_items.append({
@@ -76,6 +85,8 @@ def compute_open_items(
                 'event_id': p.event_id,
             })
     
+    # 5. Sort items per R-30: older year first, within year: fee/event/return_fee/reminder_fee,
+    #    then by date, then event_id
     kind_order = {'fee': 0, 'event': 1, 'return_fee': 2, 'reminder_fee': 3}
     
     def sort_key(item):
@@ -89,6 +100,7 @@ def compute_open_items(
     
     all_items.sort(key=sort_key)
     
+    # 6. Apply R-47: use previous credits to reduce open items
     credit_by_member: dict[str, float] = defaultdict(float)
     for c in credits_prev:
         if hasattr(c, 'member_id'):
@@ -110,6 +122,7 @@ def compute_open_items(
                 'amount': credit_amount,
             })
     
+    # 7. Create OpenItem objects for items with amount_open > 0
     open_items: list[OpenItem] = []
     for item in all_items:
         if item['amount_open'] > 0:
@@ -122,6 +135,7 @@ def compute_open_items(
                 amount_open=item['amount_open'],
             ))
     
+    # 8. Remaining credits after R-47
     remaining_credits: list[Credit] = []
     for member_id, credit_amount in credit_by_member.items():
         if credit_amount > 0:

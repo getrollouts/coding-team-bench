@@ -264,6 +264,17 @@ class EventParticipant:
 
 
 @dataclass
+
+
+@dataclass
+@dataclass
+class Donation:
+    """A donation record (F-25)."""
+    booking_id: str
+    date: str
+    amount: float
+    sender: str
+@dataclass
 class EventSummary:
     """An event summary (F-61)."""
     event_id: str

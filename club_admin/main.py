@@ -40,6 +40,7 @@ from club_admin.io import (
 )
 from club_admin.models import (
     Allocation,
+    Donation,
     AuditEntry,
     BankLine,
     Collection,
@@ -357,6 +358,21 @@ def write_unmatched(path: str, unmatched: list[BankLine]) -> None:
     write_csv_file(path, df)
 
 
+def write_donations(path: str, donations: list) -> None:
+    """Write donations.csv (F-25)."""
+    columns = ["booking_id", "date", "amount", "sender"]
+    data = []
+    for d in donations:
+        data.append([
+            d.booking_id,
+            fmt_date(d.date),
+            fmt_amount(d.amount),
+            d.sender,
+        ])
+    df = pd.DataFrame(data, columns=columns)
+    write_csv_file(path, df)
+
+
 def write_letter(path: str, letter: str) -> None:
     """Write a reminder letter."""
     write_text_file(path, letter)
@@ -531,17 +547,21 @@ def run_batch(input_dir: str, output_dir: str) -> None:
     all_bank_lines = bank_csv_lines + bank_camt_lines
     try:
         from club_admin.payments import process_payments
-        allocations, unmatched = process_payments(
+        allocations, unmatched, donations_list = process_payments(
             all_bank_lines, processed["open_items"], processed["members"], config
         )
-        # Apply R-47 credits to remaining open items
+        # Write donations.csv (F-25)
+        write_donations(os.path.join(output_dir, "donations.csv"), donations_list)
+        processed["donations"] = donations_list
+        
+        # Apply R-47 credits to remaining open items (second application after bank payments)
         from club_admin.models import Allocation as AllocModel
         credit_allocations = []
         # Add R-47 allocations from compute_open_items (credits used before bank lines)
         for r47 in r47_allocations:
             credit_allocations.append(AllocModel(
                 booking_id="",
-                date=f"{config.year}-01-01",  # First credit usage is dated 01-01 of the year
+                date=f"{config.year}-01-01",
                 member_id=r47["member_id"],
                 rule="R-47",
                 item_year=r47["item_year"],
@@ -552,7 +572,6 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         for credit in remaining_credits:
             if credit.amount <= 0:
                 continue
-            # Find open items for this member and apply credit
             remaining_credit = credit.amount
             for item in processed["open_items"]:
                 if item.member_id != credit.member_id or item.amount_open <= 0:
@@ -583,10 +602,12 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         for alloc in processed["allocations"]:
             if alloc.item_kind == "credit" and alloc.amount > 0:
                 credit_totals[alloc.member_id] += alloc.amount
-        # Filter to only positive credits
         final_credits = [Credit(member_id=mid, amount=round_amount(amt)) for mid, amt in credit_totals.items() if amt > 0]
         processed["credits"] = final_credits
         write_credits(os.path.join(output_dir, "credits.csv"), final_credits)
+        # Write open_items after R-47 (before reminders add reminder_fee items)
+        filtered_open_items = [item for item in processed["open_items"] if item.amount_open > 0]
+        write_open_items(os.path.join(output_dir, "open_items.csv"), filtered_open_items)
         print("Step 6 (payments): OK")
     except NotImplementedError:
         print("WARNING: Step 6 (payments) not yet implemented", file=sys.stderr)
@@ -600,6 +621,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         processed["unmatched"] = []
         write_allocations(os.path.join(output_dir, "allocations.csv"), [])
         write_unmatched(os.path.join(output_dir, "unmatched.csv"), [])
+
 
     # Step 7: Reminders (T09)
     try:
