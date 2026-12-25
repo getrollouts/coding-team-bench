@@ -393,6 +393,7 @@ def send_reminders(
 def process_events(
     events: list[Event],
     registrations: list[Registration],
+    members: list,
     today: str,
 ) -> tuple[list[EventParticipant], list[EventSummary]]:
     """Section 10: Process event registrations."""

@@ -461,7 +461,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
     # Step 3: Process events (T06)
     try:
         from club_admin.events import process_events
-        participants, summaries = process_events(events, registrations, config.today)
+        participants, summaries = process_events(events, registrations, processed["members"], config.today)
         processed["event_participants"] = participants
         processed["events_summary"] = summaries
         write_event_participants(os.path.join(output_dir, "event_participants.csv"), participants)
