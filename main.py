@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import sys, os, csv, json, re, math
-from collections import defaultdict, OrderedDict
+from collections import defaultdict
 from datetime import datetime, timedelta, date
 from decimal import Decimal, ROUND_HALF_UP
 import xml.etree.ElementTree as ET
@@ -150,9 +150,8 @@ def read_camt(path):
         print(f"Error parsing CAMT file {path}: {e}", file=sys.stderr)
     return lines_out
 
-def get_status_at_date(member, target_date, member_changes_map, original_status=None):
-    if original_status is None:
-        original_status = member.get('status', 'regular')
+def get_status_at_date(member, target_date, member_changes_map):
+    original_status = member.get('_original_status', member.get('status', 'regular'))
     status = original_status
     mid = member['member_id']
     if mid in member_changes_map:
@@ -166,8 +165,7 @@ def get_status_at_date(member, target_date, member_changes_map, original_status=
     return status
 
 def get_fee_class_for_date(member, target_date, member_changes_map):
-    original_status = member.get('_original_status', member.get('status', 'regular'))
-    status = get_status_at_date(member, target_date, member_changes_map, original_status)
+    status = get_status_at_date(member, target_date, member_changes_map)
     birth_date = parse_date(member.get('birth_date', ''))
     if status == 'honorary':
         return 'honorary'
@@ -188,7 +186,7 @@ def get_fee_class_for_date(member, target_date, member_changes_map):
     return 'adult'
 
 def extract_member_ids_in_reference(ref):
-    member_ids = set()
+    member_ids = []
     for m in re.finditer(r'm[- ]?\d{4}', ref, re.IGNORECASE):
         start = m.start()
         end = m.end()
@@ -199,8 +197,14 @@ def extract_member_ids_in_reference(ref):
             digits = re.findall(r'\d+', raw)
             if digits:
                 member_id = 'M' + digits[0].zfill(4)
-                member_ids.add(member_id)
-    return list(member_ids)
+                member_ids.append(member_id)
+    seen = set()
+    result = []
+    for mid in member_ids:
+        if mid not in seen:
+            seen.add(mid)
+            result.append(mid)
+    return result
 
 def main():
     if len(sys.argv) < 2:
@@ -266,7 +270,7 @@ def main():
     for f in camt_files:
         camt_lines_raw.extend(read_camt(os.path.join(input_dir, f)))
 
-    # STEP 1: Apply member changes (R-10)
+    # ========== STEP 1: Apply member changes (R-10) ==========
     members = {}
     for m in members_raw:
         copy = dict(m)
@@ -314,12 +318,11 @@ def main():
         member_changes_map[ch['member_id']].append(ch)
 
     members_current = list(members.values())
-    # Store original status for fee class computation (save BEFORE changes are applied)
     for m in members_raw:
         m['_original_status'] = m.get('status', 'regular')
     member_by_id = {m['member_id']: m for m in members_current}
 
-    # STEP 2: Duplicates (R-12)
+    # ========== STEP 2: Duplicates (R-12) ==========
     duplicates_list = []
     seen_pairs = set()
     for i, m1 in enumerate(members_current):
@@ -353,7 +356,7 @@ def main():
                 duplicates_list.append({'member_id_a': mid1, 'member_id_b': mid2, 'reason': reason})
     duplicates_list.sort(key=lambda x: (x['member_id_a'], x['member_id_b']))
 
-    # STEP 3: Compute fees (R-20 to R-23)
+    # ========== STEP 3: Compute fees (R-20 to R-23) ==========
     member_fees = {}
     fees_rows = []
 
@@ -445,7 +448,6 @@ def main():
     for mid, f in member_fees.items():
         fr = f.get('family_reduction', 0)
         final_fee = round2(f['fee_after_discount'] - fr)
-        # Only include members who owe at least one half (including honorary with 0.00)
         if f['h1_owed'] or f['h2_owed'] or f.get('annual_fee', 0) > 0 or f.get('h1_fee', 0) > 0 or f.get('h2_fee', 0) > 0:
             fees_rows.append({
                 'member_id': mid,
@@ -461,7 +463,7 @@ def main():
 
     fees_rows.sort(key=lambda x: (x['member_id'], x.get('year', 0)))
 
-    # STEP 4: Open items (R-30)
+    # ========== STEP 4: Open items + Events (R-30, R-70 to R-72) ==========
     open_items = {}
     oi_counter = 0
 
@@ -500,323 +502,7 @@ def main():
                 item_date = joined.isoformat()
             add_item(mid, year, 'fee', item_date, final_fee)
 
-    # STEP 5: Process bank lines
-    bank_lines = []
-    seen_bids = set()
-    for bl in bank_lines_raw:
-        bid = bl.get('booking_id', '')
-        if bid in seen_bids:
-            continue
-        seen_bids.add(bid)
-        bank_lines.append(bl)
-
-    for bl in camt_lines_raw:
-        bid = bl.get('booking_id', '')
-        if bid not in seen_bids:
-            seen_bids.add(bid)
-            bank_lines.append(bl)
-
-    bank_lines.sort(key=lambda bl: (bl['date'] or date.min, bl['booking_id'] or ''))
-
-    family_id_to_members = defaultdict(list)
-    for m in members_current:
-        fid = m.get('family_id', '')
-        if fid:
-            family_id_to_members[fid].append(m['member_id'])
-
-    def match_reference(reference, sender, sender_iban):
-        ref_norm = reference.lower()
-
-        member_ids_in_ref = extract_member_ids_in_reference(reference)
-        if len(member_ids_in_ref) == 1:
-            return (member_ids_in_ref[0], 'R-40')
-        elif len(member_ids_in_ref) > 1:
-            return (None, 'R-45')
-
-        family_words = ['familie', 'family', 'fam']
-        for word in family_words:
-            if word in ref_norm:
-                pattern = re.compile(r'\b' + re.escape(word) + r'\s+(\w+)', re.IGNORECASE)
-                m = pattern.search(reference)
-                if m:
-                    last_name_norm = normalize_text(m.group(1))
-                    matching_families = set()
-                    for m2 in members_current:
-                        fid2 = m2.get('family_id', '')
-                        if fid2:
-                            ln2_norm = normalize_text(m2.get('last_name', ''))
-                            if ln2_norm == last_name_norm:
-                                matching_families.add(fid2)
-                    if len(matching_families) == 1:
-                        fid = list(matching_families)[0]
-                        return (fid, 'R-41')
-                    elif len(matching_families) > 1 and sender:
-                        sender_norm = normalize_text(sender)
-                        for fid in matching_families:
-                            for m2 in members_current:
-                                if m2.get('family_id') == fid:
-                                    fname = normalize_text(m2.get('first_name', ''))
-                                    lname = normalize_text(m2.get('last_name', ''))
-                                    if fname and lname and (sender_norm == f"{fname} {lname}".strip()):
-                                        return (fid, 'R-41')
-
-        if sender:
-            sender_norm = normalize_text(sender)
-            for word in family_words:
-                if word in sender_norm:
-                    pattern = re.compile(r'\b' + re.escape(word) + r'\s+(\w+)', re.IGNORECASE)
-                    m = pattern.search(sender)
-                    if m:
-                        last_name_norm = normalize_text(m.group(1))
-                        matching_families = set()
-                        for m2 in members_current:
-                            fid2 = m2.get('family_id', '')
-                            if fid2:
-                                ln2_norm = normalize_text(m2.get('last_name', ''))
-                                if ln2_norm == last_name_norm:
-                                    matching_families.add(fid2)
-                        if len(matching_families) == 1:
-                            fid = list(matching_families)[0]
-                            return (fid, 'R-41')
-
-        if sender_iban:
-            for m in members_current:
-                if m.get('iban', '') and m['iban'].strip().upper() == sender_iban.strip().upper():
-                    return (m['member_id'], 'R-42')
-
-        if sender:
-            sender_norm = normalize_text(sender)
-            for m in members_current:
-                fname = normalize_text(m.get('first_name', ''))
-                lname = normalize_text(m.get('last_name', ''))
-                if fname and lname and (sender_norm == f"{fname} {lname}".strip()):
-                    return (m['member_id'], 'R-43')
-
-        return (None, 'no_match')
-
-    def sort_key_for_oi(item):
-        kind_order = {'fee': 0, 'event': 1, 'return_fee': 2, 'reminder_fee': 3}
-        return (item['year'], kind_order.get(item['kind'], 99), item['date'], item.get('event_id', ''))
-
-    items_by_member = defaultdict(list)
-    for key, item in open_items.items():
-        items_by_member[item['member_id']].append((key, item))
-    for mid in items_by_member:
-        items_by_member[mid].sort(key=lambda x: sort_key_for_oi(x[1]))
-
-    def get_sorted_open_items(mid):
-        return items_by_member.get(mid, [])
-
-    allocations_out = []
-    credits_prev = {}
-    for c in credits_prev_raw:
-        credits_prev[c['member_id']] = float(c['amount'])
-
-    unmatched_out = []
-    returned_bookings = {}
-
-    def reverse_payment(orig_bid, return_bid, return_date):
-        allocs_to_reverse = [a for a in allocations_out if a['booking_id'] == orig_bid]
-        member_ids_reversed = set()
-        for alloc in allocs_to_reverse:
-            mid = alloc.get('member_id')
-            if mid:
-                member_ids_reversed.add(mid)
-                for key, item in list(open_items.items()):
-                    if item['member_id'] == mid and item['year'] == alloc['item_year'] and item['kind'] == alloc['item_kind']:
-                        pay = float(alloc['amount'])
-                        item['amount_open'] = round2(item['amount_open'] + pay)
-                        break
-        for alloc in list(allocations_out):
-            if alloc['booking_id'] == orig_bid:
-                allocations_out.remove(alloc)
-        if member_ids_reversed:
-            min_mid = min(member_ids_reversed)
-            add_item(min_mid, year, 'return_fee', return_date.isoformat(), return_fee_amount)
-            allocations_out.append({
-                'booking_id': return_bid,
-                'date': return_date.isoformat(),
-                'member_id': min_mid, 'rule': 'R-48',
-                'item_year': year, 'item_kind': 'return_fee',
-                'amount': fmt(return_fee_amount),
-            })
-        return member_ids_reversed
-
-    for bl in bank_lines:
-        bid = bl['booking_id']
-        amount = float(float(bl['amount']))
-
-        if bl.get('is_return', False) or amount < 0:
-            ref = bl.get('reference', '')
-            return_match = re.search(r'RETURN\s+([A-Za-z0-9_]+)', ref, re.IGNORECASE)
-            if return_match:
-                orig_bid = return_match.group(1)
-                if orig_bid not in returned_bookings:
-                    unmatched_out.append({
-                        'booking_id': bid, 'date': bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date']),
-                        'amount': fmt(abs(amount)), 'sender': bl.get('sender', ''),
-                        'reference': ref, 'reason': 'unknown_return',
-                    })
-                    continue
-                member_ids_reversed = reverse_payment(orig_bid, bid, bl['date'])
-                returned_bookings[orig_bid] = member_ids_reversed
-            else:
-                if bid in returned_bookings:
-                    continue
-                matched_orig = None
-                for rb_bid in list(returned_bookings.keys()):
-                    if rb_bid and rb_bid in ref:
-                        matched_orig = rb_bid
-                        break
-                if matched_orig:
-                    member_ids_reversed = reverse_payment(matched_orig, bid, bl['date'])
-                else:
-                    unmatched_out.append({
-                        'booking_id': bid, 'date': bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date']),
-                        'amount': fmt(abs(amount)), 'sender': bl.get('sender', ''),
-                        'reference': ref, 'reason': 'unknown_return',
-                    })
-            continue
-
-        result = match_reference(bl.get('reference', ''), bl.get('sender', ''), bl.get('sender_iban', ''))
-        matched, rule = result
-
-        if matched is None:
-            unmatched_out.append({
-                'booking_id': bid,
-                'date': bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date']),
-                'amount': fmt(amount), 'sender': bl.get('sender', ''),
-                'reference': bl.get('reference', ''), 'reason': rule,
-            })
-            continue
-
-        if rule == 'R-45':
-            member_ids_list = matched
-            remaining = amount
-            for idx, mid in enumerate(member_ids_list):
-                oi_list = get_sorted_open_items(mid)
-                for key, item in oi_list:
-                    if remaining <= 0:
-                        break
-                    pay = round2(min(remaining, item['amount_open']))
-                    if pay <= 0:
-                        continue
-                    item['amount_open'] = round2(item['amount_open'] - pay)
-                    remaining = round2(remaining - pay)
-                    allocations_out.append({
-                        'booking_id': bid,
-                        'date': bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date']),
-                        'member_id': mid, 'rule': 'R-45',
-                        'item_year': item['year'], 'item_kind': item['kind'],
-                        'amount': fmt(pay),
-                    })
-                if remaining <= 0:
-                    break
-            if remaining > 0 and member_ids_list:
-                last_mid = member_ids_list[-1]
-                credits_prev[last_mid] = credits_prev.get(last_mid, 0) + remaining
-                allocations_out.append({
-                    'booking_id': bid,
-                    'date': bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date']),
-                    'member_id': last_mid, 'rule': 'R-45',
-                    'item_year': year, 'item_kind': 'credit',
-                    'amount': fmt(remaining),
-                })
-            returned_bookings[bid] = member_ids_list
-        elif rule == 'R-41':
-            fid = matched
-            if fid not in family_id_to_members:
-                unmatched_out.append({
-                    'booking_id': bid,
-                    'date': bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date']),
-                    'amount': fmt(amount), 'sender': bl.get('sender', ''),
-                    'reference': bl.get('reference', ''), 'reason': 'no_match',
-                })
-                continue
-            family_mids = sorted(family_id_to_members[fid])
-            remaining = amount
-            for mid in family_mids:
-                oi_list = get_sorted_open_items(mid)
-                for key, item in oi_list:
-                    if remaining <= 0:
-                        break
-                    pay = round2(min(remaining, item['amount_open']))
-                    if pay <= 0:
-                        continue
-                    item['amount_open'] = round2(item['amount_open'] - pay)
-                    remaining = round2(remaining - pay)
-                    allocations_out.append({
-                        'booking_id': bid,
-                        'date': bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date']),
-                        'member_id': mid, 'rule': 'R-41',
-                        'item_year': item['year'], 'item_kind': item['kind'],
-                        'amount': fmt(pay),
-                    })
-            if remaining > 0:
-                first_mid = family_mids[0]
-                credits_prev[first_mid] = credits_prev.get(first_mid, 0) + remaining
-                allocations_out.append({
-                    'booking_id': bid,
-                    'date': bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date']),
-                    'member_id': first_mid, 'rule': 'R-41',
-                    'item_year': year, 'item_kind': 'credit',
-                    'amount': fmt(remaining),
-                })
-            returned_bookings[bid] = family_mids
-        else:
-            mid = matched
-            oi_list = get_sorted_open_items(mid)
-            remaining = amount
-            for key, item in oi_list:
-                if remaining <= 0:
-                    break
-                pay = round2(min(remaining, item['amount_open']))
-                if pay <= 0:
-                    continue
-                item['amount_open'] = round2(item['amount_open'] - pay)
-                remaining = round2(remaining - pay)
-                allocations_out.append({
-                    'booking_id': bid,
-                    'date': bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date']),
-                    'member_id': mid, 'rule': rule,
-                    'item_year': item['year'], 'item_kind': item['kind'],
-                    'amount': fmt(pay),
-                })
-            if remaining > 0:
-                credits_prev[mid] = credits_prev.get(mid, 0) + remaining
-                allocations_out.append({
-                    'booking_id': bid,
-                    'date': bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date']),
-                    'member_id': mid, 'rule': rule,
-                    'item_year': year, 'item_kind': 'credit',
-                    'amount': fmt(remaining),
-                })
-            returned_bookings[bid] = [mid]
-
-    # Re-use credits again after bank lines (R-47)
-    for mid in sorted(credits_prev.keys()):
-        credit_amt = credits_prev[mid]
-        if credit_amt <= 0:
-            continue
-        oi_list = get_sorted_open_items(mid)
-        remaining = credit_amt
-        for key, item in oi_list:
-            if remaining <= 0:
-                break
-            pay = round2(min(remaining, item['amount_open']))
-            if pay <= 0:
-                continue
-            item['amount_open'] = round2(item['amount_open'] - pay)
-            remaining = round2(remaining - pay)
-            allocations_out.append({
-                'booking_id': '', 'date': f"{year}-01-01",
-                'member_id': mid, 'rule': 'R-47',
-                'item_year': item['year'], 'item_kind': item['kind'],
-                'amount': fmt(pay),
-            })
-        credits_prev[mid] = remaining if remaining > 0 else 0
-
-    # STEP 10: Events (R-70 to R-72)
+    # Process events BEFORE bank processing
     events_map = {}
     for e in events_raw:
         events_map[e['event_id']] = e
@@ -949,7 +635,345 @@ def main():
     event_participants.sort(key=lambda x: (x['event_id'], x.get('registered_at', ''), x['reg_id']))
     events_summary.sort(key=lambda x: x['event_id'])
 
-    # STEP 7: Bookkeeping (R-50, R-51)
+    # ========== STEP 5: Use previous credits (R-47) before bank ==========
+    credits_prev = {}
+    for c in credits_prev_raw:
+        credits_prev[c['member_id']] = float(c['amount'])
+
+
+    # R-47: Use previous credits before bank lines
+    for mid in sorted(credits_prev.keys()):
+        credit_amt = credits_prev[mid]
+        if credit_amt <= 0:\n            continue
+        oi_list = get_sorted_open_items(mid)
+        remaining = credit_amt
+        for key, item in oi_list:\n            if remaining <= 0:\n                break
+            pay = round2(min(remaining, item["amount_open"]))
+            if pay <= 0:\n                continue
+            item["amount_open"] = round2(item["amount_open"] - pay)
+            remaining = round2(remaining - pay)
+            allocations_out.append({
+                "booking_id": "", "date": f"{year}-01-01",
+                "member_id": mid, "rule": "R-47",
+                "item_year": item["year"], "item_kind": item["kind"],
+                "amount": fmt(pay),
+            })
+        credits_prev[mid] = remaining if remaining > 0 else 0
+    # ========== STEP 6: Process bank lines ==========
+    bank_lines = []
+    seen_bids = set()
+    for bl in bank_lines_raw:
+        bid = bl.get('booking_id', '')
+        if bid in seen_bids:
+            continue
+        seen_bids.add(bid)
+        bank_lines.append(bl)
+
+    for bl in camt_lines_raw:
+        bid = bl.get('booking_id', '')
+        if bid not in seen_bids:
+            seen_bids.add(bid)
+            bank_lines.append(bl)
+
+    bank_lines.sort(key=lambda bl: (bl['date'] or date.min, bl['booking_id'] or ''))
+
+    family_id_to_members = defaultdict(list)
+    for m in members_current:
+        fid = m.get('family_id', '')
+        if fid:
+            family_id_to_members[fid].append(m['member_id'])
+
+    def match_reference(reference, sender, sender_iban, members_list, family_map):
+        ref_norm = normalize_text(reference)
+
+        # R-40: Member number
+        member_ids_in_ref = extract_member_ids_in_reference(reference)
+        if len(member_ids_in_ref) == 1:
+            return (member_ids_in_ref[0], 'R-40')
+        elif len(member_ids_in_ref) > 1:
+            return (member_ids_in_ref, 'R-45')
+
+        # R-41: Family
+        family_words = ['familie', 'family', 'fam']
+        for word in family_words:
+            if word in ref_norm:
+                pattern = re.compile(r'\b' + re.escape(word) + r'\s+(\w+)', re.IGNORECASE)
+                m = pattern.search(reference)
+                if m:
+                    last_name_norm = normalize_text(m.group(1))
+                    matching_families = set()
+                    for m2 in members_list:
+                        fid2 = m2.get('family_id', '')
+                        if fid2:
+                            ln2_norm = normalize_text(m2.get('last_name', ''))
+                            if ln2_norm == last_name_norm:
+                                matching_families.add(fid2)
+                    if len(matching_families) == 1:
+                        fid = list(matching_families)[0]
+                        return (fid, 'R-41')
+                    elif len(matching_families) > 1 and sender:
+                        sender_norm = normalize_text(sender)
+                        for fid in matching_families:
+                            for m2 in members_list:
+                                if m2.get('family_id') == fid:
+                                    fname = normalize_text(m2.get('first_name', ''))
+                                    lname = normalize_text(m2.get('last_name', ''))
+                                    if fname and lname and (sender_norm == f"{fname} {lname}".strip()):
+                                        return (fid, 'R-41')
+
+        # Also check sender for family pattern
+        if sender:
+            sender_norm = normalize_text(sender)
+            for word in family_words:
+                if word in sender_norm:
+                    pattern = re.compile(r'\b' + re.escape(word) + r'\s+(\w+)', re.IGNORECASE)
+                    m = pattern.search(sender)
+                    if m:
+                        last_name_norm = normalize_text(m.group(1))
+                        matching_families = set()
+                        for m2 in members_list:
+                            fid2 = m2.get('family_id', '')
+                            if fid2:
+                                ln2_norm = normalize_text(m2.get('last_name', ''))
+                                if ln2_norm == last_name_norm:
+                                    matching_families.add(fid2)
+                        if len(matching_families) == 1:
+                            fid = list(matching_families)[0]
+                            return (fid, 'R-41')
+
+        # R-42: IBAN
+        if sender_iban:
+            for m in members_list:
+                if m.get('iban', '') and m['iban'].strip().upper() == sender_iban.strip().upper():
+                    return (m['member_id'], 'R-42')
+
+        # R-43: Name - Levenshtein distance at most 2 to a sequence of the same number of consecutive words
+        # Check both sender and reference
+        for text in [sender, reference]:
+            if not text:
+                continue
+            text_norm = normalize_text(text)
+            text_words = text_norm.split()
+            for m in members_list:
+                fname = normalize_text(m.get('first_name', ''))
+                lname = normalize_text(m.get('last_name', ''))
+                if fname and lname:
+                    n1 = f"{fname} {lname}".strip()
+                    n2 = f"{lname} {fname}".strip()
+                    for name_str in [n1, n2]:
+                        name_words = name_str.split()
+                        nw_len = len(name_words)
+                        if nw_len == 0 or nw_len > len(text_words):
+                            continue
+                        for i in range(len(text_words) - nw_len + 1):
+                            seq = ' '.join(text_words[i:i+nw_len])
+                            if levenshtein(name_str, seq) <= 2:
+                                return (m['member_id'], 'R-43')
+
+        return (None, 'no_match')
+
+    def sort_key_for_oi(item):
+        kind_order = {'fee': 0, 'event': 1, 'return_fee': 2, 'reminder_fee': 3}
+        return (item['year'], kind_order.get(item['kind'], 99), item['date'], item.get('event_id', ''))
+
+    items_by_member = defaultdict(list)
+    for key, item in open_items.items():
+        items_by_member[item['member_id']].append((key, item))
+    for mid in items_by_member:
+        items_by_member[mid].sort(key=lambda x: sort_key_for_oi(x[1]))
+
+    def get_sorted_open_items(mid):
+        return items_by_member.get(mid, [])
+
+    allocations_out = []
+    unmatched_out = []
+    returned_bookings = {}
+
+    def apply_payment(mid, amount, bid, rule, date_str, oi_list):
+        remaining = amount
+        allocs = []
+        for key, item in oi_list:
+            if remaining <= 0:
+                break
+            pay = round2(min(remaining, item['amount_open']))
+            if pay <= 0:
+                continue
+            item['amount_open'] = round2(item['amount_open'] - pay)
+            remaining = round2(remaining - pay)
+            alloc = {
+                'booking_id': bid,
+                'date': date_str,
+                'member_id': mid, 'rule': rule,
+                'item_year': item['year'], 'item_kind': item['kind'],
+                'amount': fmt(pay),
+            }
+            allocs.append(alloc)
+            allocations_out.append(alloc)
+        return allocs, remaining
+
+    def reverse_payment(orig_bid, return_bid, return_date):
+        allocs_to_reverse = [a for a in allocations_out if a['booking_id'] == orig_bid and a['rule'] in ('R-40', 'R-41', 'R-42', 'R-43', 'R-45')]
+        member_ids_reversed = set()
+        for alloc in allocs_to_reverse:
+            mid = alloc.get('member_id')
+            if mid:
+                member_ids_reversed.add(mid)
+                for key, item in list(open_items.items()):
+                    if item['member_id'] == mid and item['year'] == alloc['item_year'] and item['kind'] == alloc['item_kind']:
+                        pay = float(alloc['amount'])
+                        item['amount_open'] = round2(item['amount_open'] + pay)
+                        break
+        for alloc in list(allocations_out):
+            if alloc['booking_id'] == orig_bid and alloc['rule'] in ('R-40', 'R-41', 'R-42', 'R-43', 'R-45'):
+                allocations_out.remove(alloc)
+        if member_ids_reversed:
+            min_mid = min(member_ids_reversed)
+            add_item(min_mid, year, 'return_fee', return_date.isoformat(), return_fee_amount)
+            allocations_out.append({
+                'booking_id': return_bid,
+                'date': return_date.isoformat(),
+                'member_id': min_mid, 'rule': 'R-48',
+                'item_year': year, 'item_kind': 'return_fee',
+                'amount': fmt(return_fee_amount),
+            })
+        return member_ids_reversed
+
+    for bl in bank_lines:
+        bid = bl['booking_id']
+        amount = float(bl['amount'])
+
+        # Handle returns (negative or CAMT return)
+        if bl.get('is_return', False) or amount < 0:
+            ref = bl.get('reference', '')
+            return_match = re.search(r'RETURN\s+([A-Za-z0-9_]+)', ref, re.IGNORECASE)
+            if return_match:
+                orig_bid = return_match.group(1)
+                if orig_bid not in returned_bookings:
+                    unmatched_out.append({
+                        'booking_id': bid, 'date': bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date']),
+                        'amount': fmt(abs(amount)), 'sender': bl.get('sender', ''),
+                        'reference': ref, 'reason': 'unknown_return',
+                    })
+                    continue
+                member_ids_reversed = reverse_payment(orig_bid, bid, bl['date'])
+                returned_bookings[orig_bid] = member_ids_reversed
+            else:
+                if bid in returned_bookings:
+                    continue
+                matched_orig = None
+                for rb_bid in list(returned_bookings.keys()):
+                    if rb_bid and rb_bid in ref:
+                        matched_orig = rb_bid
+                        break
+                if matched_orig:
+                    member_ids_reversed = reverse_payment(matched_orig, bid, bl['date'])
+                else:
+                    unmatched_out.append({
+                        'booking_id': bid, 'date': bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date']),
+                        'amount': fmt(abs(amount)), 'sender': bl.get('sender', ''),
+                        'reference': ref, 'reason': 'unknown_return',
+                    })
+            continue
+
+        date_str = bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date'])
+        result = match_reference(bl.get('reference', ''), bl.get('sender', ''), bl.get('sender_iban', ''), members_current, family_id_to_members)
+        matched, rule = result
+
+        if matched is None:
+            unmatched_out.append({
+                'booking_id': bid,
+                'date': date_str,
+                'amount': fmt(amount), 'sender': bl.get('sender', ''),
+                'reference': bl.get('reference', ''), 'reason': rule,
+            })
+            continue
+
+        if rule == 'R-45':
+            member_ids_list = matched
+            remaining = amount
+            for idx, mid in enumerate(member_ids_list):
+                oi_list = get_sorted_open_items(mid)
+                allocs, remaining = apply_payment(mid, remaining, bid, rule, date_str, oi_list)
+                if remaining <= 0:
+                    break
+            if remaining > 0 and member_ids_list:
+                last_mid = member_ids_list[-1]
+                credits_prev[last_mid] = credits_prev.get(last_mid, 0) + remaining
+                allocations_out.append({
+                    'booking_id': bid,
+                    'date': date_str,
+                    'member_id': last_mid, 'rule': 'R-45',
+                    'item_year': year, 'item_kind': 'credit',
+                    'amount': fmt(remaining),
+                })
+            returned_bookings[bid] = member_ids_list
+        elif rule == 'R-41':
+            fid = matched
+            if fid not in family_id_to_members:
+                unmatched_out.append({
+                    'booking_id': bid,
+                    'date': date_str,
+                    'amount': fmt(amount), 'sender': bl.get('sender', ''),
+                    'reference': bl.get('reference', ''), 'reason': 'no_match',
+                })
+                continue
+            family_mids = sorted(family_id_to_members[fid])
+            remaining = amount
+            for mid in family_mids:
+                oi_list = get_sorted_open_items(mid)
+                allocs, remaining = apply_payment(mid, remaining, bid, rule, date_str, oi_list)
+                if remaining <= 0:
+                    break
+            if remaining > 0:
+                first_mid = family_mids[0]
+                credits_prev[first_mid] = credits_prev.get(first_mid, 0) + remaining
+                allocations_out.append({
+                    'booking_id': bid,
+                    'date': date_str,
+                    'member_id': first_mid, 'rule': 'R-41',
+                    'item_year': year, 'item_kind': 'credit',
+                    'amount': fmt(remaining),
+                })
+            returned_bookings[bid] = family_mids
+        else:
+            mid = matched
+            oi_list = get_sorted_open_items(mid)
+            allocs, remaining = apply_payment(mid, amount, bid, rule, date_str, oi_list)
+            if remaining > 0:
+                credits_prev[mid] = credits_prev.get(mid, 0) + remaining
+                allocations_out.append({
+                    'booking_id': bid,
+                    'date': date_str,
+                    'member_id': mid, 'rule': rule,
+                    'item_year': year, 'item_kind': 'credit',
+                    'amount': fmt(remaining),
+                })
+            returned_bookings[bid] = [mid]
+
+    # ========== STEP 7: Use credits again (R-47) after bank lines ==========
+    for mid in sorted(credits_prev.keys()):
+        credit_amt = credits_prev[mid]
+        if credit_amt <= 0:
+            continue
+        oi_list = get_sorted_open_items(mid)
+        remaining = credit_amt
+        for key, item in oi_list:
+            if remaining <= 0:
+                break
+            pay = round2(min(remaining, item['amount_open']))
+            if pay <= 0:
+                continue
+            item['amount_open'] = round2(item['amount_open'] - pay)
+            remaining = round2(remaining - pay)
+            allocations_out.append({
+                'booking_id': '', 'date': f"{year}-01-01",
+                'member_id': mid, 'rule': 'R-47',
+                'item_year': item['year'], 'item_kind': item['kind'],
+                'amount': fmt(pay),
+            })
+        credits_prev[mid] = remaining if remaining > 0 else 0
+
+    # ========== STEP 8: Bookkeeping (R-50, R-51) ==========
     journal_entries = []
     entry_id = 0
 
@@ -1073,7 +1097,7 @@ def main():
     for i, je in enumerate(journal_entries):
         je['entry_id'] = i + 1
 
-    # STEP 8: Reminders (R-60 to R-63)
+    # ========== STEP 9: Reminders (R-60 to R-63) ==========
     reminder_blocks_set = set()
     for rb in reminder_blocks_raw:
         reminder_blocks_set.add(rb['member_id'])
@@ -1099,12 +1123,12 @@ def main():
         if has_active_mandate:
             continue
 
-        open_items_for_member = get_sorted_open_items(mid)
-        open_amount = sum(item['amount_open'] for _, item in open_items_for_member)
+        oi_list = get_sorted_open_items(mid)
+        open_amount = sum(item['amount_open'] for _, item in oi_list)
         if open_amount < 5.00:
             continue
 
-        year_fee_items = [(k, i) for k, i in open_items_for_member
+        year_fee_items = [(k, i) for k, i in oi_list
                          if i['year'] == year and i['kind'] == 'fee' and i['amount_open'] > 0]
         if not year_fee_items:
             continue
@@ -1152,7 +1176,7 @@ def main():
         city = m.get('city', '')
 
         open_items_text = ""
-        for key, item in open_items_for_member:
+        for key, item in oi_list:
             if item['amount_open'] > 0:
                 open_items_text += f"  {item['year']} {item['kind']} {fmt(item['amount_open'])}\n"
 
@@ -1177,7 +1201,7 @@ def main():
         letter_text += "SC Example, treasurer\n"
         write_text_file(os.path.join(letters_dir, f"{mid}.txt"), letter_text)
 
-    # STEP 9: Direct debit (R-80 to R-82)
+    # ========== STEP 10: Direct debit (R-80 to R-82) ==========
     active_mandates = {}
     for mand in mandates_raw:
         mid = mand['member_id']
@@ -1297,7 +1321,7 @@ def main():
         xml_lines.append('</Document>')
         write_text_file(os.path.join(output_dir, 'pain008.xml'), '\n'.join(xml_lines) + '\n')
 
-    # STEP 10: Privacy (R-90, R-91)
+    # ========== STEP 11: Privacy (R-90, R-91) ==========
     privacy_log = []
     privacy_dir = os.path.join(output_dir, 'privacy')
     privacy_requests_sorted = sorted(privacy_requests_raw, key=lambda r: (r.get('date', ''), r.get('request_id', '')))
@@ -1357,7 +1381,7 @@ def main():
             else:
                 privacy_log.append({'request_id': req_id, 'date': pr['date'], 'member_id': mid, 'type': req_type, 'result': 'refused_member_active'})
 
-    # Write all output files
+    # ========== Write all output files ==========
     members_current_fields = ['member_id', 'first_name', 'last_name', 'birth_date', 'street', 'zip', 'city',
                               'email', 'iban', 'family_id', 'status', 'joined', 'left']
     members_current_rows = []
@@ -1484,7 +1508,7 @@ def main():
     write_csv_file(os.path.join(output_dir, 'events_summary.csv'), events_summary,
                    ['event_id', 'name', 'date', 'capacity', 'places_taken', 'waitlist', 'income_members', 'income_guests'])
 
-    members_by_class = {'adult': 0, 'youth': 0, 'student': 0, 'pensioner': 0, 'honorary': 0}
+    members_by_class = {'adult': 0, 'youth': 0, 'student': 0, 'pensioner': 0, 'honorary': 0, 'passive': 0}
     members_total = 0
     joined_in_year = 0
     left_in_year = 0
