@@ -5,20 +5,19 @@ Implements:
 """
 from __future__ import annotations
 
+from collections import defaultdict
+from decimal import Decimal, ROUND_HALF_UP
+
 from club_admin.models import (
-    Allocation,
-    BankLine,
-    Collection,
-    Config,
-    Credit,
-    Expense,
-    EventParticipant,
-    JournalEntry,
-    OpenItem,
-    OpeningBalance,
-    Reminder,
-    TrialBalance,
+    Allocation, BankLine, Collection, Config, Credit,
+    Expense, EventParticipant, JournalEntry, OpenItem,
+    OpeningBalance, Reminder, TrialBalance,
 )
+
+
+def round_amount(val: float) -> float:
+    """Round to 2 decimals using half-up rounding."""
+    return float(Decimal(str(val)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
 def create_bookkeeping(
@@ -35,4 +34,145 @@ def create_bookkeeping(
     returns: list[BankLine],
 ) -> tuple[list[JournalEntry], list[TrialBalance], dict]:
     """Create bookkeeping journal, trial balance, and closing."""
-    raise NotImplementedError("T11")
+    year = config.year
+    today = config.today
+    creditor = config.creditor
+
+    journal_entries: list[JournalEntry] = []
+    entry_id = 0
+
+    def add_entry(date, debit, credit, amount, text):
+        nonlocal entry_id
+        entry_id += 1
+        journal_entries.append(JournalEntry(
+            entry_id=entry_id,
+            date=date,
+            debit=debit,
+            credit=credit,
+            amount=round_amount(amount),
+            text=text,
+        ))
+
+    # 1. Opening balance entries
+    for ob in opening_balances:
+        balance = ob.balance
+        account = ob.account
+        if balance > 0:
+            add_entry(f"{year}-01-01", account, "9100", balance, "Opening balance")
+        elif balance < 0:
+            add_entry(f"{year}-01-01", "9100", account, abs(balance), "Opening balance")
+
+    # 2. Year fee items -> 1100 / 3000
+    for item in open_items:
+        if item.kind == "fee" and item.year == year:
+            if item.amount_original > 0:
+                add_entry(item.date, "1100", "3000", item.amount_original, f"Fee {item.year} {item.member_id}")
+
+    # 3. Reminder or return fee -> 1100 / 3100
+    for rem in reminders:
+        if rem.fee > 0:
+            add_entry(today[:10], "1100", "3100", rem.fee, f"Reminder fee {rem.member_id}")
+
+    # 4. Event fee (member) -> 1100 / 3200
+    for p in participants:
+        if p.status in ("place", "cancelled_late") and p.fee > 0 and p.member_id:
+            add_entry(p.event_date, "1100", "3200", p.fee, f"Event {p.event_id} {p.member_id}")
+
+    # 5. Part of a payment that paid items -> 1020 / 1100
+    for alloc in allocations:
+        if alloc.amount > 0:
+            add_entry(alloc.date, "1020", "1100", alloc.amount, f"Payment {alloc.booking_id}")
+
+    # 6. Part of a payment that became credit -> 1020 / 2000
+    # Credits used (R-47)
+    for credit in credits_used:
+        if credit.amount > 0:
+            add_entry(today[:10], "2000", "1100", credit.amount, f"Credit used {credit.member_id}")
+
+    # 7. Credit used (R-47) - already handled above
+
+    # 8. Unmatched receipt -> 1020 / 2100
+    for line in unmatched_lines:
+        if line.amount > 0:
+            add_entry(line.date, "1020", "2100", line.amount, f"Unassigned {line.booking_id}")
+
+    # 9. Returns: reverse of entries 5, 6 or 8
+    for ret in returns:
+        if ret.is_return and ret.amount < 0:
+            # Find the original payment
+            orig_amount = abs(ret.amount)
+            add_entry(ret.date, "1100", "1020", orig_amount, f"Return {ret.booking_id}")
+
+    # 10. Expense -> expense account / 1000 or 1020
+    for exp in expenses:
+        paid_from = exp.paid_from
+        credit_account = "1000" if paid_from == "cash" else "1020"
+        add_entry(exp.date, exp.account, credit_account, exp.amount, f"Receipt {exp.receipt_id} {exp.text}")
+
+    # 11. Guest event fee (paid in cash) -> 1000 / 3200
+    for p in participants:
+        if p.status in ("place", "cancelled_late") and p.fee > 0 and not p.member_id:
+            add_entry(p.event_date, "1000", "3200", p.fee, f"Event {p.event_id} guest {p.reg_id}")
+
+    # Sort journal entries by date, then entry_id (which is already in order)
+    journal_entries.sort(key=lambda e: (e.date, e.entry_id))
+
+    # Re-number entry_id after sorting
+    for i, e in enumerate(journal_entries, 1):
+        e.entry_id = i
+
+    # Build trial balance
+    account_debit: dict[str, float] = defaultdict(float)
+    account_credit: dict[str, float] = defaultdict(float)
+
+    for e in journal_entries:
+        account_debit[e.debit] += e.amount
+        account_credit[e.credit] += e.amount
+
+    trial_balance: list[TrialBalance] = []
+    for account in sorted(set(list(account_debit.keys()) + list(account_credit.keys()))):
+        debit = round_amount(account_debit.get(account, 0))
+        credit = round_amount(account_credit.get(account, 0))
+        balance = round_amount(debit - credit)
+        trial_balance.append(TrialBalance(
+            account=account,
+            debit=debit,
+            credit=credit,
+            balance=balance,
+        ))
+
+    # Build closing.json
+    # income = credit - debit of accounts 3000-3999
+    income = 0.0
+    for account in account_credit:
+        if account.startswith("3"):
+            income += account_credit[account]
+    for account in account_debit:
+        if account.startswith("3"):
+            income -= account_debit[account]
+
+    # expenses = debit - credit of accounts 4000-4999
+    expenses_total = 0.0
+    for account in account_debit:
+        if account.startswith("4"):
+            expenses_total += account_debit[account]
+    for account in account_credit:
+        if account.startswith("4"):
+            expenses_total -= account_credit[account]
+
+    result = round_amount(income - expenses_total)
+
+    balances = {}
+    for tb in trial_balance:
+        if tb.account in ("1000", "1020", "1100", "2000", "2100"):
+            balances[tb.account] = round_amount(tb.balance)
+
+    closing = {
+        "year": year,
+        "income": round_amount(income),
+        "expenses": round_amount(expenses_total),
+        "result": result,
+        "balances": balances,
+    }
+
+    return journal_entries, trial_balance, closing

@@ -5,7 +5,15 @@ Implements:
 """
 from __future__ import annotations
 
+from collections import defaultdict
+from decimal import Decimal, ROUND_HALF_UP
+
 from club_admin.models import Credit, Event, EventParticipant, Fee, OpenItem, OpenItemPrev
+
+
+def round_amount(val: float) -> float:
+    """Round to 2 decimals using half-up rounding."""
+    return float(Decimal(str(val)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
 def compute_open_items(
@@ -17,4 +25,88 @@ def compute_open_items(
     year: int,
 ) -> tuple[list[OpenItem], list[Credit]]:
     """Create open items and apply previous credits."""
-    raise NotImplementedError("T07")
+    all_items: list[dict] = []
+    
+    for item in open_items_prev:
+        all_items.append({
+            'member_id': item.member_id,
+            'year': item.year,
+            'kind': item.kind,
+            'date': f"{item.year}-01-01",
+            'amount_original': item.amount,
+            'amount_open': item.amount,
+            'event_id': '',
+        })
+    
+    for fee in fees:
+        if fee.fee > 0:
+            all_items.append({
+                'member_id': fee.member_id,
+                'year': year,
+                'kind': 'fee',
+                'date': f"{year}-01-01",
+                'amount_original': fee.fee,
+                'amount_open': fee.fee,
+                'event_id': '',
+            })
+    
+    for p in participants:
+        if p.status in ('place', 'cancelled_late') and p.fee > 0 and p.member_id:
+            all_items.append({
+                'member_id': p.member_id,
+                'year': year,
+                'kind': 'event',
+                'date': p.event_date[:10] if len(p.event_date) >= 10 else p.event_date,
+                'amount_original': p.fee,
+                'amount_open': p.fee,
+                'event_id': p.event_id,
+            })
+    
+    kind_order = {'fee': 0, 'event': 1, 'return_fee': 2, 'reminder_fee': 3}
+    
+    def sort_key(item):
+        return (
+            item['year'],
+            kind_order.get(item['kind'], 99),
+            item['date'],
+            item.get('event_id', ''),
+            item['member_id'],
+        )
+    
+    all_items.sort(key=sort_key)
+    
+    credit_by_member: dict[str, float] = defaultdict(float)
+    for c in credits_prev:
+        if hasattr(c, 'member_id'):
+            credit_by_member[c.member_id] += c.amount
+        elif isinstance(c, dict) and 'member_id' in c:
+            credit_by_member[c['member_id']] += c.get('amount', 0)
+    
+    for item in all_items:
+        member_id = item['member_id']
+        if member_id in credit_by_member and credit_by_member[member_id] > 0 and item['amount_open'] > 0:
+            credit_amount = min(credit_by_member[member_id], item['amount_open'])
+            item['amount_open'] = round_amount(item['amount_open'] - credit_amount)
+            credit_by_member[member_id] = round_amount(credit_by_member[member_id] - credit_amount)
+    
+    open_items: list[OpenItem] = []
+    for item in all_items:
+        if item['amount_open'] > 0:
+            open_items.append(OpenItem(
+                member_id=item['member_id'],
+                year=item['year'],
+                kind=item['kind'],
+                date=item['date'],
+                amount_original=item['amount_original'],
+                amount_open=item['amount_open'],
+            ))
+    
+    remaining_credits: list[Credit] = []
+    for member_id, credit_amount in credit_by_member.items():
+        if credit_amount > 0:
+            remaining_credits.append(Credit(
+                member_id=member_id,
+                amount=round_amount(credit_amount),
+            ))
+    
+    return open_items, remaining_credits

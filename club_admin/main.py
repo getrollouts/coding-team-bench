@@ -105,6 +105,12 @@ def fmt_float(val) -> str:
     return str(float(val))
 
 
+def round_amount(val: float) -> float:
+    """Round to 2 decimals using half-up rounding."""
+    from decimal import Decimal, ROUND_HALF_UP
+    return float(Decimal(str(val)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
 def write_member_csv(path: str, members: list[Member]) -> None:
     """Write members_current.csv."""
     columns = ["member_id", "first_name", "last_name", "birth_date", "street",
@@ -177,20 +183,17 @@ def write_open_items(path: str, items: list[OpenItem]) -> None:
 
 def write_allocations(path: str, allocs: list[Allocation]) -> None:
     """Write allocations.csv."""
-    columns = ["booking_id", "date", "member_id", "amount", "item_member_id",
-               "item_year", "item_kind", "item_date", "item_amount_original"]
+    columns = ["booking_id", "date", "member_id", "rule", "item_year", "item_kind", "amount"]
     data = []
     for a in allocs:
         data.append([
             a.booking_id,
             fmt_date(a.date),
             a.member_id,
-            fmt_amount(a.amount),
-            a.item_member_id,
-            fmt_int(a.item_year),
+            a.rule,
+            str(int(a.item_year)),
             a.item_kind,
-            fmt_date(a.item_date),
-            fmt_amount(a.item_amount_original),
+            fmt_amount(a.amount),
         ])
     df = pd.DataFrame(data, columns=columns)
     write_csv_file(path, df)
@@ -339,7 +342,7 @@ def write_privacy_log(path: str, log: list[PrivacyLogEntry]) -> None:
 
 def write_unmatched(path: str, unmatched: list[BankLine]) -> None:
     """Write unmatched.csv."""
-    columns = ["booking_id", "date", "amount", "sender", "sender_iban", "reference"]
+    columns = ["booking_id", "date", "amount", "sender", "reference", "reason"]
     data = []
     for u in unmatched:
         data.append([
@@ -347,8 +350,8 @@ def write_unmatched(path: str, unmatched: list[BankLine]) -> None:
             fmt_date(u.date),
             fmt_amount(u.amount),
             u.sender,
-            u.sender_iban,
             u.reference,
+            u.reason if hasattr(u, 'reason') else "no_match",
         ])
     df = pd.DataFrame(data, columns=columns)
     write_csv_file(path, df)
@@ -538,9 +541,35 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         allocations, unmatched = process_payments(
             all_bank_lines, processed["open_items"], processed["members"], config
         )
-        processed["allocations"] = allocations
+        # Apply R-47 credits to remaining open items
+        from club_admin.models import Allocation as AllocModel
+        credit_allocations = []
+        remaining_credits = processed.get("credits", [])
+        for credit in remaining_credits:
+            if credit.amount <= 0:
+                continue
+            # Find open items for this member and apply credit
+            remaining_credit = credit.amount
+            for item in processed["open_items"]:
+                if item.member_id != credit.member_id or item.amount_open <= 0:
+                    continue
+                if remaining_credit <= 0:
+                    break
+                alloc_amount = min(remaining_credit, item.amount_open)
+                credit_allocations.append(AllocModel(
+                    booking_id="",
+                    date=config.today[:10],
+                    member_id=credit.member_id,
+                    rule="R-47",
+                    item_year=item.year,
+                    item_kind=item.kind,
+                    amount=alloc_amount,
+                ))
+                item.amount_open = round_amount(item.amount_open - alloc_amount)
+                remaining_credit = round_amount(remaining_credit - alloc_amount)
+        processed["allocations"] = allocations + credit_allocations
+        write_allocations(os.path.join(output_dir, "allocations.csv"), processed["allocations"])
         processed["unmatched"] = unmatched
-        write_allocations(os.path.join(output_dir, "allocations.csv"), allocations)
         write_unmatched(os.path.join(output_dir, "unmatched.csv"), unmatched)
         print("Step 6 (payments): OK")
     except NotImplementedError:
@@ -693,7 +722,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
 
 
 
-def generate_letter_text(member_id: str, reminder: Reminder, members: list[Member], config: dict) -> str:
+def generate_letter_text(member_id: str, reminder: Reminder, members: list[Member], config) -> str:
     """Generate a reminder letter text."""
     member = None
     for m in members:
@@ -739,7 +768,7 @@ def generate_letter_text(member_id: str, reminder: Reminder, members: list[Membe
         lines.append("This is our final notice. Please pay within 10 days.")
 
     lines.append("")
-    lines.append(f"{config['creditor']['name']}, treasurer")
+    lines.append(f"{config.creditor['name']}, treasurer")
     lines.append("")
 
     return "\n".join(lines)

@@ -208,12 +208,10 @@ class Allocation:
     booking_id: str
     date: str
     member_id: str
-    amount: float
-    item_member_id: str
+    rule: str
     item_year: int
     item_kind: str
-    item_date: str
-    item_amount_original: float
+    amount: float
 
 
 @dataclass

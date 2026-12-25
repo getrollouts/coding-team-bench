@@ -5,12 +5,20 @@ Implements:
 """
 from __future__ import annotations
 
+from collections import defaultdict
+from decimal import Decimal, ROUND_HALF_UP
+
 from club_admin.models import Mandate, Member, OpenItem, Reminder, ReminderBlock, ReminderPrev
+
+
+def round_amount(val: float) -> float:
+    """Round to 2 decimals using half-up rounding."""
+    return float(Decimal(str(val)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
 def send_reminders(
     open_items: list[OpenItem],
-    config: dict,
+    config: Config,
     reminders_prev: list[ReminderPrev],
     reminder_blocks: list[ReminderBlock],
     mandates: list[Mandate],
@@ -18,4 +26,113 @@ def send_reminders(
     year: int,
 ) -> tuple[list[Reminder], list[OpenItem]]:
     """Send reminder letters."""
-    raise NotImplementedError("T09")
+    today = config.today
+    due_date = config.due_date
+    reminder_fees = config.reminder_fees
+
+    # Build member lookup
+    member_lookup = {m.member_id: m for m in members}
+
+    # Build open items by member - only for the current year
+    items_by_member: dict[str, list[OpenItem]] = defaultdict(list)
+    for item in open_items:
+        if item.year == year:
+            items_by_member[item.member_id].append(item)
+
+    # Build previous reminder levels by member
+    prev_levels: dict[str, int] = defaultdict(int)
+    for rp in reminders_prev:
+        if rp.year == year:
+            prev_levels[rp.member_id] = max(prev_levels[rp.member_id], rp.level)
+
+    # Build blocked members
+    blocked_members = {rb.member_id for rb in reminder_blocks}
+
+    # Build active mandates
+    active_mandate_members: set[str] = set()
+    for m in mandates:
+        if m.status == "active" and m.signed <= today:
+            active_mandate_members.add(m.member_id)
+
+    reminders: list[Reminder] = []
+    new_items: list[OpenItem] = []
+
+    for member_id in sorted(items_by_member.keys()):
+        if member_id in blocked_members:
+            continue
+        if member_id in active_mandate_members:
+            continue
+
+        member_items = items_by_member[member_id]
+
+        # Calculate total open amount (before reminder fees)
+        total_open = sum(item.amount_open for item in member_items if item.amount_open > 0)
+
+        if total_open < 5.00:
+            continue
+
+        # Calculate overdue days
+        member = member_lookup.get(member_id)
+        if member:
+            joined = member.joined
+            if joined and joined > due_date:
+                join_plus_30 = joined[:10] if len(joined) >= 10 else joined
+                # Calculate days from (join date + 30) to today
+                from datetime import date
+                try:
+                    join_dt = date.fromisoformat(join_plus_30)
+                    today_dt = date.fromisoformat(today[:10] if len(today) >= 10 else today)
+                    overdue_days = (today_dt - join_dt).days + 30
+                except:
+                    overdue_days = 0
+            else:
+                from datetime import date
+                try:
+                    due_dt = date.fromisoformat(due_date[:10] if len(due_date) >= 10 else due_date)
+                    today_dt = date.fromisoformat(today[:10] if len(today) >= 10 else today)
+                    overdue_days = (today_dt - due_dt).days
+                except:
+                    overdue_days = 0
+        else:
+            overdue_days = 0
+
+        # Determine level
+        if overdue_days > 74:
+            level = 3
+        elif overdue_days > 44:
+            level = 2
+        elif overdue_days > 14:
+            level = 1
+        else:
+            continue
+
+        # Level can be at most one higher than previous
+        prev_level = prev_levels.get(member_id, 0)
+        if level > prev_level + 1:
+            level = prev_level + 1
+
+        # Only send if level is higher than previous
+        if level <= prev_level:
+            continue
+
+        fee = float(reminder_fees.get(str(level), 0))
+
+        reminders.append(Reminder(
+            member_id=member_id,
+            year=year,
+            level=level,
+            open_amount=round_amount(total_open),
+            fee=fee,
+        ))
+
+        if fee > 0:
+            new_items.append(OpenItem(
+                member_id=member_id,
+                year=year,
+                kind="reminder_fee",
+                date=today[:10] if len(today) >= 10 else today,
+                amount_original=fee,
+                amount_open=fee,
+            ))
+
+    return reminders, new_items
