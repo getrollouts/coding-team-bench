@@ -114,3 +114,118 @@ Each step in the main flow is wrapped in try/except so that:
 | T12 | report.py | Reports | F-70 |
 | T13 | privacy.py | Privacy requests | F-80, privacy/ |
 | T14 | serve.py | HTTP interface | HTTP |
+
+## Function Signatures
+
+```python
+def apply_member_changes(
+    members: list[Member],
+    changes: list[MemberChange],
+    today: str,
+) -> tuple[list[Member], list[RejectedChange], list[AuditEntry]]:
+    """Section 3: Apply member changes, produce members_current, rejected_changes, audit."""
+
+def detect_duplicates(
+    members: list[Member],
+) -> list[Duplicate]:
+    """Section 3: Detect duplicate members."""
+
+def compute_fees(
+    members: list[Member],
+    config: Config,
+    discounts: list[Discount],
+    changes: list[MemberChange],
+) -> list[Fee]:
+    """Section 4: Compute annual fees. Changes are needed for date-based status determination."""
+
+def compute_open_items(
+    fees: list[Fee],
+    open_items_prev: list[OpenItemPrev],
+    credits_prev: list[CreditPrev],
+    events: list[Event],
+    participants: list[EventParticipant],
+    year: int,
+) -> tuple[list[OpenItem], list[Credit]]:
+    """Section 5: Create open items and apply previous credits."""
+
+def process_payments(
+    bank_lines: list[BankLine],
+    open_items: list[OpenItem],
+    members: list[Member],
+    config: Config,
+) -> tuple[list[Allocation], list[BankLine]]:
+    """Section 6: Match bank payments to open items."""
+
+def send_reminders(
+    open_items: list[OpenItem],
+    config: Config,
+    reminders_prev: list[ReminderPrev],
+    reminder_blocks: list[ReminderBlock],
+    mandates: list[Mandate],
+    members: list[Member],
+    year: int,
+) -> tuple[list[Reminder], list[OpenItem]]:
+    """Section 8: Send reminder letters."""
+
+def process_events(
+    events: list[Event],
+    registrations: list[Registration],
+    today: str,
+) -> tuple[list[EventParticipant], list[EventSummary]]:
+    """Section 10: Process event registrations."""
+
+def collect_direct_debit(
+    mandates: list[Mandate],
+    collections_prev: list[CollectionPrev],
+    owed: dict[str, float],
+    returned_members: set[str],
+    config: Config,
+    members: list[Member],
+) -> tuple[list[Collection], str]:
+    """Section 9: Process direct debit collections."""
+
+def create_bookkeeping(
+    config: Config,
+    open_items: list[OpenItem],
+    allocations: list[Allocation],
+    reminders: list[Reminder],
+    expenses: list[Expense],
+    opening_balances: list[OpeningBalance],
+    participants: list[EventParticipant],
+    unmatched_lines: list[BankLine],
+    credits_used: list[Credit],
+    collections: list[Collection],
+    returns: list[BankLine],
+) -> tuple[list[JournalEntry], list[TrialBalance], dict]:
+    """Section 7: Create bookkeeping journal, trial balance, closing."""
+
+def create_report(
+    config: Config,
+    members: list[Member],
+    fees: list[Fee],
+    allocations: list[Allocation],
+    open_items: list[OpenItem],
+    journal: list[JournalEntry],
+) -> dict:
+    """Section 11: Create report.json."""
+
+def handle_privacy_requests(
+    requests: list[PrivacyRequest],
+    members: list[Member],
+    audit: list[AuditEntry],
+    fees: list[Fee],
+    allocations: list[Allocation],
+    open_items: list[OpenItem],
+    credits: list[Credit],
+    reminders: list[Reminder],
+    participants: list[EventParticipant],
+) -> tuple[list[PrivacyLogEntry], list[Member]]:
+    """Section 12: Handle privacy requests (access and deletion)."""
+
+def serve_http(
+    input_dir: str,
+    port: int,
+    processed_data: dict,
+) -> None:
+    """Section 13: HTTP interface."""
+```

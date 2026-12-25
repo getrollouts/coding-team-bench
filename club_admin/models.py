@@ -348,6 +348,7 @@ def compute_fees(
     members: list[Member],
     config: Config,
     discounts: list[Discount],
+    changes: list[MemberChange],
 ) -> list[Fee]:
     """Section 4: Compute annual fees."""
     raise NotImplementedError("T05")
