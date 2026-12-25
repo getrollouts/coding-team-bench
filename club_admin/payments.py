@@ -399,4 +399,18 @@ def process_payments(
         # R-44: Unmatched
         unmatched.append(line)
 
-    return allocations, unmatched, donations
+    # R-48: Filter out donations that were returned
+    # returns_info maps return_booking_id -> {orig_booking_id, ...}
+    # We need to find which original booking_ids were returned
+    returned_orig_ids = set()
+    for info in returns_info.values():
+        if 'orig_booking_id' in info:
+            returned_orig_ids.add(info['orig_booking_id'])
+    
+    # Keep original donations (including returned ones) for bookkeeping
+    all_donations = list(donations)
+    
+    # Filter out returned donations for donations.csv output
+    donations = [d for d in donations if d.booking_id not in returned_orig_ids]
+    
+    return allocations, unmatched, donations, all_donations

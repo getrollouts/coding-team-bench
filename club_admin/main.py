@@ -567,12 +567,13 @@ def run_batch(input_dir: str, output_dir: str) -> None:
     all_bank_lines = bank_csv_lines + bank_camt_lines
     try:
         from club_admin.payments import process_payments
-        allocations, unmatched, donations_list = process_payments(
+        allocations, unmatched, donations_list, all_donations_list = process_payments(
             all_bank_lines, processed["open_items"], processed["members"], config
         )
-        # Write donations.csv (F-25)
+        # Write donations.csv (F-25) - donations_list is filtered (returned donations removed)
         write_donations(os.path.join(output_dir, "donations.csv"), donations_list)
-        processed["donations"] = donations_list
+        # Store ALL donations (including returned ones) for bookkeeping
+        processed["donations"] = all_donations_list
         
         # Add R-47 allocations from compute_open_items (credits used before bank lines)
         from club_admin.models import Allocation as AllocModel
@@ -698,7 +699,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
             processed["reminders"], expenses, opening_balances,
             processed["event_participants"], processed["unmatched"],
             processed["credits"], processed["collections"],
-            [b for b in all_bank_lines if b.is_return],
+            [b for b in all_bank_lines if b.is_return or b.amount < 0],
             processed.get("donations", [])
         )
         processed["journal"] = journal
