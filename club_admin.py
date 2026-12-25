@@ -1183,9 +1183,18 @@ def process_events(events, registrations, members, year, today):
                 'guest_name': guest_name, 'status': status,
                 'fee': round2(price)
             })
-        event_participants.sort(key=lambda x: (x['event_id'],
-            next((r.get('registered_at', '') for r in regs if r['reg_id'] == x['reg_id']), ''),
-            x['reg_id']))
+        # Sort by event_id, then registered_at, then reg_id
+        # registered_at is a timestamp string like '2026-06-22T14:10:46'
+        reg_registered_at = {}
+        for r in regs:
+            reg_registered_at[r['reg_id']] = r.get('registered_at', '')
+        # Sort only the current event's participants
+        # Find the index where this event's participants start
+        start_idx = len(event_participants) - len(reg_registered_at)
+        event_participants[start_idx:] = sorted(
+            event_participants[start_idx:],
+            key=lambda x: (reg_registered_at.get(x['reg_id'], ''), x['reg_id'])
+        )
         events_summary.append({
             'event_id': eid, 'name': ev.get('name', ''),
             'date': ev.get('date', ''), 'capacity': capacity,
@@ -1219,8 +1228,16 @@ def process_bookkeeping(config, open_items, expenses, opening_balances,
             add_entry(item['date'], 3, 'Reminder fee {}'.format(item['member_id']), '1100', '3100', item['amount'])
     for item in event_items:
         if item['kind'] == 'event':
-            add_entry(item['date'], 4, 'Event {} {}'.format(item.get('event_id', ''), item['member_id']),
-                     '1100', '3200', item['amount'])
+            mid = item.get('member_id', '')
+            if mid:
+                # Member event: debit 1100, credit 3200
+                add_entry(item['date'], 4, 'Event {} {}'.format(item.get('event_id', ''), mid),
+                         '1100', '3200', item['amount'])
+            else:
+                # Guest event: debit 1000, credit 3200 (group 11)
+                reg_id = item.get('reg_id', '')
+                add_entry(item['date'], 11, 'Event {} guest {}'.format(item.get('event_id', ''), reg_id),
+                         '1000', '3200', item['amount'])
     # Aggregate payments by booking_id to create one journal entry per payment
     payment_totals = {}
     payment_dates = {}
@@ -1248,14 +1265,16 @@ def process_bookkeeping(config, open_items, expenses, opening_balances,
         add_entry(parse_date(exp['date']), 9, 'Receipt {} {}'.format(exp['receipt_id'], exp.get('text', '')), acct, credit_acct, amt)
     journal_entries.sort(key=lambda x: (x[0], x[1], x[3]))
     journal_rows = []
-    for i, (d, group_num, num, text, debit, credit, amount) in enumerate(journal_entries):
+    entry_id = 1
+    for d, group_num, num, text, debit, credit, amount in journal_entries:
         if amount > 0:
             journal_rows.append({
-                'entry_id': i + 1,
+                'entry_id': entry_id,
                 'date': d.isoformat() if isinstance(d, date) else str(d),
                 'debit': debit, 'credit': credit,
                 'amount': fmt(amount), 'text': text
             })
+            entry_id += 1
     acct_totals = defaultdict(lambda: {'debit': 0.0, 'credit': 0.0})
     for row in journal_rows:
         acct_totals[row['debit']]['debit'] += float(row['amount'])
@@ -1285,7 +1304,7 @@ def process_bookkeeping(config, open_items, expenses, opening_balances,
     }
     return journal_rows, trial_balance, closing, acct_totals
 
-def generate_report(members, fees, open_items, acct_totals, config, year, today, donations):
+def generate_report(members, fees, open_items, acct_totals, config, year, today, donations, status_history=None):
     active_members = []
     for mid, m in members.items():
         jo = parse_date(m.get('joined', ''))
@@ -1295,7 +1314,7 @@ def generate_report(members, fees, open_items, acct_totals, config, year, today,
     members_total = len(active_members)
     members_by_class = {'adult': 0, 'youth': 0, 'student': 0, 'pensioner': 0, 'honorary': 0, 'passive': 0}
     for m in active_members:
-        fc = compute_fee_class_for_day(m, today, config['fees'])
+        fc = compute_fee_class_for_day(m, today, config['fees'], status_history)
         members_by_class[fc] = members_by_class.get(fc, 0) + 1
     joined_in_year = sum(1 for m in members.values()
                         if parse_date(m.get('joined', '')) and parse_date(m['joined']).year == year)
@@ -1447,8 +1466,7 @@ def batch_run(input_dir, output_dir):
     all_bl = process_bank_lines(input_dir, year, today)
     allocs_bank, unmatched, returned_booking_ids, new_credits, donations = process_matching(
         all_bl, open_items, members, config, year, today, credit_used_map, credits_prev, original_members)
-    credit_usage_total = {}  # Initialize before second R-47
-    r47_allocs_2, _ = apply_credits_r47(open_items, credits_prev, year, today, credit_usage_total)
+    r47_allocs_2, _ = apply_credits_r47(open_items, credits_prev, year, today, credit_used_map)
     reminders, rem_items = process_reminders(
         members, open_items, config, reminders_prev, reminder_blocks, mandates, year, today)
     for item in rem_items:
@@ -1473,7 +1491,7 @@ def batch_run(input_dir, output_dir):
     journal, trial_balance, closing, acct_totals = process_bookkeeping(
         config, open_items, expenses, opening_balances,
         unmatched, allocs_bank, credit_usage_total, returned_booking_ids, rem_items, event_items, donations)
-    report = generate_report(members, fees, open_items, acct_totals, config, year, today, donations)
+    report = generate_report(members, fees, open_items, acct_totals, config, year, today, donations, status_history)
     deleted_members_set = set()
     privacy_log, privacy_files = process_privacy(
         privacy_requests, members, audit_lines, open_items, deleted_members_set)
@@ -1554,6 +1572,17 @@ def write_all_outputs(output_dir, members, rejected_changes, audit_lines, duplic
     write_csv_file(os.path.join(output_dir, 'fees.csv'), fo,
                   ['member_id', 'year', 'class_h1', 'class_h2', 'fee_h1', 'fee_h2',
                    'discount', 'family_reduction', 'fee'])
+    # Merge allocations with same booking_id, member_id, rule, item_year, item_kind
+    merged_allocs = {}
+    for a in allocs:
+        key = (a.get('booking_id', ''), a.get('member_id', ''), a.get('rule', ''),
+               a.get('item_year', ''), a.get('item_kind', ''), a.get('date', ''))
+        if key in merged_allocs:
+            merged_allocs[key]['amount'] = round2(merged_allocs[key]['amount'] + a['amount'])
+        else:
+            merged_allocs[key] = dict(a)
+    allocs = list(merged_allocs.values())
+    
     ao = []
     for a in allocs:
         ao.append({
@@ -1566,12 +1595,8 @@ def write_all_outputs(output_dir, members, rejected_changes, audit_lines, duplic
             'amount': fmt(a['amount'])
         })
     def alloc_sort_key(x):
-        try:
-            bid_num = int(x['booking_id']) if x['booking_id'] else 0
-        except:
-            bid_num = 0
-        return (x['date'], bid_num, x['member_id'], x['item_year'],
-                item_kind_order(x['item_kind']) if x['item_kind'] != 'credit' else 99, x['rule'])
+        return (x['date'], x['booking_id'], x['member_id'], x['item_year'],
+                item_kind_order(x['item_kind']), x['rule'])
     ao.sort(key=alloc_sort_key)
     write_csv_file(os.path.join(output_dir, 'allocations.csv'), ao,
                   ['booking_id', 'date', 'member_id', 'rule', 'item_year', 'item_kind', 'amount'])
@@ -1729,14 +1754,78 @@ def write_privacy_access(filepath, member, audit_lines, fees, allocs, open_items
     mi = [i for i in open_items if i['member_id'] == member['member_id']]
     mr = [r for r in reminders if r['member_id'] == member['member_id']]
     me = [e for e in event_participants if e.get('member_id') == member['member_id']]
+    
+    # Clean member dict - remove internal fields
+    member_clean = {k: str(v) for k, v in member.items() if k != '_initial_status'}
+    
+    # Clean fees - only include the columns from F-10, filtered same as fees.csv
+    fees_clean = []
+    for f in mf:
+        if f.get('fee_h1', 0) > 0 or f.get('fee_h2', 0) > 0 or f.get('status') == 'honorary':
+            fees_clean.append({
+                'member_id': str(f.get('member_id', '')),
+                'year': str(f.get('year', '')),
+                'class_h1': str(f.get('class_h1', '')),
+                'class_h2': str(f.get('class_h2', '')),
+                'fee_h1': fmt(f.get('fee_h1', 0)),
+                'fee_h2': fmt(f.get('fee_h2', 0)),
+                'discount': fmt(f.get('discount', 0)),
+                'family_reduction': fmt(f.get('family_reduction', 0)),
+                'fee': fmt(f.get('fee', 0))
+            })
+    
+    # Clean open_items - use correct field names, only include items with amount_open > 0
+    open_items_clean = []
+    for i in mi:
+        if i.get('amount_open', 0) > 0:
+            open_items_clean.append({
+                'member_id': str(i.get('member_id', '')),
+                'year': str(i.get('year', '')),
+                'kind': str(i.get('kind', '')),
+                'date': i['date'].isoformat() if isinstance(i.get('date'), date) else str(i.get('date', '')),
+                'amount_original': fmt(i.get('amount', 0)),
+                'amount_open': fmt(i.get('amount_open', 0))
+            })
+    
+    # Clean reminders
+    reminders_clean = []
+    for r in mr:
+        reminders_clean.append({
+            'member_id': str(r.get('member_id', '')),
+            'year': str(r.get('year', '')),
+            'level': str(r.get('level', '')),
+            'open_amount': fmt(r.get('open_amount', 0)),
+            'fee': fmt(r.get('fee', 0))
+        })
+    
+    # Clean events
+    events_clean = []
+    for e in me:
+        events_clean.append({
+            'event_id': str(e.get('event_id', '')),
+            'reg_id': str(e.get('reg_id', '')),
+            'member_id': str(e.get('member_id', '')),
+            'guest_name': str(e.get('guest_name', '')),
+            'status': str(e.get('status', '')),
+            'fee': fmt(e.get('fee', 0))
+        })
+    
     priv = {
-        'member': {k: str(v) for k, v in member.items()},
+        'member': member_clean,
         'changes': [{k: str(v) for k, v in a.items()} for a in mc],
-        'fees': [{k: str(v) for k, v in f.items()} for f in mf],
-        'allocations': [{k: str(v) for k, v in a.items()} for a in ma],
-        'open_items': [{k: str(v) for k, v in i.items()} for i in mi],
-        'reminders': [{k: str(v) for k, v in r.items()} for r in mr],
-        'events': [{k: str(v) for k, v in e.items()} for e in me]
+        'fees': fees_clean,
+        'allocations': [{
+            'booking_id': str(a.get('booking_id', '')),
+            'date': a['date'].isoformat() if isinstance(a.get('date'), date) else str(a.get('date', '')),
+            'member_id': str(a.get('member_id', '')),
+            'rule': str(a.get('rule', '')),
+            'item_year': str(a.get('item_year', '')),
+            'item_kind': str(a.get('item_kind', '')),
+            'amount': fmt(a.get('amount', 0))
+        } for a in ma],
+        'open_items': open_items_clean,
+        'reminders': reminders_clean,
+        'events': events_clean
     }
     write_json_file(filepath, priv)
 
