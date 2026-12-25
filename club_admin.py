@@ -1428,8 +1428,7 @@ def batch_run(input_dir, output_dir):
     all_bl = process_bank_lines(input_dir, year, today)
     allocs_bank, unmatched, returned_booking_ids, new_credits, donations = process_matching(
         all_bl, open_items, members, config, year, today, credit_used_map, credits_prev, original_members)
-    credit_usage_total = {}  # Initialize before second R-47
-    r47_allocs_2, _ = apply_credits_r47(open_items, credits_prev, year, today, credit_usage_total)
+    r47_allocs_2, _ = apply_credits_r47(open_items, credits_prev, year, today, credit_used_map)
     reminders, rem_items = process_reminders(
         members, open_items, config, reminders_prev, reminder_blocks, mandates, year, today)
     for item in rem_items:
