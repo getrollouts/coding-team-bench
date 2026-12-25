@@ -12,7 +12,7 @@ from club_admin.models import Allocation, Fee, JournalEntry, Member, OpenItem
 
 
 def get_member_class(member: Member, on_date: str) -> str:
-    """Get the fee class of a member on a given date (R-20)."""
+    """Get the fee class of a member on a given date (R-20, R-24)."""
     status = member.status
     birth_date = member.birth_date
     try:
@@ -29,6 +29,8 @@ def get_member_class(member: Member, on_date: str) -> str:
 
     if status == "honorary":
         return "honorary"
+    if status == "passive":
+        return "passive"
     if age < 18:
         return "youth"
     if status == "student":
@@ -52,7 +54,7 @@ def create_report(
 
     # members_total and members_by_class: count members who are members on today
     members_total = 0
-    members_by_class = {"adult": 0, "youth": 0, "student": 0, "pensioner": 0, "honorary": 0}
+    members_by_class = {"adult": 0, "youth": 0, "student": 0, "pensioner": 0, "honorary": 0, "passive": 0}
 
     for m in members:
         # Check if member is active on today
