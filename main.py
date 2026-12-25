@@ -775,6 +775,7 @@ def main():
                     break
 
         if matching_families_for_r41 and len(matching_families_for_r41) > 1:
+            # Try IBAN first
             if sender_iban:
                 iban_members = []
                 for m2 in members_list:
@@ -782,6 +783,21 @@ def main():
                         iban_members.append(m2)
                 if len(iban_members) == 1 and iban_members[0].get('family_id') in matching_families_for_r41:
                     return (iban_members[0]['family_id'], 'R-41')
+            # Fallback: try to match sender name to a specific family member
+            # Only if exactly one family member matches
+            if sender:
+                sender_norm = normalize_text(sender)
+                matching_fids = []
+                for fid in matching_families_for_r41:
+                    family_members = family_id_to_members.get(fid, [])
+                    for fm in family_members:
+                        fm_norm = normalize_text(fm.get('first_name', '')) + ' ' + normalize_text(fm.get('last_name', ''))
+                        fm_norm = fm_norm.strip()
+                        if fm_norm and fm_norm == sender_norm:
+                            matching_fids.append(fid)
+                            break
+                if len(matching_fids) == 1:
+                    return (matching_fids[0], 'R-41')
             return (None, 'no_match')
 
         if sender:
@@ -1115,9 +1131,10 @@ def main():
     for alloc in allocations_out:
         if alloc.get('booking_id'):
             matched_booking_ids.add(alloc['booking_id'])
+    donation_bids = set(d['booking_id'] for d in donations_out)
     for bl in bank_lines:
         bid = bl['booking_id']
-        if bid not in matched_booking_ids and float(bl['amount']) > 0:
+        if bid not in matched_booking_ids and float(bl['amount']) > 0 and bid not in donation_bids:
             ref = bl.get('reference', '')
             member_ids_found = extract_member_ids_in_reference(ref)
             if not member_ids_found:
@@ -1127,31 +1144,42 @@ def main():
     for d in donations_out:
         add_journal(d['date'], '1020', '3300', float(d['amount']), f"Donation {d['booking_id']}", 8)
 
-    for bid_reversed, member_ids_set in returned_bookings.items():
-        if bid_reversed == '' or bid_reversed is None:
-            continue
-        orig_allocs = [a for a in allocations_out if a['booking_id'] == bid_reversed]
-        if not orig_allocs:
-            continue
-        return_date_str = ''
-        for bl in bank_lines:
-            if bl['booking_id'] == bid_reversed:
-                continue
+    # Create return journal entries only for actual return bank lines
+    # We need to find which bank lines are returns and create entries for those
+    return_journal_created = set()
+    for bl in bank_lines:
+        bid = bl['booking_id']
+        amount = float(bl['amount'])
+        # Check if this is a return line (negative amount or is_return flag)
+        if amount < 0 or bl.get('is_return', False):
             ref = bl.get('reference', '')
-            if re.search(r'RETURN\s+' + re.escape(bid_reversed), ref, re.IGNORECASE):
-                return_date_str = bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date'])
-                break
-        if not return_date_str:
-            return_date_str = today.isoformat()
-        for alloc in orig_allocs:
-            if alloc.get('item_kind') == 'credit':
-                amt = float(alloc['amount'])
-                if amt > 0:
-                    add_journal(return_date_str, '2000', '1020', amt, f"Return {alloc['booking_id']}", 9)
-            elif alloc.get('item_kind') != 'credit' and alloc['rule'] in ('R-40', 'R-41', 'R-42', 'R-43', 'R-45'):
-                amt = float(alloc['amount'])
-                if amt > 0:
-                    add_journal(return_date_str, '1100', '1020', amt, f"Return {alloc['booking_id']}", 9)
+            # Find the original booking_id from the reference
+            return_match = re.search(r'RETURN\s+([A-Za-z0-9_]+)', ref, re.IGNORECASE)
+            if return_match:
+                orig_bid = return_match.group(1)
+            else:
+                # Try to find original bid in reference
+                orig_bid = None
+                for rb_bid in returned_bookings.keys():
+                    if rb_bid and rb_bid in ref:
+                        orig_bid = rb_bid
+                        break
+            if orig_bid and orig_bid not in return_journal_created:
+                return_journal_created.add(orig_bid)
+                orig_allocs = [a for a in allocations_out if a['booking_id'] == orig_bid and a.get('item_kind') != 'credit']
+                if orig_allocs:
+                    return_date_str = bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date'])
+                    # Sum up all non-credit allocations for this original booking
+                    total_amount = sum(float(a['amount']) for a in orig_allocs if float(a['amount']) > 0)
+                    if total_amount > 0:
+                        add_journal(return_date_str, '1100', '1020', total_amount, f"Return {orig_bid}", 9)
+                # Also handle credit allocations
+                credit_allocs = [a for a in allocations_out if a['booking_id'] == orig_bid and a.get('item_kind') == 'credit']
+                if credit_allocs:
+                    return_date_str = bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date'])
+                    total_credit = sum(float(a['amount']) for a in credit_allocs if float(a['amount']) > 0)
+                    if total_credit > 0:
+                        add_journal(return_date_str, '2000', '1020', total_credit, f"Return {orig_bid}", 9)
 
     for event_id, event in events_map.items():
         event_date = parse_date(event['date'])
