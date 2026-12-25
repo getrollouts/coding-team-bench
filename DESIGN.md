@@ -115,8 +115,8 @@ Each step in the main flow is wrapped in try/except so that:
 | T13 | privacy.py | Privacy requests | F-80, privacy/ |
 | T14 | serve.py | HTTP interface | HTTP |
 | C11 | members.py | Passive status in member changes | (none) |
-| C12 | fees.py | Passive fee class | F-10 |
-| C13 | report.py | Passive in members_by_class | F-70 |
+| C12 | fees.py | Passive fee class | (none) |
+| C13 | report.py | Passive in members_by_class | (none) |
 
 ## Function Signatures
 
