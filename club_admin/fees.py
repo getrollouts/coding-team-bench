@@ -37,88 +37,23 @@ def _get_fee_class(status: str, birth_date: str, on_date: str) -> str:
     return "adult"
 
 
-def _get_status_on_date(member: Member, changes: list[MemberChange], on_date: str) -> str:
+def _get_status_on_date(original_member: Member, changes: list[MemberChange], on_date: str) -> str:
     """Get the status of a member on a specific date.
-    
-    The member record has the FINAL status after T02. We reconstruct the status
-    at on_date by starting from the original status and applying only changes
-    up to on_date. The original status is found by reversing all changes from
-    the final status.
+
+    Uses the original member (before changes) as the base status,
+    then applies only status changes up to on_date.
     """
     status_changes = [
         c for c in changes
-        if c.member_id == member.member_id and c.field == "status"
+        if c.member_id == original_member.member_id and c.field == "status"
     ]
     status_changes.sort(key=lambda c: (c.date, c.change_id))
-    if not status_changes:
-        return member.status
-    
-    # The original status is the status before the first change.
-    # We reconstruct it by starting from the final status and reversing all changes.
-    # The member's current status is the final status after ALL changes.
-    # To find the original status, we need to "undo" all changes.
-    #
-    # The original status is: the status that, when we apply all changes,
-    # gives the final member.status.
-    #
-    # We can find it by: the first change changed status FROM original TO new_value.
-    # So the original status is the status that was replaced by the first change.
-    #
-    # Since we don't have the original status directly, we use:
-    # original_status = member.status
-    # for change in reversed(status_changes):
-    #     if change.new_value == status:
-    #         # This change resulted in the current status
-    #         # The status before this change was the status that was replaced
-    #         # We don't know what it was, so we continue
-    #         pass
-    #     else:
-    #         # This change didn't result in the current status
-    #         # So the status before this change was the current status
-    #         break
-    #
-    # But this doesn't work when the only change has new_value equal to the final status.
-    # In that case, the original status is simply the status before the first change,
-    # which we can find by: the member's status at any date before the first change.
-    # Since we don't have that, we use the member's status as the base and only
-    # apply changes that happened ON or BEFORE the target date.
-    # But this gives the wrong answer for dates before the first change.
-    #
-    # THE CORRECT FIX: The original status is the status before the first change.
-    # We can determine it by: the member's status after all changes = member.status.
-    # The first change's new_value is the status AFTER the first change.
-    # The status before the first change = original status.
-    #
-    # Since we don't have the original status, we need to reconstruct it.
-    # The original status is: member.status with all changes reversed.
-    #
-    # Let me use a working approach:
-    # The original status is the status before the first change.
-    # We can find it by: the member's status at any date before the first change.
-    # Since we don't have that, we use:
-    # original_status = member.status
-    # for change in reversed(status_changes):
-    #     # Undo this change by setting status to the previous change's new_value
-    #     # or the original status if it's the first change
 
-    # Start from the final status and reverse all changes to find the original
-    status = member.status
-    for change in reversed(status_changes):
-        if change.new_value == status:
-            # This change resulted in the current status
-            # The status before this change was the status that was replaced
-            # We don't know what it was, so we continue
-            pass
-        else:
-            # This change didn't result in the current status
-            # So the status before this change was the current status
-            break
-
-    # Now find the status at on_date by applying changes up to on_date
-    # Start from the original status
+    status = original_member.status
     for change in status_changes:
         if change.date <= on_date:
             status = change.new_value
+
     return status
 
 
@@ -137,6 +72,7 @@ def compute_fees(
     config: Config,
     discounts: list[Discount],
     changes: list[MemberChange],
+    original_members: list[Member] | None = None,
 ) -> list[Fee]:
     """Compute annual fees (R-20, R-21, R-22, R-23)."""
     year = config.year
@@ -145,6 +81,13 @@ def compute_fees(
     discount_lookup = {}
     for d in discounts:
         discount_lookup[(d.member_id, d.year)] = d.percent
+
+    # Build lookup of original members by member_id
+    orig_lookup = {}
+    if original_members:
+        for m in original_members:
+            orig_lookup[m.member_id] = m
+
     member_fees: list[Fee] = []
     for member in members:
         member_id = member.member_id
@@ -156,8 +99,12 @@ def compute_fees(
         fee_h1 = 0.0
         class_h2 = ""
         fee_h2 = 0.0
-        status_h1 = _get_status_on_date(member, changes, h1_first_day)
-        status_h2 = _get_status_on_date(member, changes, h2_first_day)
+
+        # Use original member for status reconstruction
+        orig_member = orig_lookup.get(member_id, member)
+        status_h1 = _get_status_on_date(orig_member, changes, h1_first_day)
+        status_h2 = _get_status_on_date(orig_member, changes, h2_first_day)
+
         active_start_h1 = _get_first_active_day_in_half(member, h1_first_day, h1_last_day)
         if active_start_h1 is not None:
             class_h1 = _get_fee_class(status_h1, member.birth_date, active_start_h1)

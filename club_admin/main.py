@@ -483,7 +483,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
     # Step 4: Compute fees (T05)
     try:
         from club_admin.fees import compute_fees
-        fees = compute_fees(processed["members"], config, discounts, processed["changes"] )
+        fees = compute_fees(processed["members"], config, discounts, processed["changes"], members_input)
         processed["fees"] = fees
         write_fees(os.path.join(output_dir, "fees.csv"), fees)
         print("Step 4 (fees): OK")
