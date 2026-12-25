@@ -45,6 +45,13 @@ def _calculate_fee(event, reg, member_status, member_birth_date, event_date):
         return round_amount(event.fee_guest)
 
 
+def _sort_key_id(reg_id: str):
+    """Sort key for IDs following R-03: numeric IDs as numbers, others as text."""
+    if reg_id.isdigit():
+        return (0, int(reg_id), "")
+    return (1, 0, reg_id)
+
+
 def process_events(events, registrations, members, today):
     """Process event registrations according to R-70, R-71, R-72."""
     member_lookup = {}
@@ -60,7 +67,7 @@ def process_events(events, registrations, members, today):
     all_participants = []
     all_summaries = []
 
-    for event in sorted(events, key=lambda e: e.event_id):
+    for event in sorted(events, key=lambda e: _sort_key_id(e.event_id)):
         event_id = event.event_id
         event_date = event.date
         capacity = event.capacity
@@ -88,14 +95,14 @@ def process_events(events, registrations, members, today):
                     'reg': reg,
                 })
 
-        # Sort by time, then type (register before cancel), then reg_id
+        # Sort by time, then type (register before cancel), then reg_id (R-03)
         def sort_key(e):
             is_cancel = 1 if e['type'] == 'cancel' else 0
-            return (e['time'], is_cancel, e['reg_id'])
+            return (e['time'], is_cancel, _sort_key_id(e['reg_id']))
 
         processing_events.sort(key=sort_key)
 
-        reg_status = {}
+        reg_status = {}  # reg_id -> status
         places_taken = 0
         # Waitlist is an ordered list of reg_ids
         waitlist = []
@@ -126,12 +133,15 @@ def process_events(events, registrations, members, today):
                 else:
                     reg_status[reg_id] = "cancelled"
             else:  # register
-                if places_taken < capacity:
-                    reg_status[reg_id] = "place"
-                    places_taken += 1
-                else:
-                    reg_status[reg_id] = "waitlist"
-                    waitlist.append(reg_id)
+                # Only process registration if we haven't already assigned a status
+                # (i.e., the registration wasn't already moved to place by a prior cancellation)
+                if reg_id not in reg_status:
+                    if places_taken < capacity:
+                        reg_status[reg_id] = "place"
+                        places_taken += 1
+                    else:
+                        reg_status[reg_id] = "waitlist"
+                        waitlist.append(reg_id)
 
         # Now calculate fees and build participants
         for reg in regs:
@@ -191,9 +201,9 @@ def process_events(events, registrations, members, today):
     all_participants.sort(key=lambda p: (
         p.event_id,
         reg_by_id[p.reg_id].registered_at if p.reg_id in reg_by_id else "",
-        p.reg_id,
+        _sort_key_id(p.reg_id),
     ))
 
-    all_summaries.sort(key=lambda s: s.event_id)
+    all_summaries.sort(key=lambda s: _sort_key_id(s.event_id))
 
     return all_participants, all_summaries
