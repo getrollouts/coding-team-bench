@@ -1,4 +1,4 @@
-# Check (solo session 6)
+# Check (solo session 7)
 
 Acceptance: 0 of 3 data sets exact, mean 0.8159
 
