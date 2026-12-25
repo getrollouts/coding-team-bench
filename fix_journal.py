@@ -1,46 +1,30 @@
-# Read the current file
+import re
+
 with open('club_admin.py', 'r') as f:
-    content = f.read()
+    lines = f.readlines()
 
-# Fix 1: Add guest event items to event_items
-old_guest_code = '''                    else:
-                        income_guests += price
-            event_participants.append({'''
+# Find the lines to modify
+for i, line in enumerate(lines):
+    if "'entry_id': i + 1" in line:
+        print(f"Found entry_id at line {i+1}: {line.rstrip()}")
+        # Go back to find the for loop
+        for j in range(i-1, max(0, i-10), -1):
+            if "for i," in lines[j] and "enumerate" in lines[j]:
+                print(f"Found for loop at line {j+1}: {lines[j].rstrip()}")
+                # Replace the for loop line - add entry_id = 0 before it
+                old_line = lines[j]
+                lines[j] = "    entry_id = 0\n    " + old_line.lstrip()
+                # Fix the entry_id line
+                lines[i] = lines[i].replace("'entry_id': i + 1", "'entry_id': entry_id")
+                # Add entry_id += 1 before journal_rows.append
+                for k in range(i+1, min(i+5, len(lines))):
+                    if "journal_rows.append({" in lines[k]:
+                        lines[k] = "            entry_id += 1\n" + lines[k]
+                        break
+                break
+        break
 
-new_guest_code = '''                    else:
-                        income_guests += price
-                        # Guest event fee: add to event_items for journal entry
-                        event_items.append({
-                            'member_id': '', 'year': year, 'kind': 'event',
-                            'date': event_date, 'amount': price,
-                            'amount_open': price, 'event_id': eid,
-                            'guest_name': guest_name, 'reg_id': rid
-                        })
-            event_participants.append({'''
-
-content = content.replace(old_guest_code, new_guest_code)
-
-# Fix 2: Add group 11 entries for guest event fees in process_bookkeeping
-old_event_journal = '''    for item in event_items:
-        if item['kind'] == 'event':
-            add_entry(item['date'], 4, 'Event {} {}'.format(item.get('event_id', ''), item['member_id']),
-                     '1100', '3200', item['amount'])'''
-
-new_event_journal = '''    for item in event_items:
-        if item['kind'] == 'event':
-            if item.get('guest_name') and not item.get('member_id'):
-                # Guest event fee: group 11
-                add_entry(item['date'], 11, 'Event {} guest {}'.format(item.get('event_id', ''), item.get('reg_id', '')),
-                         '1000', '3200', item['amount'])
-            else:
-                # Member event fee: group 4
-                add_entry(item['date'], 4, 'Event {} {}'.format(item.get('event_id', ''), item['member_id']),
-                         '1100', '3200', item['amount'])'''
-
-content = content.replace(old_event_journal, new_event_journal)
-
-# Write the modified file
 with open('club_admin.py', 'w') as f:
-    f.write(content)
+    f.writelines(lines)
 
-print("Fix_journal applied successfully")
+print("Done")

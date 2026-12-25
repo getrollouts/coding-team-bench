@@ -113,9 +113,6 @@ def compute_fee_class_for_day(m, day, fc, status_history=None):
                 sc_date = parse_date(sh["date"])
                 if sc_date is not None and sc_date <= day:
                     st = sh["new_value"]
-    else:
-        # No status_history provided - use current status from member record
-        st = m.get("status", st)
     if st == "honorary":
         return "honorary"
     if st == "passive":
@@ -544,11 +541,9 @@ def find_iban_match(sender_iban, members, oi_by_member):
         return matches[0]
     return None
 
-def find_name_match(norm_ref, norm_sender, members, oi_by_member, original_members=None, use_sender=False):
+def find_name_match(norm_ref, norm_sender, members, oi_by_member):
     """R-43 Name matching.
-    If use_sender is False (default), only use the reference for matching.
-    If use_sender is True, use both reference and sender (for R-41 family context).
-    The normalised reference/sender contains:
+    The normalised reference or normalised sender contains:
     - A word that equals the normalised 'first_name last_name' of a member
       (or last_name first_name) - exact match
     - Two words that are Levenshtein distance <= 2 from the normalised
@@ -556,11 +551,8 @@ def find_name_match(norm_ref, norm_sender, members, oi_by_member, original_membe
     If several member ids are found, return None (R-45 is used).
     """
     norm_ref_words = norm_ref.split() if norm_ref else []
-    if use_sender:
-        norm_sender_words = norm_sender.split() if norm_sender else []
-        all_words = norm_ref_words + norm_sender_words
-    else:
-        all_words = norm_ref_words
+    norm_sender_words = norm_sender.split() if norm_sender else []
+    all_words = norm_ref_words + norm_sender_words
     
     matching_mids = set()
     for mid, m in members.items():
@@ -571,6 +563,7 @@ def find_name_match(norm_ref, norm_sender, members, oi_by_member, original_membe
         name_parts = norm_name.split()
         
         matched = False
+        is_self_payment = False
         
         if len(name_parts) == 1:
             # Single-word name: check if that word appears in the reference/sender
@@ -578,34 +571,29 @@ def find_name_match(norm_ref, norm_sender, members, oi_by_member, original_membe
                 matched = True
         else:
             # Multi-word name: check for exact match of name or reversed name
-            # But if reference exactly contains reversed name, it's likely a self-payment
-            # and should not match via R-43 (unless there's also a member id or other context)
-            if norm_name in norm_ref:
+            if norm_name in all_words or norm_name_rev in all_words:
                 matched = True
-            elif norm_name_rev in norm_ref:
-                # Check if this is a self-payment: sender is the member's name
-                # If sender equals the member's full name, it's a self-payment and should not match
-                if norm_sender != norm_name:
-                    matched = True
             else:
-                # Levenshtein: check against original name order first
+                # Levenshtein on original name order only (not reversed)
                 for i in range(len(all_words) - len(name_parts) + 1):
                     seq = all_words[i:i+len(name_parts)]
-                    seq_str = ' '.join(seq)
-                    if levenshtein(norm_name, seq_str) <= 2:
+                    if levenshtein(norm_name, ' '.join(seq)) <= 2:
                         matched = True
                         break
-                if not matched:
-                    # Also check reversed: reverse the reference sequence and compare against original name
-                    for i in range(len(all_words) - len(name_parts) + 1):
-                        seq = all_words[i:i+len(name_parts)]
-                        reversed_seq = list(reversed(seq))
-                        reversed_seq_str = ' '.join(reversed_seq)
-                        if levenshtein(reversed_seq_str, norm_name) <= 2:
+                # Also check reversed reference sequence against original name
+                # Only check reference words (not sender) to avoid false self-payment detection
+                for j in range(len(norm_ref_words) - len(name_parts) + 1):
+                    seq = list(reversed(norm_ref_words[j:j+len(name_parts)]))
+                    seq_str = ' '.join(seq)
+                    dist = levenshtein(norm_name, seq_str)
+                    if dist <= 2:
+                        if dist == 0 and norm_sender == norm_name:
+                            is_self_payment = True
+                        else:
                             matched = True
                             break
         
-        if matched:
+        if matched and not is_self_payment:
             matching_mids.add(mid)
     
     # Return exactly one match, or None if multiple
@@ -728,11 +716,8 @@ def process_matching(all_bl, open_items, members, config, year, today, credit_us
                         item['amount_open'] = round2(item['amount_open'] - pay)
                         remaining = round2(remaining - pay)
             if remaining > 0:
-                # Use the last member ID from the reference for credit
-                # (not just those with open items)
-                last_mid = None
-                for mid in member_ids_in_ref:
-                    last_mid = mid
+                # Use the last member ID in the reference for credit (per R-45)
+                last_mid = member_ids_in_ref[-1] if member_ids_in_ref else None
                 if last_mid:
                     new_credits[last_mid] = round2(new_credits[last_mid] + remaining)
                     allocs.append({
@@ -854,7 +839,7 @@ def process_matching(all_bl, open_items, members, config, year, today, credit_us
                                 'reference': ref, 'reason': 'no_match'
                             })
                     continue
-            name_match = find_name_match('', norm_sender, members, oi_by_member, use_sender=True)
+            name_match = find_name_match('', norm_sender, members, oi_by_member)
             if name_match:
                 m_fam = members.get(name_match, {}).get('family_id', '').strip()
                 if m_fam in matching_families:
@@ -930,7 +915,7 @@ def process_matching(all_bl, open_items, members, config, year, today, credit_us
                     'amount': remaining
                 })
             continue
-        name_match = find_name_match(norm_ref, norm_sender, members, oi_by_member, use_sender=False)
+        name_match = find_name_match(norm_ref, norm_sender, members, oi_by_member)
         if name_match:
             mid = name_match
             remaining = bl['amount']
@@ -1186,13 +1171,13 @@ def process_events(events, registrations, members, year, today):
                         })
                     else:
                         income_guests += price
-                        # Guest event fee: add to event_items for journal entry
-                        event_items.append({
-                            'member_id': '', 'year': year, 'kind': 'event',
-                            'date': event_date, 'amount': price,
-                            'amount_open': price, 'event_id': eid,
-                            'guest_name': guest_name, 'reg_id': rid
-                        })
+                        if guest_name:
+                            event_items.append({
+                                'member_id': '', 'year': year, 'kind': 'event',
+                                'date': event_date, 'amount': price,
+                                'amount_open': price, 'event_id': eid,
+                                'guest_name': guest_name, 'reg_id': rid
+                            })
             event_participants.append({
                 'event_id': eid, 'reg_id': rid, 'member_id': mid,
                 'guest_name': guest_name, 'status': status,
@@ -1234,14 +1219,8 @@ def process_bookkeeping(config, open_items, expenses, opening_balances,
             add_entry(item['date'], 3, 'Reminder fee {}'.format(item['member_id']), '1100', '3100', item['amount'])
     for item in event_items:
         if item['kind'] == 'event':
-            if item.get('guest_name') and not item.get('member_id'):
-                # Guest event fee: group 11
-                add_entry(item['date'], 11, 'Event {} guest {}'.format(item.get('event_id', ''), item.get('reg_id', '')),
-                         '1000', '3200', item['amount'])
-            else:
-                # Member event fee: group 4
-                add_entry(item['date'], 4, 'Event {} {}'.format(item.get('event_id', ''), item['member_id']),
-                         '1100', '3200', item['amount'])
+            add_entry(item['date'], 4, 'Event {} {}'.format(item.get('event_id', ''), item['member_id']),
+                     '1100', '3200', item['amount'])
     # Aggregate payments by booking_id to create one journal entry per payment
     payment_totals = {}
     payment_dates = {}
@@ -1403,7 +1382,6 @@ def generate_letters(members, open_items, reminders, config, year, today):
         level = rem['level']
         open_amount = rem['open_amount']
         fee = rem['fee']
-        # Filter out reminder_fee items since they're added separately
         items = [i for i in open_items if i['member_id'] == mid and i['amount_open'] > 0 and i['kind'] != 'reminder_fee']
         items.sort(key=lambda x: (x['year'], item_kind_order(x['kind']), x['date']))
         lines = [
@@ -1463,14 +1441,14 @@ def batch_run(input_dir, output_dir):
     event_participants, events_summary, event_items = process_events(
         events, registrations, members, year, today)
     for ei in event_items:
-        # Only add member event items to open_items (guest fees are paid in cash)
-        if ei.get('member_id'):
+        if ei.get('member_id'):  # Only add member event items to open_items
             open_items.append(ei)
     r47_allocs_1, credit_used_map = apply_credits_r47(open_items, credits_prev, year, date(year, 1, 1))
     all_bl = process_bank_lines(input_dir, year, today)
     allocs_bank, unmatched, returned_booking_ids, new_credits, donations = process_matching(
         all_bl, open_items, members, config, year, today, credit_used_map, credits_prev, original_members)
-    r47_allocs_2, _ = apply_credits_r47(open_items, credits_prev, year, today, credit_used_map)
+    credit_usage_total = {}  # Initialize before second R-47
+    r47_allocs_2, _ = apply_credits_r47(open_items, credits_prev, year, today, credit_usage_total)
     reminders, rem_items = process_reminders(
         members, open_items, config, reminders_prev, reminder_blocks, mandates, year, today)
     for item in rem_items:
