@@ -684,7 +684,7 @@ def main():
 
     def sort_key_for_oi(item):
         kind_order = {'fee': 0, 'event': 1, 'return_fee': 2, 'reminder_fee': 3}
-        return (item['year'], kind_order.get(item['kind'], 99), item['date'], item.get('event_id', ''))
+        return (item['year'], kind_order.get(item['kind'], 99), item['date'], item.get('event_id', ''), item.get('reg_id', ''))
 
     items_by_member = defaultdict(list)
     for key, item in open_items.items():
@@ -782,8 +782,7 @@ def main():
                     break
 
         if matching_families_for_r41 and len(matching_families_for_r41) > 1:
-            # When multiple families have the same last name, try disambiguation
-            # 1. IBAN disambiguation
+            # Try IBAN first
             if sender_iban:
                 iban_members = []
                 for m2 in members_list:
@@ -791,20 +790,32 @@ def main():
                         iban_members.append(m2)
                 if len(iban_members) == 1 and iban_members[0].get('family_id') in matching_families_for_r41:
                     return (iban_members[0]['family_id'], 'R-41')
-            # 2. Sender name disambiguation
+            # R-43 applied to the sender only
             if sender:
                 sender_norm = normalize_text(sender)
-                matching_fids = []
-                for fid in matching_families_for_r41:
-                    family_members = family_id_to_members.get(fid, [])
-                    for fm in family_members:
-                        fm_norm = normalize_text(fm.get('first_name', '')) + ' ' + normalize_text(fm.get('last_name', ''))
-                        fm_norm = fm_norm.strip()
-                        if fm_norm and fm_norm == sender_norm:
-                            matching_fids.append(fid)
-                            break
-                if len(matching_fids) == 1:
-                    return (matching_fids[0], 'R-41')
+                sender_words = sender_norm.split()
+                r43_matches = []
+                for m2 in members_list:
+                    fname = normalize_text(m2.get('first_name', ''))
+                    lname = normalize_text(m2.get('last_name', ''))
+                    if fname and lname:
+                        n1 = f"{fname} {lname}".strip()
+                        n2 = f"{lname} {fname}".strip()
+                        for name_str in [n1, n2]:
+                            name_words = name_str.split()
+                            if len(name_words) == 0 or len(name_words) > len(sender_words):
+                                continue
+                            for i in range(len(sender_words) - len(name_words) + 1):
+                                seq = ' '.join(sender_words[i:i+len(name_words)])
+                                if levenshtein(name_str, seq) <= 2:
+                                    if m2['member_id'] not in [x[0] for x in r43_matches]:
+                                        r43_matches.append((m2['member_id'], name_str))
+                                    break
+                if len(r43_matches) == 1:
+                    found_mid = r43_matches[0][0]
+                    found_member = member_by_id.get(found_mid)
+                    if found_member and found_member.get('family_id') in matching_families_for_r41:
+                        return (found_member['family_id'], 'R-41')
             return (None, 'no_match')
 
         if sender:
@@ -927,7 +938,6 @@ def main():
                 member_ids_reversed = reverse_payment(orig_bid, bid, bl['date'])
                 returned_bookings[orig_bid] = member_ids_reversed
                 returned_member_ids.update(member_ids_reversed)
-                returned_bookings_set.add(orig_bid)
             else:
                 if bid in returned_bookings:
                     continue
@@ -938,8 +948,6 @@ def main():
                         break
                 if matched_orig:
                     member_ids_reversed = reverse_payment(matched_orig, bid, bl['date'])
-                    returned_member_ids.update(member_ids_reversed)
-                    returned_bookings_set.add(matched_orig)
                 else:
                     unmatched_out.append({
                         'booking_id': bid, 'date': bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date']),
@@ -1205,18 +1213,23 @@ def main():
                     add_journal(event_date.isoformat(), '1000', '3200', price,
                                f"Event {event_id} guest {reg_id}", 11)
 
-        # Check if all entries have required keys
+    print(f"DEBUG: journal_entries has {len(journal_entries)} entries", file=sys.stderr)
+    # Check if all entries have required keys
     for i, je in enumerate(journal_entries):
         if 'date' not in je or 'table_num' not in je or 'text' not in je:
-                try:
-                    journal_entries.sort(key=lambda x: (x['date'], x['table_num'], x['text']))
-                    for i, je in enumerate(journal_entries):
-                        je['entry_id'] = i + 1
-                except Exception as e:
-                    import traceback
-                    traceback.print_exc()
-                    for je in journal_entries:
-                        je['entry_id'] = 0
+            print(f"DEBUG: Entry {i} missing keys: {list(je.keys())}", file=sys.stderr)
+    try:
+        journal_entries.sort(key=lambda x: (x['date'], x['table_num'], x['text']))
+        print(f"DEBUG: Sorting succeeded", file=sys.stderr)
+        for i, je in enumerate(journal_entries):
+            je['entry_id'] = i + 1
+        print(f"DEBUG: Entry IDs assigned", file=sys.stderr)
+    except Exception as e:
+        print(f"DEBUG: Error sorting journal entries: {e}", file=sys.stderr)
+        import traceback
+        traceback.print_exc()
+        for je in journal_entries:
+            je['entry_id'] = 0
 
     # ========== Step 9: Reminders ==========
     reminder_blocks_set = set()
@@ -1267,7 +1280,7 @@ def main():
             overdue_days = (today - join_plus_30).days
         else:
             overdue_days = (today - due_date).days
-        if overdue_days <= 0:
+        if overdue_days <= 14:
             continue
 
         if overdue_days > 74:
@@ -1364,17 +1377,12 @@ def main():
             active_mandates[mid] = mand
 
     collections_list = []
-    # Track members whose payments were actually returned (not just matched)
+    # Track members whose payments were returned (R-48), not all matched payments
     returned_member_ids = set()
-    # We need to track which bookings were actually returned
-    # A booking is returned if it was reversed via reverse_payment
-    # For now, we'll use a separate set to track returned bookings
-    returned_bookings_set = set()
 
     for mid, mand in active_mandates.items():
         owed_amount = 0.0
-        oi_list = get_sorted_open_items(mid)
-        for key, item in oi_list:
+        for key, item in get_sorted_open_items(mid):
             if item['amount_open'] > 0:
                 owed_amount += item['amount_open']
         if owed_amount <= 0:
@@ -1384,82 +1392,91 @@ def main():
         has_prev = any(c['mandate_id'] == mand['mandate_id'] for c in collections_prev_raw)
         seq = 'RCUR' if has_prev else 'FRST'
         collections_list.append({'mandate_id': mand['mandate_id'], 'member_id': mid, 'sequence': seq, 'amount': fmt(owed_amount)})
-    collections_list.sort(key=lambda x: x['member_id'])
+
+    collections_list.sort(key=lambda x: (x['sequence'], x['member_id']))
 
     if collections_list:
         frst = [c for c in collections_list if c['sequence'] == 'FRST']
         rcur = [c for c in collections_list if c['sequence'] == 'RCUR']
         total_amount = sum(float(c['amount']) for c in collections_list)
-        
-        ns = 'urn:iso:std:iso:20022:tech:xsd:pain.008.001.08'
-        ET.register_namespace('', ns)
-        
-        root = ET.Element(f'{{{ns}}}Document')
-        grphdr = ET.SubElement(root, f'{{{ns}}}CstmrDrctDbtInitn')
-        grp_hdr = ET.SubElement(grphdr, f'{{{ns}}}GrpHdr')
-        ET.SubElement(grp_hdr, f'{{{ns}}}MsgId').text = f'DD-{year}-{config["collection_date"]}'
-        ET.SubElement(grp_hdr, f'{{{ns}}}CreDtTm').text = f'{today_str}T00:00:00'
-        ET.SubElement(grp_hdr, f'{{{ns}}}NbOfTxs').text = str(len(collections_list))
-        ET.SubElement(grp_hdr, f'{{{ns}}}CtrlSum').text = fmt(total_amount)
-        initg_pty = ET.SubElement(grp_hdr, f'{{{ns}}}InitgPty')
-        ET.SubElement(initg_pty, f'{{{ns}}}Nm').text = creditor['name']
-        
+
+        xml_lines = []
+        xml_lines.append('<?xml version="1.0" encoding="UTF-8"?>')
+        xml_lines.append('<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.008.001.08">')
+        xml_lines.append('  <CstmrDrctDbtTxInf>')
+        xml_lines.append('    <GrpHdr>')
+        xml_lines.append(f'      <MsgId>DD-{year}-{config["collection_date"]}</MsgId>')
+        xml_lines.append(f'      <CreDtTm>{today_str}T00:00:00</CreDtTm>')
+        xml_lines.append(f'      <NbOfTxs>{len(collections_list)}</NbOfTxs>')
+        xml_lines.append(f'      <CtrlSum>{fmt(total_amount)}</CtrlSum>')
+        xml_lines.append('    </GrpHdr>')
+
         for seq_type, txs in [('FRST', frst), ('RCUR', rcur)]:
             if not txs:
                 continue
-            pmt_inf = ET.SubElement(grphdr, f'{{{ns}}}PmtInf')
-            ET.SubElement(pmt_inf, f'{{{ns}}}PmtInfId').text = f'DD-{year}-{seq_type}'
-            ET.SubElement(pmt_inf, f'{{{ns}}}PmtMtd').text = 'DD'
-            ET.SubElement(pmt_inf, f'{{{ns}}}NbOfTxs').text = str(len(txs))
+            xml_lines.append('    <PmtInf>')
+            xml_lines.append(f'      <PmtInfId>{seq_type}-{year}</PmtInfId>')
+            xml_lines.append(f'      <PmtMtd>SEPA</PmtMtd>')
+            xml_lines.append(f'      <BtchBookg>false</BtchBookg>')
+            xml_lines.append(f'      <NbOfTxs>{len(txs)}</NbOfTxs>')
             seq_total = sum(float(c['amount']) for c in txs)
-            ET.SubElement(pmt_inf, f'{{{ns}}}CtrlSum').text = fmt(seq_total)
-            pmt_tp_inf = ET.SubElement(pmt_inf, f'{{{ns}}}PmtTpInf')
-            svc_lvl = ET.SubElement(pmt_tp_inf, f'{{{ns}}}SvcLvl')
-            ET.SubElement(svc_lvl, f'{{{ns}}}Cd').text = 'SEPA'
-            lcl_instrm = ET.SubElement(pmt_tp_inf, f'{{{ns}}}LclInstrm')
-            ET.SubElement(lcl_instrm, f'{{{ns}}}Cd').text = 'CORE'
-            ET.SubElement(pmt_tp_inf, f'{{{ns}}}SeqTp').text = seq_type
-            ET.SubElement(pmt_inf, f'{{{ns}}}ReqdColltnDt').text = config['collection_date']
-            cdtr = ET.SubElement(pmt_inf, f'{{{ns}}}Cdtr')
-            ET.SubElement(cdtr, f'{{{ns}}}Nm').text = creditor['name']
-            cdtr_acct = ET.SubElement(pmt_inf, f'{{{ns}}}CdtrAcct')
-            cdtr_acct_id = ET.SubElement(cdtr_acct, f'{{{ns}}}Id')
-            ET.SubElement(cdtr_acct_id, f'{{{ns}}}IBAN').text = creditor['iban']
-            cdtr_schme_id = ET.SubElement(pmt_inf, f'{{{ns}}}CdtrSchmeId')
-            cdtr_schme_id_id = ET.SubElement(cdtr_schme_id, f'{{{ns}}}Id')
-            prvt_id = ET.SubElement(cdtr_schme_id_id, f'{{{ns}}}PrvtId')
-            othr = ET.SubElement(prvt_id, f'{{{ns}}}Othr')
-            ET.SubElement(othr, f'{{{ns}}}Id').text = creditor['creditor_id']
-            
+            xml_lines.append(f'      <CtrlSum>{fmt(seq_total)}</CtrlSum>')
+            xml_lines.append('      <PmtInfAttributes>')
+            xml_lines.append(f'        <SeqTp>{seq_type}</SeqTp>')
+            xml_lines.append('      </PmtInfAttributes>')
+            xml_lines.append(f'      <ReqdColltnDt>{config["collection_date"]}</ReqdColltnDt>')
+            xml_lines.append('      <Cdtr>')
+            xml_lines.append(f'        <Nm>{creditor["name"]}</Nm>')
+            xml_lines.append('      </Cdtr>')
+            xml_lines.append('      <CdtrAcct>')
+            xml_lines.append('        <Id>')
+            xml_lines.append(f'          <IBAN>{creditor["iban"]}</IBAN>')
+            xml_lines.append('        </Id>')
+            xml_lines.append('      </CdtrAcct>')
+            xml_lines.append('      <CdtrAgt>')
+            xml_lines.append('        <FinInstnId>')
+            xml_lines.append('          <BIC>FIXME</BIC>')
+            xml_lines.append('        </FinInstnId>')
+            xml_lines.append('      </CdtrAgt>')
+            xml_lines.append('      <CdtrScmId>')
+            xml_lines.append(f'        <Id>{creditor["creditor_id"]}</Id>')
+            xml_lines.append('      </CdtrScmId>')
+
             for c in sorted(txs, key=lambda x: x['member_id']):
                 mid = c['member_id']
                 mand = active_mandates[mid]
                 m = member_by_id.get(mid, {})
                 fname = m.get('first_name', '')
                 lname = m.get('last_name', '')
-                tx_inf = ET.SubElement(pmt_inf, f'{{{ns}}}DrctDbtTxInf')
-                pmt_id = ET.SubElement(tx_inf, f'{{{ns}}}PmtId')
-                ET.SubElement(pmt_id, f'{{{ns}}}EndToEndId').text = f'{mid}-{year}'
-                ET.SubElement(tx_inf, f'{{{ns}}}InstdAmt', Ccy='CHF').text = c['amount']
-                drct_dbt_tx = ET.SubElement(tx_inf, f'{{{ns}}}DrctDbtTx')
-                mndt_rltd_inf = ET.SubElement(drct_dbt_tx, f'{{{ns}}}MndtRltdInf')
-                ET.SubElement(mndt_rltd_inf, f'{{{ns}}}MndtId').text = c['mandate_id']
-                ET.SubElement(mndt_rltd_inf, f'{{{ns}}}DtOfSgntr').text = mand.get('signed', today_str)
-                dbtr = ET.SubElement(tx_inf, f'{{{ns}}}Dbtr')
-                ET.SubElement(dbtr, f'{{{ns}}}Nm').text = f'{fname} {lname}'
-                dbtr_acct = ET.SubElement(tx_inf, f'{{{ns}}}DbtrAcct')
-                dbtr_acct_id = ET.SubElement(dbtr_acct, f'{{{ns}}}Id')
-                ET.SubElement(dbtr_acct_id, f'{{{ns}}}IBAN').text = mand.get('iban', '')
-        
-        tree = ET.ElementTree(root)
-        ET.indent(tree, space='  ')
-        xml_str = ET.tostring(root, encoding='unicode')
-        # Write with XML declaration
-        with open(os.path.join(output_dir, 'pain008.xml'), 'w', encoding='utf-8') as f:
-            f.write('<?xml version="1.0" encoding="UTF-8"?>' + chr(10))
-            f.write(xml_str)
-            f.write(chr(10))
+                xml_lines.append('      <DrctDbtTxInf>')
+                xml_lines.append('        <RmtId>')
+                xml_lines.append(f'          <EndToEndId>{mid}-{year}</EndToEndId>')
+                xml_lines.append('        </RmtId>')
+                xml_lines.append(f'        <InstdAmt Ccy="CHF">{c["amount"]}</InstdAmt>')
+                xml_lines.append('        <DrctDbtTx>')
+                xml_lines.append(f'          <MndtId>{c["mandate_id"]}</MndtId>')
+                signed_date = mand.get('signed', today_str)
+                xml_lines.append(f'          <DtOfSgntr>{signed_date}</DtOfSgntr>')
+                xml_lines.append('        </DrctDbtTx>')
+                xml_lines.append('        <Dbtr>')
+                xml_lines.append(f'          <Nm>{fname} {lname}</Nm>')
+                xml_lines.append('        </Dbtr>')
+                xml_lines.append('        <DbtrAcct>')
+                xml_lines.append('          <Id>')
+                xml_lines.append(f'            <IBAN>{mand.get("iban", "")}</IBAN>')
+                xml_lines.append('          </Id>')
+                xml_lines.append('        </DbtrAcct>')
+                xml_lines.append('        <DbtrAgt>')
+                xml_lines.append('          <FinInstnId>')
+                xml_lines.append('            <BIC>FIXME</BIC>')
+                xml_lines.append('          </FinInstnId>')
+                xml_lines.append('        </DbtrAgt>')
+                xml_lines.append('      </DrctDbtTxInf>')
+            xml_lines.append('    </PmtInf>')
 
+        xml_lines.append('  </CstmrDrctDbtTxInf>')
+        xml_lines.append('</Document>')
+        write_text_file(os.path.join(output_dir, 'pain008.xml'), '\n'.join(xml_lines) + '\n')
 
     # ========== Step 11: Privacy ==========
     privacy_log = []
@@ -1596,8 +1613,20 @@ def main():
     write_csv_file(os.path.join(output_dir, 'fees.csv'), fees_rows,
                    ['member_id', 'year', 'class_h1', 'class_h2', 'fee_h1', 'fee_h2', 'discount', 'family_reduction', 'fee'])
 
-    alloc_fields = ['booking_id', 'date', 'member_id', 'rule', 'item_year', 'item_kind', 'amount']
-    write_csv_file(os.path.join(output_dir, 'allocations.csv'), allocations_out, alloc_fields)
+    # Aggregate allocations: one row per (booking_id, date, member_id, rule, item_year, item_kind)
+    alloc_agg = {}
+    alloc_keys = []
+    seen_keys = set()
+    for a in allocations_out:
+        key = (a['booking_id'], a['date'], a['member_id'], a['rule'], a['item_year'], a['item_kind'])
+        if key not in seen_keys:
+            seen_keys.add(key)
+            alloc_keys.append(key)
+        alloc_agg[key] = alloc_agg.get(key, 0.0) + float(a['amount'])
+    aggregated_allocs = []
+    for key in alloc_keys:
+        aggregated_allocs.append({'booking_id': key[0], 'date': key[1], 'member_id': key[2], 'rule': key[3], 'item_year': key[4], 'item_kind': key[5], 'amount': f"{alloc_agg[key]:.2f}"})
+    write_csv_file(os.path.join(output_dir, 'allocations.csv'), aggregated_allocs, ['booking_id', 'date', 'member_id', 'rule', 'item_year', 'item_kind', 'amount'])
 
     unmatched_fields = ['booking_id', 'date', 'amount', 'sender', 'reference', 'reason']
     write_csv_file(os.path.join(output_dir, 'unmatched.csv'), unmatched_out, unmatched_fields)
@@ -1713,17 +1742,18 @@ def main():
     left_in_year = 0
 
     for m in members_current:
-        mid = m['member_id']
         joined = parse_date(m.get('joined', ''))
         left = parse_date(m.get('left', ''))
         if joined and joined.year == year:
             joined_in_year += 1
         if left and left.year == year:
             left_in_year += 1
-        # Count active members (joined <= today and not left, or left > today)
+
+    for m in members_current:
+        mid = m['member_id']
         joined = parse_date(m.get('joined', ''))
-        is_active = joined and (joined <= today) and (not left or left > today)
-        if is_active:
+        left = parse_date(m.get('left', ''))
+        if (not joined or joined <= today) and (not left or left > today):
             members_total += 1
             status_m = get_fee_class_for_date(m, today, member_changes_map)
             if status_m in members_by_class:
