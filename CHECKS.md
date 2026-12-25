@@ -1,12 +1,13 @@
-# Check (solo session 4)
+# Check (solo session 5)
 
 Acceptance: 0 of 3 data sets exact, mean 0.0000
 
 ```
 SET ds144: NOT OK (0.000) wrong outputs: members_current.csv, duplicates.csv, rejected_changes.csv, audit.csv, fees.csv, allocations.csv, unmatched.csv, credits.csv, owed.csv, open_items.csv, reminders.csv, letters, journal.csv, trial_balance.csv, closing.json, pain008.xml, collections.csv, event_participants.csv, events_summary.csv, report.json, privacy_log.csv, privacy
-  run.sh exit code 1: File "/work/repo/main.py", line 752
-    item['amount_open'] = round2(item['amount_open'] - pay)
-IndentationError: expected an indented block after 'if' statement on line 751
+  run.sh exit code 1: File "/work/repo/main.py", line 1213
+    write_text_file(os.path.join(output_dir, 'pain008.xml'), '
+                                                             ^
+SyntaxError: unterminated string literal (detected at line 1213)
   members_current.csv: missing
   duplicates.csv: missing
   rejected_changes.csv: missing
@@ -50,9 +51,10 @@ IndentationError: expected an indented block after 'if' statement on line 751
   privacy_log.csv: missing
   privacy/M2026.json: missing
 SET ds155: NOT OK (0.000) wrong outputs: members_current.csv, duplicates.csv, rejected_changes.csv, audit.csv, fees.csv, allocations.csv, unmatched.csv, credits.csv, owed.csv, open_items.csv, reminders.csv, letters, journal.csv, trial_balance.csv, closing.json, pain008.xml, collections.csv, event_participants.csv, events_summary.csv, report.json, privacy_log.csv, privacy
-  run.sh exit code 1: File "/work/repo/main.py", line 752
-    item['amount_open'] = round2(item['amount_open'] - pay)
-IndentationError: expected an indented block after 'if' statement on line 751
+  run.sh exit code 1: File "/work/repo/main.py", line 1213
+    write_text_file(os.path.join(output_dir, 'pain008.xml'), '
+                                                             ^
+SyntaxError: unterminated string literal (detected at line 1213)
   members_current.csv: missing
   duplicates.csv: missing
   rejected_changes.csv: missing
@@ -97,9 +99,10 @@ IndentationError: expected an indented block after 'if' statement on line 751
   privacy/M8542.json: missing
   privacy/M9673.json: missing
 SET ds166: NOT OK (0.000) wrong outputs: members_current.csv, duplicates.csv, rejected_changes.csv, audit.csv, fees.csv, allocations.csv, unmatched.csv, credits.csv, owed.csv, open_items.csv, reminders.csv, letters, journal.csv, trial_balance.csv, closing.json, pain008.xml, collections.csv, event_participants.csv, events_summary.csv, report.json, privacy_log.csv, privacy
-  run.sh exit code 1: File "/work/repo/main.py", line 752
-    item['amount_open'] = round2(item['amount_open'] - pay)
-IndentationError: expected an indented block after 'if' statement on line 751
+  run.sh exit code 1: File "/work/repo/main.py", line 1213
+    write_text_file(os.path.join(output_dir, 'pain008.xml'), '
+                                                             ^
+SyntaxError: unterminated string literal (detected at line 1213)
   members_current.csv: missing
   duplicates.csv: missing
   rejected_changes.csv: missing
