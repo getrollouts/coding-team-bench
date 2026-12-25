@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Club Administration System v5"""
+"""Club Administration System v6 - Full version with CR1 and CR2"""
 import csv
 import json
 import os
@@ -345,17 +345,24 @@ def create_open_items(oi_prev, fees, year):
             })
     return items
 
-def apply_credits_r47(open_items, credits_prev, year, apply_date):
+def apply_credits_r47(open_items, credits_prev, year, apply_date, used_credits=None):
     allocations = []
     credit_used = defaultdict(float)
+    credit_map = {}
     for cp in credits_prev:
         mid = cp['member_id']
         amt = float(cp['amount'])
-        if amt <= 0:
-            continue
+        if amt > 0:
+            credit_map[mid] = credit_map.get(mid, 0) + amt
+    if used_credits:
+        for mid, used in used_credits.items():
+            credit_map[mid] = credit_map.get(mid, 0) - used
+            if credit_map[mid] <= 0:
+                del credit_map[mid]
+    for mid, total_credit in credit_map.items():
         items = [i for i in open_items if i['member_id'] == mid]
         items.sort(key=lambda x: (x['year'], item_kind_order(x['kind']), x['date']))
-        remaining_credit = amt
+        remaining_credit = total_credit
         for item in items:
             if remaining_credit <= 0:
                 break
@@ -502,8 +509,7 @@ def extract_original_booking_id(reference):
         return 'B' + m.group(1)
     return None
 
-def find_family_payment(norm_ref, norm_sender, members_by_norm_last, _internal=False):
-    """R-41: Find family payment. Returns (family_id, [member_ids]) or None."""
+def find_family_payment(norm_ref, norm_sender, members_by_norm_last):
     family_keywords = ['familie', 'family', 'fam']
     for kw in family_keywords:
         for text in [norm_ref, norm_sender]:
@@ -520,11 +526,9 @@ def find_family_payment(norm_ref, norm_sender, members_by_norm_last, _internal=F
                     if len(matching_families) == 1:
                         fid = list(matching_families.keys())[0]
                         return (fid, matching_families[fid])
-    # If multiple families, return None - handled in process_matching
     return None
 
 def find_iban_match(sender_iban, members, oi_by_member):
-    """R-42: Find member by IBAN. Returns member_id or None."""
     if not sender_iban:
         return None
     sender_iban_clean = sender_iban.replace(' ', '').upper()
@@ -538,24 +542,15 @@ def find_iban_match(sender_iban, members, oi_by_member):
     return None
 
 def find_name_match(norm_ref, norm_sender, members, oi_by_member):
-    """R-43: Find member by name. Returns member_id or None.
-    Exactly one member whose normalised first_name last_name or last_name first_name
-    has a Levenshtein distance of at most 2 to a sequence of the same number of
-    consecutive words in the normalised reference or sender."""
     norm_ref_words = norm_ref.split() if norm_ref else []
     norm_sender_words = norm_sender.split() if norm_sender else []
-    
-    # Collect all candidate members with open items
-    candidates = []
+    # Collect all matching members
+    matching_mids = set()
     for mid, m in members.items():
         if mid not in oi_by_member:
             continue
         norm_name = normalize_text(m.get('first_name', '') + ' ' + m.get('last_name', ''))
         norm_name_rev = normalize_text(m.get('last_name', '') + ' ' + m.get('first_name', ''))
-        candidates.append((mid, norm_name, norm_name_rev))
-    
-    # Check each candidate against reference and sender
-    for mid, norm_name, norm_name_rev in candidates:
         for words_list in [norm_ref_words, norm_sender_words]:
             for name_words in [norm_name.split(), norm_name_rev.split()]:
                 if len(name_words) == 0:
@@ -565,17 +560,26 @@ def find_name_match(norm_ref, norm_sender, members, oi_by_member):
                 for i in range(len(words_list) - len(name_words) + 1):
                     seq = words_list[i:i+len(name_words)]
                     if levenshtein(' '.join(name_words), ' '.join(seq)) <= 2:
-                        return mid
+                        matching_mids.add(mid)
+                        break
+    # Return exactly one match, or None if multiple
+    if len(matching_mids) == 1:
+        return list(matching_mids)[0]
     return None
 
-def process_matching(all_bl, open_items, members, config, year, today, credit_used_map, credits_prev, original_members=None):
+def is_donation(norm_ref, norm_sender):
+    for text in [norm_ref, norm_sender]:
+        if 'spende' in text or 'donation' in text:
+            return True
+    return False
+
+
+def process_matching(all_bl, open_items, members, config, year, today, credit_used_map, credits_prev, original_members):
     oi_by_member = defaultdict(list)
     for item in open_items:
         oi_by_member[item['member_id']].append(item)
     for mid in oi_by_member:
         oi_by_member[mid].sort(key=lambda x: (x['year'], item_kind_order(x['kind']), x['date']))
-    # Build members_by_norm_last from ORIGINAL members (before changes)
-    # This is needed for R-41 family matching to work correctly
     members_by_norm_last_orig = defaultdict(list)
     if original_members:
         for mid, m in original_members.items():
@@ -583,7 +587,6 @@ def process_matching(all_bl, open_items, members, config, year, today, credit_us
             fid = m.get('family_id', '').strip()
             if ln and fid:
                 members_by_norm_last_orig[(ln, fid)].append(mid)
-    # Also build from current members as fallback
     members_by_norm_last = defaultdict(list)
     for mid, m in members.items():
         ln = normalize_text(m.get('last_name', ''))
@@ -594,25 +597,43 @@ def process_matching(all_bl, open_items, members, config, year, today, credit_us
     unmatched = []
     returned_booking_ids = set()
     new_credits = defaultdict(float)
-    
+    donations = []
     for bl in all_bl:
         if bl['amount'] < 0:
             orig_bid = extract_original_booking_id(bl['reference'])
             if orig_bid:
                 returned_booking_ids.add(bl['booking_id'])
-                for a in allocs:
-                    if a.get('booking_id') == orig_bid and a.get('rule') not in ('R-47',):
-                        a['amount'] = round2(a['amount'] - bl['amount'])
-                        if a['amount'] <= 0:
-                            allocs.remove(a)
+                is_donation_return = False
+                for d in donations:
+                    if d['booking_id'] == orig_bid:
+                        is_donation_return = True
+                        break
+                if is_donation_return:
+                    allocs.append({
+                        'booking_id': bl['booking_id'], 'date': bl['date'],
+                        'member_id': '', 'rule': 'R-48',
+                        'item_year': str(year), 'item_kind': 'donation_return',
+                        'amount': abs(bl['amount'])
+                    })
+                else:
+                    for a in allocs:
+                        if a.get('booking_id') == orig_bid and a.get('rule') not in ('R-47',):
+                            a['amount'] = round2(a['amount'] - bl['amount'])
+                            if a['amount'] <= 0:
+                                allocs.remove(a)
             continue
-        
         ref = bl.get('reference', '')
         sender = bl.get('sender', '')
         norm_ref = normalize_text(ref)
         norm_sender = normalize_text(sender)
-        
-        # R-40: Member number in reference
+        if is_donation(norm_ref, norm_sender):
+            donations.append({
+                'booking_id': bl['booking_id'],
+                'date': bl['date'],
+                'amount': bl['amount'],
+                'sender': sender
+            })
+            continue
         member_ids_in_ref = extract_member_ids_from_text(ref)
         if len(member_ids_in_ref) == 1:
             mid = member_ids_in_ref[0]
@@ -641,9 +662,7 @@ def process_matching(all_bl, open_items, members, config, year, today, credit_us
                         'amount': remaining
                     })
                 continue
-        
         if len(member_ids_in_ref) > 1:
-            # R-45: Multiple member IDs
             remaining = bl['amount']
             for mid in member_ids_in_ref:
                 if mid in oi_by_member and remaining > 0:
@@ -661,9 +680,7 @@ def process_matching(all_bl, open_items, members, config, year, today, credit_us
                         })
                         item['amount_open'] = round2(item['amount_open'] - pay)
                         remaining = round2(remaining - pay)
-            # Rest goes to credit for the last member with open items
             if remaining > 0:
-                # Find the last member that had items
                 last_mid = None
                 for mid in member_ids_in_ref:
                     if mid in oi_by_member:
@@ -683,9 +700,6 @@ def process_matching(all_bl, open_items, members, config, year, today, credit_us
                         'reference': ref, 'reason': 'no_match'
                     })
             continue
-        
-        # R-41: Family
-        # First try exact family match
         family_match = find_family_payment(norm_ref, norm_sender, members_by_norm_last_orig)
         if family_match:
             family_id, mids = family_match
@@ -730,11 +744,8 @@ def process_matching(all_bl, open_items, members, config, year, today, credit_us
                         'reference': ref, 'reason': 'no_match'
                     })
             continue
-        
-        # R-41 with multiple families: try R-42 first, then R-43 on sender only
-        # Find all families with matching last name
         family_keywords = ['familie', 'family', 'fam']
-        matching_families = {}  # fid -> [mids]
+        matching_families = {}
         for kw in family_keywords:
             for text in [norm_ref, norm_sender]:
                 idx = text.find(kw)
@@ -746,15 +757,11 @@ def process_matching(all_bl, open_items, members, config, year, today, credit_us
                         for (ln2, fid), mids in members_by_norm_last_orig.items():
                             if ln2 == last_name:
                                 matching_families[fid] = mids
-        
         if matching_families:
-            # Try R-42 first
             sender_iban = bl.get('sender_iban', '')
             iban_match = find_iban_match(sender_iban, members, oi_by_member)
             if iban_match:
-                # Check if this member belongs to one of the matching families
-                mid_iban = iban_match
-                m_iban = members.get(mid_iban, {}).get('family_id', '').strip()
+                m_iban = members.get(iban_match, {}).get('family_id', '').strip()
                 if m_iban in matching_families:
                     family_id = m_iban
                     mids = matching_families[family_id]
@@ -799,8 +806,6 @@ def process_matching(all_bl, open_items, members, config, year, today, credit_us
                                 'reference': ref, 'reason': 'no_match'
                             })
                     continue
-            
-            # R-42 didn't help, try R-43 on sender only
             name_match = find_name_match('', norm_sender, members, oi_by_member)
             if name_match:
                 m_fam = members.get(name_match, {}).get('family_id', '').strip()
@@ -848,11 +853,7 @@ def process_matching(all_bl, open_items, members, config, year, today, credit_us
                                 'reference': ref, 'reason': 'no_match'
                             })
                     continue
-            
-            # Neither R-42 nor R-43 found a matching member, fall through to R-42/R-43
             pass
-        
-        # R-42: IBAN
         sender_iban = bl.get('sender_iban', '')
         iban_match = find_iban_match(sender_iban, members, oi_by_member)
         if iban_match:
@@ -881,8 +882,6 @@ def process_matching(all_bl, open_items, members, config, year, today, credit_us
                     'amount': remaining
                 })
             continue
-        
-        # R-43: Name
         name_match = find_name_match(norm_ref, norm_sender, members, oi_by_member)
         if name_match:
             mid = name_match
@@ -910,14 +909,13 @@ def process_matching(all_bl, open_items, members, config, year, today, credit_us
                     'amount': remaining
                 })
             continue
-        
-        # No match
         unmatched.append({
             'booking_id': bl['booking_id'], 'date': bl['date'],
             'amount': bl['amount'], 'sender': sender,
             'reference': ref, 'reason': 'no_match'
         })
-    return allocs, unmatched, returned_booking_ids, dict(new_credits)
+    return allocs, unmatched, returned_booking_ids, dict(new_credits), donations
+
 
 def process_reminders(members, open_items, config, reminders_prev, reminder_blocks, mandates, year, today):
     due_date = parse_date(config['due_date'])
@@ -1157,58 +1155,60 @@ def process_events(events, registrations, members, year, today):
         })
     return event_participants, events_summary, event_items
 
+
 def process_bookkeeping(config, open_items, expenses, opening_balances,
-                       unmatched, allocs, credit_usage_total, returned_booking_ids, rem_items, event_items):
+                       unmatched, allocs, credit_usage_total, returned_booking_ids, rem_items, event_items, donations):
     year = config['year']
     journal_entries = []
     entry_counter = [0]
-    def add_entry(d, text, debit, credit, amount):
+    def add_entry(d, group_num, text, debit, credit, amount):
         entry_counter[0] += 1
-        journal_entries.append((d, entry_counter[0], text, debit, credit, amount))
-    # 1. Opening balance
+        journal_entries.append((d, group_num, entry_counter[0], text, debit, credit, amount))
     for ob in opening_balances:
         acct = ob['account']
         bal = float(ob['balance'])
         if bal > 0:
-            add_entry(date(year, 1, 1), 'Opening balance', acct, '9100', bal)
+            add_entry(date(year, 1, 1), 1, 'Opening balance', acct, '9100', bal)
         elif bal < 0:
-            add_entry(date(year, 1, 1), 'Opening balance', '9100', acct, abs(bal))
-    # 2. Fee items (only for the billed year)
+            add_entry(date(year, 1, 1), 1, 'Opening balance', '9100', acct, abs(bal))
     for item in open_items:
         if item['kind'] == 'fee' and item['year'] == year:
-            add_entry(item['date'], f"Fee {item['year']} {item['member_id']}", '1100', '3000', item['amount'])
-    # 3. Reminder/return fees
+            add_entry(item['date'], 2, 'Fee {} {}'.format(item['year'], item['member_id']), '1100', '3000', item['amount'])
     for item in rem_items:
         if item['kind'] == 'reminder_fee':
-            add_entry(item['date'], f"Reminder fee {item['member_id']}", '1100', '3100', item['amount'])
-    # 4. Event fees (member)
+            add_entry(item['date'], 3, 'Reminder fee {}'.format(item['member_id']), '1100', '3100', item['amount'])
     for item in event_items:
         if item['kind'] == 'event':
-            add_entry(item['date'], f"Event {item.get('event_id', '')} {item['member_id']}", '1100', '3200', item['amount'])
-    # 5. Payments that paid items (not credit allocations)
+            add_entry(item['date'], 4, 'Event {} {}'.format(item.get('event_id', ''), item['member_id']),
+                     '1100', '3200', item['amount'])
+    # Aggregate payments by booking_id to create one journal entry per payment
+    payment_totals = {}
+    payment_dates = {}
     for alloc in allocs:
-        if alloc.get('booking_id') and alloc.get('item_kind') != 'credit':
-            add_entry(alloc['date'], f"Payment {alloc['booking_id']}", '1020', '1100', alloc['amount'])
-    # 6. Credit allocations
+        if alloc.get('booking_id') and alloc.get('item_kind') != 'credit' and alloc.get('rule') not in ('R-47',):
+            bid = alloc['booking_id']
+            payment_totals[bid] = payment_totals.get(bid, 0) + alloc['amount']
+            payment_dates[bid] = alloc['date']
+    for bid in sorted(payment_totals.keys()):
+        add_entry(payment_dates[bid], 5, 'Payment {}'.format(bid), '1020', '1100', payment_totals[bid])
     for alloc in allocs:
         if alloc.get('item_kind') == 'credit':
-            add_entry(alloc['date'], f"Credit {alloc['booking_id']}", '1020', '2000', alloc['amount'])
-    # 7. Credit used (R-47)
+            add_entry(alloc['date'], 6, 'Credit {}'.format(alloc['booking_id']), '1020', '2000', alloc['amount'])
     for mid, used in credit_usage_total.items():
-        add_entry(date(year, 1, 1), f"Credit used {mid}", '2000', '1100', used)
-    # 8. Unmatched receipts
+        add_entry(date(year, 1, 1), 7, 'Credit used {}'.format(mid), '2000', '1100', used)
     for um in unmatched:
-        add_entry(um['date'], f"Unassigned {um['booking_id']}", '1020', '2100', um['amount'])
-    # 9. Expenses
+        add_entry(um['date'], 8, 'Unassigned {}'.format(um['booking_id']), '1020', '2100', um['amount'])
+    for d in donations:
+        add_entry(d['date'], 8, 'Donation {}'.format(d['booking_id']), '1020', '3300', d['amount'])
     for exp in expenses:
         acct = exp['account']
         amt = float(exp['amount'])
         paid_from = exp.get('paid_from', '')
         credit_acct = '1000' if paid_from == 'cash' else '1020'
-        add_entry(parse_date(exp['date']), f"Receipt {exp['receipt_id']} {exp.get('text', '')}", acct, credit_acct, amt)
-    journal_entries.sort(key=lambda x: (x[0], x[1]))
+        add_entry(parse_date(exp['date']), 9, 'Receipt {} {}'.format(exp['receipt_id'], exp.get('text', '')), acct, credit_acct, amt)
+    journal_entries.sort(key=lambda x: (x[0], x[1], x[3]))
     journal_rows = []
-    for i, (d, num, text, debit, credit, amount) in enumerate(journal_entries):
+    for i, (d, group_num, num, text, debit, credit, amount) in enumerate(journal_entries):
         if amount > 0:
             journal_rows.append({
                 'entry_id': i + 1,
@@ -1233,9 +1233,9 @@ def process_bookkeeping(config, open_items, expenses, opening_balances,
     balances = {}
     for acct in ['1000', '1020', '1100', '2000', '2100']:
         if acct in acct_totals:
-            balances[acct] = fmt(acct_totals[acct]['debit'] - acct_totals[acct]['credit'])
+            balances[acct] = round2(acct_totals[acct]['debit'] - acct_totals[acct]['credit'])
         else:
-            balances[acct] = '0.00'
+            balances[acct] = 0.0
     closing = {
         'year': year,
         'income': round2(income),
@@ -1245,7 +1245,7 @@ def process_bookkeeping(config, open_items, expenses, opening_balances,
     }
     return journal_rows, trial_balance, closing, acct_totals
 
-def generate_report(members, fees, open_items, acct_totals, config, year, today):
+def generate_report(members, fees, open_items, acct_totals, config, year, today, donations):
     active_members = []
     for mid, m in members.items():
         jo = parse_date(m.get('joined', ''))
@@ -1270,6 +1270,7 @@ def generate_report(members, fees, open_items, acct_totals, config, year, today)
                        for i in items if i['amount_open'] > 0 and i['year'] < year)
     event_income = round2(acct_totals['3200']['credit'] - acct_totals['3200']['debit']) if '3200' in acct_totals else 0.0
     unassigned = round2(acct_totals['2100']['credit'] - acct_totals['2100']['debit']) if '2100' in acct_totals else 0.0
+    donations_total = round2(acct_totals['3300']['credit'] - acct_totals['3300']['debit']) if '3300' in acct_totals else 0.0
     fees_collected = 0.0
     for item in open_items:
         if item['kind'] == 'fee' and item['year'] == year:
@@ -1284,7 +1285,8 @@ def generate_report(members, fees, open_items, acct_totals, config, year, today)
         'open_total': round2(open_total),
         'open_previous_years': round2(open_previous),
         'event_income': event_income,
-        'unassigned_receipts': unassigned
+        'unassigned_receipts': unassigned,
+        'donations': donations_total
     }
 
 def process_privacy(privacy_requests, members, audit_lines, open_items, deleted_members_set):
@@ -1343,22 +1345,22 @@ def generate_letters(members, open_items, reminders, config, year, today):
         items = [i for i in open_items if i['member_id'] == mid and i['amount_open'] > 0]
         items.sort(key=lambda x: (x['year'], item_kind_order(x['kind']), x['date']))
         lines = [
-            f'{first_name} {last_name}',
+            '{} {}'.format(first_name, last_name),
             street,
-            f'{zip_code} {city}',
+            '{} {}'.format(zip_code, city),
             '',
-            f'Reminder {level} for the membership fee {year}',
+            'Reminder {} for the membership fee {}'.format(level, year),
             '',
-            f'Dear {first_name} {last_name},',
+            'Dear {} {},'.format(first_name, last_name),
             '',
             'according to our records the following amounts are still open:'
         ]
         for item in items:
-            lines.append(f'  {item["year"]} {item["kind"]} {fmt(item["amount_open"])}')
+            lines.append('  {} {} {}'.format(item['year'], item['kind'], fmt(item['amount_open'])))
         if fee > 0:
-            lines.append(f'  {year} reminder_fee {fmt(fee)}')
+            lines.append('  {} reminder_fee {}'.format(year, fmt(fee)))
         lines.append('')
-        lines.append(f'Total: {fmt(open_amount + fee)}')
+        lines.append('Total: {}'.format(fmt(open_amount + fee)))
         lines.append('')
         if level == 1:
             lines.append('Please pay within 30 days.')
@@ -1367,10 +1369,11 @@ def generate_letters(members, open_items, reminders, config, year, today):
         elif level == 3:
             lines.append('This is our final notice. Please pay within 10 days.')
         lines.append('')
-        lines.append(f'{creditor}, treasurer')
+        lines.append('{}, treasurer'.format(creditor))
         letter_text = '\n'.join(lines) + '\n'
         letters.append((mid, letter_text))
     return letters
+
 
 def batch_run(input_dir, output_dir):
     config = load_config(input_dir)
@@ -1390,51 +1393,28 @@ def batch_run(input_dir, output_dir):
     events = read_csv_file(os.path.join(input_dir, 'events.csv'))
     registrations = read_csv_file(os.path.join(input_dir, 'registrations.csv'))
     privacy_requests = read_csv_file(os.path.join(input_dir, 'privacy_requests.csv'))
-    
-    # Step 1: Apply member changes
     members, rejected_changes, audit_lines = apply_member_changes(members_raw, member_changes, today)
     original_members = {m['member_id']: dict(m) for m in members_raw}
-    
-    # Step 2: Build status history
     status_history = build_status_history(members, member_changes, today)
-    
-    # Step 3: Compute fees
     fees, duplicates = compute_fees(members, config, discounts, year, status_history)
-    
-    # Step 4: Create open items
     open_items = create_open_items(open_items_prev, fees, year)
-    
-    # Step 5: First R-47 - Apply previous credits before bank lines
-    r47_allocs_1, credit_used_map = apply_credits_r47(open_items, credits_prev, year, date(year, 1, 1))
-    
-    # Step 6: Process events to create event items (before bank lines for R-47)
     event_participants, events_summary, event_items = process_events(
         events, registrations, members, year, today)
     for ei in event_items:
         open_items.append(ei)
-    
-    # Step 7: Process bank lines and matching
+    r47_allocs_1, credit_used_map = apply_credits_r47(open_items, credits_prev, year, date(year, 1, 1))
     all_bl = process_bank_lines(input_dir, year, today)
-    allocs_bank, unmatched, returned_booking_ids, new_credits = process_matching(
+    allocs_bank, unmatched, returned_booking_ids, new_credits, donations = process_matching(
         all_bl, open_items, members, config, year, today, credit_used_map, credits_prev, original_members)
-    
-    # Step 8: Second R-47 - Apply remaining credits after bank lines
-    r47_allocs_2, _ = apply_credits_r47(open_items, credits_prev, year, today)
-    
-    # Step 9: Process reminders
+    credit_usage_total = {}  # Initialize before second R-47
+    r47_allocs_2, _ = apply_credits_r47(open_items, credits_prev, year, today, credit_usage_total)
     reminders, rem_items = process_reminders(
         members, open_items, config, reminders_prev, reminder_blocks, mandates, year, today)
     for item in rem_items:
         open_items.append(item)
-    
-    # Step 10: Process direct debit
     collections, dd_txs = process_direct_debit(
         members, mandates, collections_prev, open_items, config, year, today, returned_booking_ids)
-    
-    # Step 11: Generate letters
     letters = generate_letters(members, open_items, reminders, config, year, today)
-    
-    # Step 12: Bookkeeping
     credit_usage_total = {}
     for cp in credits_prev:
         mid = cp['member_id']
@@ -1449,24 +1429,17 @@ def batch_run(input_dir, output_dir):
             if a['member_id'] == mid:
                 used += a['amount']
         credit_usage_total[mid] = used
-    
     journal, trial_balance, closing, acct_totals = process_bookkeeping(
         config, open_items, expenses, opening_balances,
-        unmatched, allocs_bank, credit_usage_total, returned_booking_ids, rem_items, event_items)
-    
-    # Step 13: Report
-    report = generate_report(members, fees, open_items, acct_totals, config, year, today)
-    
-    # Step 14: Privacy
+        unmatched, allocs_bank, credit_usage_total, returned_booking_ids, rem_items, event_items, donations)
+    report = generate_report(members, fees, open_items, acct_totals, config, year, today, donations)
     deleted_members_set = set()
     privacy_log, privacy_files = process_privacy(
         privacy_requests, members, audit_lines, open_items, deleted_members_set)
-    
     for pf in privacy_files:
         if pf[0] == 'deleted':
             mid = pf[1]
             rid = pf[2]
-            # Find the request date from privacy_requests
             req_date = ''
             for req in privacy_requests:
                 if req.get('request_id') == rid:
@@ -1480,9 +1453,7 @@ def batch_run(input_dir, output_dir):
                 'old_value': '',
                 'new_value': 'deleted'
             })
-    
     all_allocs = r47_allocs_1 + r47_allocs_2 + allocs_bank
-    
     credits_csv = {}
     for cp in credits_prev:
         mid = cp['member_id']
@@ -1493,19 +1464,19 @@ def batch_run(input_dir, output_dir):
             credits_csv[mid] = round2(credits_csv.get(mid, 0) + remaining)
     for mid, amt in new_credits.items():
         credits_csv[mid] = round2(credits_csv.get(mid, 0) + amt)
-    
     deleted_members = set(deleted_members_set)
     write_all_outputs(output_dir, members, rejected_changes, audit_lines, duplicates, fees,
                      open_items, unmatched, all_allocs, credits_csv, returned_booking_ids,
                      reminders, rem_items, letters, journal, trial_balance, closing,
                      collections, dd_txs, event_participants, events_summary, report,
-                     privacy_log, privacy_files, deleted_members, config, year, today)
+                     privacy_log, privacy_files, deleted_members, config, year, today, donations)
+
 
 def write_all_outputs(output_dir, members, rejected_changes, audit_lines, duplicates, fees,
                      open_items, unmatched, allocs, credits_csv, returned_booking_ids,
                      reminders, rem_items, letters, journal, trial_balance, closing,
                      collections, dd_txs, event_participants, events_summary, report,
-                     privacy_log, privacy_files, deleted_members, config, year, today):
+                     privacy_log, privacy_files, deleted_members, config, year, today, donations):
     mo = []
     for mid in sorted(members.keys()):
         m = dict(members[mid])
@@ -1591,7 +1562,6 @@ def write_all_outputs(output_dir, members, rejected_changes, audit_lines, duplic
     io.sort(key=lambda x: (x['member_id'], x['year'], item_kind_order(x['kind']), x['date']))
     write_csv_file(os.path.join(output_dir, 'open_items.csv'), io,
                   ['member_id', 'year', 'kind', 'date', 'amount_original', 'amount_open'])
-    # Format reminders with proper decimal places
     rem_out = []
     for r in reminders:
         rem_out.append({
@@ -1641,6 +1611,12 @@ def write_all_outputs(output_dir, members, rejected_changes, audit_lines, duplic
                                 audit_lines, fees, allocs, open_items, reminders, event_participants)
     write_csv_file(os.path.join(output_dir, 'privacy_log.csv'), privacy_log,
                   ['request_id', 'date', 'member_id', 'type', 'result'])
+    do = [{'booking_id': d['booking_id'], 'date': d['date'].isoformat() if isinstance(d.get('date'), date) else str(d.get('date', '')),
+           'amount': fmt(d['amount']), 'sender': d.get('sender', '')}
+          for d in donations]
+    write_csv_file(os.path.join(output_dir, 'donations.csv'), do,
+                  ['booking_id', 'date', 'amount', 'sender'])
+
 
 def write_pain008(filepath, txs, config):
     year = config['year']
@@ -1780,7 +1756,7 @@ def serve_mode(output_dir, port):
                     self.send_response(404)
                     self.send_header('Content-Type', 'application/json')
                     self.end_headers()
-                    self.wfile.write(json.dumps({'error': 'not found'}).encode())
+                    self.wfile.write(json.dumps({'error': 'no report'}).encode())
             else:
                 self.send_response(404)
                 self.send_header('Content-Type', 'application/json')

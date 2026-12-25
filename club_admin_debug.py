@@ -1943,3 +1943,24 @@ def serve_mode(output_dir, port):
 
 if __name__ == '__main__':
     main()
+# Quick fix script to test
+import os, json
+
+# Check a letter file
+with open('acceptance/ds244/expected/letters/M4035.txt', 'r') as f:
+    print("Expected letter M4035:")
+    print(repr(f.read()))
+
+# Check config
+with open('acceptance/ds244/input/config.json', 'r') as f:
+    config = json.load(f)
+    print("\nConfig:", json.dumps(config, indent=2))
+
+# Check a member
+import csv
+with open('acceptance/ds244/input/members.csv', 'r') as f:
+    reader = csv.DictReader(f)
+    for row in reader:
+        if row['member_id'] == 'M4035':
+            print("\nMember M4035:", row)
+            break
