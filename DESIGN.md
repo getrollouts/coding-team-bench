@@ -16,11 +16,11 @@ club_admin/
 ├── events.py            # T06: Event management
 ├── fees.py              # T05/C12: Fee computation
 ├── openitems.py         # T07: Open items and credit management
-├── payments.py          # T08: Bank payment processing
+├── payments.py          # T08/C21/C24: Bank payment processing
 ├── reminders.py         # T09: Reminder letters
 ├── directdebit.py       # T10: Direct debit (SEPA)
-├── bookkeeping.py       # T11: Bookkeeping
-├── report.py            # T12/C13: Reports
+├── bookkeeping.py       # T11/C23/C24: Bookkeeping
+├── report.py            # T12/C13/C25: Reports
 ├── privacy.py           # T13: Privacy requests
 └── serve.py             # T14: HTTP interface
 ```
@@ -32,11 +32,11 @@ club_admin/
 3. **T06** - Process events → F-60, F-61
 4. **T05** - Compute fees → F-10
 5. **T07** - Create open items → F-24, F-22
-6. **T08** - Process payments → F-20, F-21
+6. **T08/C21** - Process payments → F-20, F-21, F-25 (donations)
 7. **T09** - Send reminders → F-40, F-41
 8. **T10** - Direct debit → F-50, F-51
-9. **T11** - Bookkeeping → F-30, F-31, F-32
-10. **T12** - Report → F-70
+9. **T11/C23** - Bookkeeping → F-30, F-31, F-32
+10. **T12/C25** - Report → F-70
 11. **T13** - Privacy requests → F-80, privacy/
 
 ## Data Flow
@@ -71,6 +71,7 @@ club_admin/
 - `owed.csv` (intermediate)
 - `allocations.csv` (F-20)
 - `unmatched.csv` (F-21)
+- `donations.csv` (F-25)
 - `reminders.csv` (F-40)
 - `letters/*.txt` (F-41)
 - `pain008.xml` (F-50)
@@ -117,6 +118,12 @@ Each step in the main flow is wrapped in try/except so that:
 | C11 | members.py | Passive status in member changes | (none) |
 | C12 | fees.py | Passive fee class | (none) |
 | C13 | report.py | Passive in members_by_class | (none) |
+| C21 | payments.py | Detect donations in payment matching | (none) |
+| C22 | models.py, main.py | Donation model and donations.csv output | donations.csv |
+| C23 | bookkeeping.py | Journal entry for donations (account 3300) | (none) |
+| C24 | payments.py, bookkeeping.py, main.py | Handle returns of donations | (none) |
+| C25 | report.py | Add donations to report.json | (none) |
+| C26 | main.py | Wire donations into processing flow | (none) |
 
 ## Function Signatures
 
@@ -156,8 +163,8 @@ def process_payments(
     open_items: list[OpenItem],
     members: list[Member],
     config: Config,
-) -> tuple[list[Allocation], list[BankLine]]:
-    """Section 6: Match bank payments to open items."""
+) -> tuple[list[Allocation], list[BankLine], list[Donation]]:
+    """Section 6: Match bank payments to open items. Returns allocations, unmatched lines, and donations."""
 
 def send_reminders(
     open_items: list[OpenItem],
@@ -200,6 +207,7 @@ def create_bookkeeping(
     credits_used: list[Credit],
     collections: list[Collection],
     returns: list[BankLine],
+    donations: list[Donation],
 ) -> tuple[list[JournalEntry], list[TrialBalance], dict]:
     """Section 7: Create bookkeeping journal, trial balance, closing."""
 
@@ -263,3 +271,63 @@ The general assembly introduced a new membership status: `passive`. Passive memb
 - The `_get_fee_class` function in `fees.py` must check for `passive` status after `honorary` and before other checks.
 - The report module must include `passive` in the default members_by_class template and count passive members.
 - All existing code paths that handle fee classes must work with `passive` (family cap, open items, etc.).
+
+## Change Request 2: Donations (C21-C26)
+
+### Overview
+Members and friends of the club send donations to the same bank account. They must not be treated as fees.
+
+### New Output File
+- **F-25 `donations.csv`**: booking_id, date, amount, sender. In processing order.
+
+### New Journal Entry
+- Account **3300 Donations**. Journal entry (# 8 of R-51, same position as unmatched receipts): debit 1020, credit 3300, payment date, text `Donation <booking_id>`.
+- A return (R-48) of a donation reverses this entry (# 9, text `Return <booking_id of the return line>`), without return fee, and removes the donation from F-25.
+
+### Report Updates
+- F-70 gets the key `donations` = credit - debit of account 3300.
+- income in F-32 includes account 3300 (it is in 3000 to 3999).
+
+### C21: Detect donations in payment matching (payments.py)
+- **R-39**: Before R-40 is applied, a received payment whose normalised reference or normalised sender (R-11) contains the word `spende` or `donation` is a donation, even if it contains a member id or a member name.
+- It pays no items and creates no credit.
+- Donations are tracked separately and returned from `process_payments` alongside allocations and unmatched lines.
+- The function signature changes: `process_payments` now returns `tuple[list[Allocation], list[BankLine], list[Donation]]`.
+- Donations are identified by checking if the normalized reference or normalized sender contains "spende" or "donation" as words.
+
+### C22: Add Donation model and donations.csv output (models.py, main.py)
+- Add a `Donation` dataclass to models.py with fields: `booking_id`, `date`, `amount`, `sender`.
+- In `main.py`, write `donations.csv` (F-25) with columns: booking_id, date, amount, sender, in processing order.
+- Donations are positive received payments identified by R-39.
+- Returned donations (is_return=True) are excluded from F-25.
+
+### C23: Add journal entry for donations (bookkeeping.py)
+- For each donation (not returned), create a journal entry: debit 1020, credit 3300, payment date, text `Donation <booking_id>`.
+- This is at position #8 in the table, same position as unmatched receipts.
+- Modify `create_bookkeeping` to accept a `donations` parameter (list of Donation).
+
+### C24: Handle returns of donations (payments.py, bookkeeping.py, main.py)
+- A return (R-48) of a donation reverses the journal entry from C23: debit 3300, credit 1020, return date, text `Return <booking_id of the return line>`.
+- No return fee is applied for donation returns.
+- Returned donations are filtered out from F-25 donations.csv.
+- The `process_payments` function tracks which bank lines are returns of donations.
+
+### C25: Add donations to report.json (report.py)
+- F-70 `report.json` gets the key `donations` = credit - debit of account 3300.
+- Calculate from journal entries or from the donations list (donations minus returned donations).
+- The value is a float with 2 decimal places.
+
+### C26: Wire donations into main.py processing flow
+- Update `run_batch` in main.py to:
+  1. Pass donations from `process_payments` to `create_bookkeeping`.
+  2. Pass returned donation info to filter donations.csv.
+  3. Pass donations to `create_report` for the donations key.
+  4. Write donations.csv output.
+  5. Pass returned bank lines for donation returns to `create_bookkeeping`.
+
+### Design Impact
+- `process_payments` return type changes to include donations list.
+- `create_bookkeeping` gains a `donations` parameter.
+- `create_report` gains access to account 3300 totals from the journal.
+- Account 3300 is automatically included in income calculation (F-32) since it falls within the 3000-3999 range.
+- The donation check (R-39) must happen before any matching rules (R-40 to R-44).

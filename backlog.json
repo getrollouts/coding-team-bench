@@ -333,7 +333,7 @@
   {
     "id": "C12",
     "title": "Add passive fee class in fee computation",
-    "description": "Update _get_fee_class in fees.py to handle passive members per R-24: after checking for honorary, if the status on the given day is 'passive', return 'passive' regardless of age. The fee for passive is read from config.json fees dict. This affects class_h1/class_h2 and fee_h1/fee_h2 in F-10.",
+    "description": "Update _get_fee_class in fees.py to handle passive members per R-24: after checking for honorary, if the status on the given day is 'passive', return 'passive' regardless of age. The fee for passive class is read from config.json fees dict. This affects class_h1/class_h2 and fee_h1/fee_h2 in F-10.",
     "rules": [
       "R-20",
       "R-21",
@@ -361,6 +361,106 @@
     ],
     "depends_on": [
       "T12"
+    ]
+  },
+  {
+    "id": "C21",
+    "title": "Detect donations in payment matching (R-39)",
+    "description": "Implement R-39: Before R-40 is applied, a received payment whose normalised reference or normalised sender (R-11) contains the word 'spende' or 'donation' is a donation, even if it contains a member id or a member's name. It pays no items and creates no credit. Modify process_payments in payments.py to check for donation keywords before matching rules. Donations are tracked separately and not added to allocations or unmatched.",
+    "rules": [
+      "R-39"
+    ],
+    "outputs": [],
+    "files": [
+      "club_admin/payments.py"
+    ],
+    "depends_on": [
+      "T08"
+    ]
+  },
+  {
+    "id": "C22",
+    "title": "Add Donation model and donations.csv output (F-25)",
+    "description": "Add a Donation dataclass to models.py with fields: booking_id, date, amount, sender. In process_payments, collect all donation bank lines. In main.py, write donations.csv (F-25) with columns: booking_id, date, amount, sender, in processing order. Donations are positive received payments identified by R-39.",
+    "rules": [
+      "R-39"
+    ],
+    "outputs": [
+      "donations.csv"
+    ],
+    "files": [
+      "club_admin/models.py",
+      "club_admin/payments.py",
+      "club_admin/main.py"
+    ],
+    "depends_on": [
+      "C21"
+    ]
+  },
+  {
+    "id": "C23",
+    "title": "Add journal entry for donations (account 3300)",
+    "description": "Implement the new account 3300 Donations. In bookkeeping (R-51, entry #8 position), for each donation: debit 1020, credit 3300, payment date, text 'Donation <booking_id>'. This is at the same position as unmatched receipts (#8 in the table). Modify create_bookkeeping in bookkeeping.py to accept a donations parameter and create these journal entries.",
+    "rules": [
+      "R-39",
+      "R-51"
+    ],
+    "outputs": [],
+    "files": [
+      "club_admin/bookkeeping.py"
+    ],
+    "depends_on": [
+      "C22"
+    ]
+  },
+  {
+    "id": "C24",
+    "title": "Handle returns of donations (R-48)",
+    "description": "A return (R-48) of a donation reverses the journal entry from C23 (#9, text 'Return <booking_id of the return line>'), with debit and credit swapped, no return fee, and removes the donation from F-25 donations.csv. In payments.py, returns that correspond to donations (is_return=True and the original was a donation) should be tracked. In bookkeeping.py, add journal entry #9 for donation returns. In main.py, filter out returned donations from the donations.csv output.",
+    "rules": [
+      "R-48",
+      "R-39"
+    ],
+    "outputs": [],
+    "files": [
+      "club_admin/payments.py",
+      "club_admin/bookkeeping.py",
+      "club_admin/main.py"
+    ],
+    "depends_on": [
+      "C23"
+    ]
+  },
+  {
+    "id": "C25",
+    "title": "Add donations to report.json (F-70)",
+    "description": "F-70 report.json gets the key 'donations' = credit - debit of account 3300. Modify create_report in report.py to calculate the donations total from the journal entries (or from the donations list). The value should be a float with 2 decimal places.",
+    "rules": [
+      "R-39"
+    ],
+    "outputs": [],
+    "files": [
+      "club_admin/report.py"
+    ],
+    "depends_on": [
+      "C23"
+    ]
+  },
+  {
+    "id": "C26",
+    "title": "Wire donations into main.py processing flow",
+    "description": "Update the main.py batch processing flow to: 1) Pass donations from process_payments to create_bookkeeping. 2) Pass returned donation info to filter donations.csv. 3) Pass donations to create_report for the donations key. 4) Write donations.csv output. 5) Pass returned bank lines for donation returns to create_bookkeeping.",
+    "rules": [
+      "R-39",
+      "R-48"
+    ],
+    "outputs": [],
+    "files": [
+      "club_admin/main.py"
+    ],
+    "depends_on": [
+      "C24",
+      "C25"
     ]
   }
 ]
