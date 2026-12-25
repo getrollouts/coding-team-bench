@@ -1,0 +1,4000 @@
+╭────────────────────────────────── New run ───────────────────────────────────╮
+│                                                                              │
+│ You are part of a software team that builds a program for a client. In the   │
+│ repository:                                                                  │
+│ - BRIEF.md: the client's letter. CLIENT_SPEC.md: the binding specification   │
+│ (where they differ, CLIENT_SPEC.md is right). TASK.md: the version to build. │
+│ - examples/: example inputs. acceptance/: data sets the board checked by     │
+│ hand (input and expected output); `python acceptance/run_acceptance.py`      │
+│   shows every difference. Nobody may change acceptance/.                     │
+│ Fixed rules: Python 3.13 with the standard library, pandas and duckdb; no    │
+│ internet; no package installs. You work only through the tools               │
+│ list_files, read_file, write_file, append_file and run (paths relative to    │
+│ the repository root). Long files: write in parts with append_file;           │
+│ read in parts with read_file(path, offset). Write the output of your own     │
+│ trial runs to /tmp, never into the repository.                               │
+│                                                                              │
+│ Your role: DEVELOPER. You work on exactly one ticket on your own copy of the │
+│ repository; other developers work on other tickets at the same               │
+│ time and their work is merged after yours or before yours. Read DESIGN.md,   │
+│ the parts of CLIENT_SPEC.md your ticket refers to and the code               │
+│ you need. Implement the ticket completely, add tests for it in a new file    │
+│ tests/test_<ticket id lowercase>.py (existing test files may not be          │
+│ changed), and check with `python tests/run_all.py` and `python               │
+│ acceptance/run_acceptance.py`. Keep the interfaces in DESIGN.md; if you      │
+│ must change one, update DESIGN.md and all callers. Do not work on other      │
+│ tickets.                                                                     │
+│ After you finish, your change goes through CI (all tests, contract tests,    │
+│ acceptance must not get worse, and the outputs of your ticket                │
+│ listed in "must_be_exact" must match the acceptance data; an output of your  │
+│ ticket that needs rules of a later ticket only has to stay                   │
+│ free of regressions) and a code review.                                      │
+│                                                                              │
+│ === Your ticket ===                                                          │
+│ {                                                                            │
+│  "id": "T03",                                                                │
+│  "title": "Duplicate detection",                                             │
+│  "description": "Implement R-11 (normalised names: lower case, ae/oe/ue/ss,  │
+│ accents removed, non a-z replaced by space, spaces collapsed) and R-12       │
+│ (duplicate detection). Two members are duplicates if: (a) same non-empty     │
+│ email (case-insensitive), or (b) same birth date AND Levenshtein distance    │
+│ between normalised first_name last_name <= 2. Email wins if both apply.      │
+│ Produce duplicates.csv (F-02) with member_id_a < member_id_b, sorted by      │
+│ member_id_a then member_id_b.",                                              │
+│  "rules": [                                                                  │
+│   "R-11",                                                                    │
+│   "R-12"                                                                     │
+│  ],                                                                          │
+│  "outputs": [                                                                │
+│   "duplicates.csv"                                                           │
+│  ],                                                                          │
+│  "files": [                                                                  │
+│   "members.csv"                                                              │
+│  ],                                                                          │
+│  "depends_on": [                                                             │
+│   "T02"                                                                      │
+│  ],                                                                          │
+│  "must_be_exact": [                                                          │
+│   "duplicates.csv",                                                          │
+│   "members_current.csv",                                                     │
+│   "rejected_changes.csv"                                                     │
+│  ]                                                                           │
+│ }                                                                            │
+│                                                                              │
+│ === Map of the repository (files and functions) ===                          │
+│ .git                                                                         │
+│ .gitignore                                                                   │
+│ BRIEF.md                                                                     │
+│ CHECKS.md                                                                    │
+│ CLIENT_SPEC.md                                                               │
+│ DESIGN.md                                                                    │
+│ TASK.md                                                                      │
+│ backlog.json                                                                 │
+│ run.sh                                                                       │
+│ club_admin/__init__.py:                                                      │
+│ club_admin/bookkeeping.py: create_bookkeeping()                              │
+│ club_admin/directdebit.py: collect_direct_debit()                            │
+│ club_admin/events.py: process_events()                                       │
+│ club_admin/fees.py: compute_fees()                                           │
+│ club_admin/io.py: read_csv_file(), read_json_file(), write_csv_file(),       │
+│ write_json_file(), write_text_file(), read_config(), read_members(),         │
+│ read_member_changes(), read_open_items_prev(), read_credits_prev(),          │
+│ read_discounts(), read_bank_csv(), read_bank_camt(), read_expenses(),        │
+│ read_opening_balances(), read_reminders_prev(), read_reminder_blocks(),      │
+│ read_mandates(), read_collections_prev(), read_events(), read_regist         │
+│ club_admin/main.py: df_from_records(), fmt_amount(), fmt_date(), fmt_int(),  │
+│ fmt_float(), write_member_csv(), write_rejected_changes(), write_audit(),    │
+│ write_duplicates(), write_fees(), write_open_items(), write_allocations(),   │
+│ write_credits(), write_owed(), write_reminders(), write_journal(),           │
+│ write_trial_balance(), write_closing(), write_event_participants(),          │
+│ write_events_summary(), write_collections(), write_pain008()                 │
+│ club_admin/members.py: _normalize(), apply_member_changes(),                 │
+│ detect_duplicates(), _levenshtein()                                          │
+│ club_admin/models.py: Member, MemberChange, OpenItemPrev, CreditPrev,        │
+│ Discount, BankLine, Expense, OpeningBalance, ReminderPrev, ReminderBlock,    │
+│ Mandate, CollectionPrev, Event, Registration, PrivacyRequest, Config, Fee,   │
+│ OpenItem, Allocation, Credit, Reminder, JournalEntry, TrialBalance,          │
+│ EventParticipant, EventSummary, Collection, RejectedChange, AuditEntry,      │
+│ Duplicate, PrivacyLogEntry, apply_member_changes(), detect_dupl              │
+│ club_admin/openitems.py: compute_open_items()                                │
+│ club_admin/payments.py: process_payments()                                   │
+│ club_admin/privacy.py: handle_privacy_requests()                             │
+│ club_admin/reminders.py: send_reminders()                                    │
+│ club_admin/report.py: create_report()                                        │
+│ club_admin/serve.py: start_server()                                          │
+│ tests/__init__.py:                                                           │
+│ tests/run_all.py: main()                                                     │
+│ tests/test_contracts.py: run_test()                                          │
+│ tests/test_t02.py: test_apply_member_changes_basic(),                        │
+│ test_apply_member_changes_unknown_member(),                                  │
+│ test_apply_member_changes_unknown_field(),                                   │
+│ test_apply_member_changes_date_ordering(),                                   │
+│ test_apply_member_changes_future_ignored(),                                  │
+│ test_apply_member_changes_status_change(),                                   │
+│ test_apply_member_changes_empty_value(), test_apply_member_changes_left(),   │
+│ test_detect_duplicates_email(), test_detect_duplicates_name_birth_not_dup    │
+│ tests/test_t03.py: test_normalize_lowercase(), test_normalize_umlauts(),     │
+│ test_normalize_accents(), test_normalize_non_az(),                           │
+│ test_normalize_no_leading_trailing_space(), test_normalize_combined(),       │
+│ test_levenshtein_same_strings(), test_levenshtein_single_insertion(),        │
+│ test_levenshtein_single_deletion(), test_levenshtein_single_substitution(),  │
+│ test_levenshtein_distance_examples(),                                        │
+│ test_detect_duplicates_email_case_insens                                     │
+│ tests/test_t04.py: test_audit_entries_from_member_changes(),                 │
+│ test_audit_empty_value(), test_audit_status_change(),                        │
+│ test_deletion_audit_entry(), test_deletion_audit_entry_order(),              │
+│ test_failed_deletion_no_audit(), test_multiple_deletions_in_request_order(), │
+│ test_combined_audit_all_changes_then_deletions(),                            │
+│ test_no_deletion_for_unknown_member(), test_access_request_no_audit(),       │
+│ run_test()                                                                   │
+│                                                                              │
+│ === Feedback from your last attempt (CI) ===                                 │
+│ tests fail (RESULT passed=3 failed=1): FAIL test_t04:                        │
+│ test_combined_audit_all_changes_then_deletions:; FAIL test_t04:              │
+│ test_combined_audit_all_changes_then_deletions:                              │
+│                                                                              │
+│ Acceptance details:                                                          │
+│ 8390.00,6535.00,1855.00                                                      │
+│     missing:    2000,20.00,665.00,-645.00                                    │
+│     missing:    2100,0.00,600.00,-600.00                                     │
+│     missing:    3000,0.00,7470.00,-7470.00                                   │
+│     missing:    3100,0.00,20.00,-20.00                                       │
+│     missing:    3200,0.00,650.00,-650.00                                     │
+│   closing.json: expected {"year": 2026, "income": 8140.0, "expenses":        │
+│ 5896.97, "result": 2243.03, "balances": {"1000": 2539.33, "1020": 10016.7,   │
+│ "1100": 1855.0, "2000": -645.0, "2100": -600.0}}                             │
+│     got      {}                                                              │
+│   pain008.xml: missing                                                       │
+│   collections.csv: 0 of 3 expected rows found, 0 unexpected rows             │
+│     missing:    MD0005,M3714,RCUR,120.00                                     │
+│     missing:    MD0006,M3779,RCUR,25.00                                      │
+│     missing:    MD0008,M6544,FRST,140.00                                     │
+│   event_participants.csv: 0 of 48 expected rows found, 0 unexpected rows     │
+│     missing:    E01,G0010,M8225,,place,20.00                                 │
+│     missing:    E01,G0006,M0673,,place,20.00                                 │
+│     missing:    E01,G0013,M3680,,cancelled,0.00                              │
+│     missing:    E01,G0012,M0860,,place,20.00                                 │
+│     missing:    E01,G0007,M8857,,place,20.00                                 │
+│     missing:    E01,G0004,M4167,,place,0.00                                  │
+│     missing:    E01,G0003,M2858,,place,0.00                                  │
+│     missing:    E01,G0002,M3431,,place,20.00                                 │
+│   events_summary.csv: 0 of 4 expected rows found, 0 unexpected rows          │
+│     missing:    E01,Summer party,2026-03-22,13,12,0,180.00,50.00             │
+│     missing:    E02,Ski day,2026-03-08,13,11,0,180.00,50.00                  │
+│     missing:    E03,Summer party,2026-02-25,11,9,0,100.00,90.00              │
+│     missing:    E04,General assembly dinner,2026-12-11,5,5,0,0.00,0.00       │
+│   report.json: expected {"year": 2026, "members_total": 91,                  │
+│ "members_by_class": {"adult": 31, "youth": 28, "student": 10, "pensioner":   │
+│ 21, "honorary": 1}, "joined_in_year": 15, "left_in_year": 4, "fees_billed":  │
+│ 7470.0, "fees_collected": 5950.0, "open_total": 1855.0,                      │
+│ "open_previous_years": 100.0, "event_income": 650.0, "unassigned_receipts":  │
+│ 600.0}                                                                       │
+│     got      {}                                                              │
+│ SET ds66: NOT OK (0.227) wrong outputs: fees.csv, allocations.csv,           │
+│ unmatched.csv, credits.csv, owed.csv, open_items.csv, reminders.csv,         │
+│ letters, journal.csv, trial_balance.csv, closing.json, pain008.xml,          │
+│ collections.csv, event_participants.csv, events_summary.csv, report.json,    │
+│ privacy                                                                      │
+│   fees.csv: 0 of 97 expected rows found, 0 unexpected rows                   │
+│     missing:    M0075,2026,youth,youth,30.00,30.00,0.00,0.00,60.00           │
+│     missing:    M0156,2026,pensioner,pensioner,40.00,40.00,0.00,0.00,80.00   │
+│     missing:    M0201,2026,youth,youth,30.00,30.00,0.00,0.00,60.00           │
+│     missing:    M0281,2026,youth,youth,30.00,30.00,0.00,0.00,60.00           │
+│     missing:    M0283,2026,youth,youth,30.00,30.00,0.00,60.00,0.00           │
+│     missing:    M0385,2026,pensioner,pensioner,40.00,40.00,0.00,0.00,80.00   │
+│     missing:    M0391,2026,adult,adult,60.00,60.00,0.00,0.00,120.00          │
+│     missing:    M0570,2026,adult,adult,60.00,60.00,0.00,0.00,120.00          │
+│   allocations.csv: header expected ['booking_id', 'date', 'member_id',       │
+│ 'rule', 'item_year', 'item_kind', 'amount'], got ['booking_id', 'date',      │
+│ 'member_id', 'amount', 'item_member_id', 'item_year', 'item_kind',           │
+│ 'item_date', 'item_amount_original']                                         │
+│   unmatched.csv: header expected ['booking_id', 'date', 'amount', 'sender',  │
+│ 'reference', 'reason'], got ['booking_id', 'date', 'amount', 'sender',       │
+│ 'sender_iban', 'reference']                                                  │
+│   credits.csv: 0 of 6 expected rows found, 0 unexpected rows                 │
+│     missing:    M3367,20.00                                                  │
+│     missing:    M5020,150.00                                                 │
+│     missing:    M5112,5.00                                                   │
+│     missing:    M5747,60.00                                                  │
+│     missing:    M8109,30.00                                                  │
+│     missing:    M8273,25.00                                                  │
+│   owed.csv: 0 of 40 expected rows found, 0 unexpected rows                   │
+│     missing:    M0156,20.00                                                  │
+│     missing:    M0385,80.00                                                  │
+│     missing:    M1139,20.00                                                  │
+│     missing:    M1140,140.00                                                 │
+│     missing:    M1146,60.00                                                  │
+│     missing:    M1431,145.00                                                 │
+│     missing:    M1560,70.00                                                  │
+│     missing:    M1628,60.00                                                  │
+│   open_items.csv: 0 of 56 expected rows found, 0 unexpected rows             │
+│     missing:    M0156,2026,event,2026-01-06,20.00,20.00                      │
+│     missing:    M0385,2026,fee,2026-01-01,80.00,80.00                        │
+│     missing:    M1139,2026,fee,2026-01-01,60.00,20.00                        │
+│     missing:    M1140,2026,fee,2026-01-01,120.00,120.00                      │
+│     missing:    M1140,2026,event,2026-01-06,20.00,20.00                      │
+│     missing:    M1146,2026,fee,2026-01-01,60.00,60.00                        │
+│     missing:    M1431,2026,fee,2026-01-01,120.00,120.00                      │
+│     missing:    M1431,2026,event,2026-06-16,25.00,25.00                      │
+│   reminders.csv: 0 of 30 expected rows found, 0 unexpected rows              │
+│     missing:    M0385,2026,1,80.00,0.00                                      │
+│     missing:    M1139,2026,1,20.00,0.00                                      │
+│     missing:    M1140,2026,1,140.00,0.00                                     │
+│     missing:    M1146,2026,1,60.00,0.00                                      │
+│     missing:    M1560,2026,2,60.00,10.00                                     │
+│     missing:    M1628,2026,1,60.00,0.00                                      │
+│     missing:    M1879,2026,1,120.00,0.00                                     │
+│     missing:    M2739,2026,1,40.00,0.00                                      │
+│   letters/M0385.txt: missing                                                 │
+│   letters/M1139.txt: missing                                                 │
+│   letters/M1140.txt: missing                                                 │
+│   letters/M1146.txt: missing                                                 │
+│   letters/M1560.txt: missing                                                 │
+│   letters/M1628.txt: missing                                                 │
+│   letters/M1879.txt: missing                                                 │
+│   letters/M2739.txt: missing                                                 │
+│   letters/M2861.txt: missing                                                 │
+│   letters/M2992.txt: missing                                                 │
+│   letters/M3299.txt: missing                                                 │
+│   letters/M4478.txt: missing                                                 │
+│   letters/M4818.txt: missing                                                 │
+│   letters/M5176.txt: missing                                                 │
+│   letters/M5218.txt: missing                                                 │
+│   letters/M5272.txt: missing                                                 │
+│   letters/M5444.txt: missing                                                 │
+│   letters/M6084.txt: missing                                                 │
+│   letters/M6336.txt: missing                                                 │
+│   letters/M6916.txt: missing                                                 │
+│   letters/M6982.txt: missing                                                 │
+│   letters/M7503.txt: missing                                                 │
+│   letters/M7510.txt: missing                                                 │
+│   letters/M7677.txt: missing                                                 │
+│   letters/M7751.txt: missing                                                 │
+│   letters/M7836.txt: missing                                                 │
+│   letters/M8562.txt: missing                                                 │
+│   letters/M8770.txt: missing                                                 │
+│   letters/M9537.txt: missing                                                 │
+│   letters/M9900.txt: missing                                                 │
+│   journal.csv: 0 of 212 expected rows found, 0 unexpected rows               │
+│     missing:    1,2026-01-01,1000,9100,4166.00,Opening balance               │
+│     missing:    2,2026-01-01,1020,9100,10227.00,Opening balance              │
+│     missing:    3,2026-01-01,1100,9100,530.00,Opening balance                │
+│     missing:    4,2026-01-01,9100,2000,17.50,Opening balance                 │
+│     missing:    5,2026-01-01,1100,3000,80.00,Fee 2026 M0156                  │
+│     missing:    6,2026-01-01,1100,3000,60.00,Fee 2026 M0201                  │
+│     missing:    7,2026-01-01,1100,3000,60.00,Fee 2026 M0281                  │
+│     missing:    8,2026-01-01,1100,3000,80.00,Fee 2026 M0385                  │
+│   trial_balance.csv: 0 of 13 expected rows found, 0 unexpected rows          │
+│     missing:    1000,4476.00,844.43,3631.57                                  │
+│     missing:    1020,16923.00,5550.61,11372.39                               │
+│     missing:    1100,8275.00,5087.50,3187.50                                 │
+│     missing:    2000,17.50,307.50,-290.00                                    │
+│     missing:    2100,0.00,1336.00,-1336.00                                   │
+│     missing:    3000,0.00,7220.00,-7220.00                                   │
+│     missing:    3100,0.00,50.00,-50.00                                       │
+│     missing:    3200,0.00,785.00,-785.00                                     │
+│   closing.json: expected {"year": 2026, "income": 8055.0, "expenses":        │
+│ 6395.04, "result": 1659.96, "balances": {"1000": 3631.57, "1020": 11372.39,  │
+│ "1100": 3187.5, "2000": -290.0, "2100": -1336.0}}                            │
+│     got      {}                                                              │
+│   pain008.xml: missing                                                       │
+│   collections.csv: 0 of 2 expected rows found, 0 unexpected rows             │
+│     missing:    MD0004,M1431,FRST,145.00                                     │
+│     missing:    MD0008,M8466,FRST,80.00                                      │
+│   event_participants.csv: 0 of 60 expected rows found, 0 unexpected rows     │
+│     missing:    E01,G0010,M3019,,cancelled,0.00                              │
+│     missing:    E01,G0014,M4035,,cancelled,0.00                              │
+│     missing:    E01,G0001,M1631,,cancelled,0.00                              │
+│     missing:    E01,G0020,M2992,,place,20.00                                 │
+│     missing:    E01,G0004,M6336,,place,20.00                                 │
+│     missing:    E01,G0015,M1140,,place,20.00                                 │
+│     missing:    E01,G0018,M9900,,place,20.00                                 │
+│     missing:    E01,G0013,M7121,,cancelled,0.00                              │
+│   events_summary.csv: 0 of 4 expected rows found, 0 unexpected rows          │
+│     missing:    E01,General assembly dinner,2026-01-06,14,13,0,200.00,0.00   │
+│     missing:    E02,Summer party,2026-06-26,10,7,0,60.00,60.00               │
+│     missing:    E03,General assembly dinner,2026-06-16,12,10,0,175.00,90.00  │
+│     missing:    E04,Ski day,2026-11-26,6,6,3,40.00,160.00                    │
+│   report.json: expected {"year": 2026, "members_total": 90,                  │
+│ "members_by_class": {"adult": 33, "youth": 32, "student": 7, "pensioner":    │
+│ 16, "honorary": 2}, "joined_in_year": 13, "left_in_year": 7, "fees_billed":  │
+│ 7220.0, "fees_collected": 4570.0, "open_total": 3187.5,                      │
+│ "open_previous_years": 120.0, "event_income": 785.0, "unassigned_receipts":  │
+│ 1336.0}                                                                      │
+│     got      {}                                                              │
+│   privacy/M1932.json: missing                                                │
+│   privacy/M2739.json: missing                                                │
+│   privacy/M7836.json: missing                                                │
+│ ACCEPTANCE exact=0 of=3 mean=0.2424                                          │
+│                                                                              │
+│                                                                              │
+│ Your previous attempt's code is already in the repository (on top of the     │
+│ current main). Do not start over: fix the problems listed above in that      │
+│ code.                                                                        │
+│                                                                              │
+│ Finish with final_answer and a short summary of what you did.                │
+│                                                                              │
+╰─ OpenAIModel - qwen3.6-35b-a3b ──────────────────────────────────────────────╯
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(list_files("."))                                                        
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+.gitignore (19)
+BRIEF.md (2368)
+CHECKS.md (20089)
+CLIENT_SPEC.md (23124)
+DESIGN.md (4318)
+TASK.md (131)
+backlog.json (11202)
+run.sh (993)
+acceptance/README.md (140)
+acceptance/SCOPE (2)
+acceptance/run_acceptance.py (7738)
+acceptance/ds44/expected/allocations.csv (4774)
+acceptance/ds44/expected/audit.csv (568)
+acceptance/ds44/expected/closing.json (187)
+acceptance/ds44/expected/collections.csv (135)
+acceptance/ds44/expected/credits.csv (115)
+acceptance/ds44/expected/duplicates.csv (49)
+acceptance/ds44/expected/event_participants.csv (1565)
+acceptance/ds44/expected/events_summary.csv (278)
+acceptance/ds44/expected/fees.csv (5302)
+acceptance/ds44/expected/journal.csv (10475)
+acceptance/ds44/expected/members_current.csv (11951)
+acceptance/ds44/expected/open_items.csv (1873)
+acceptance/ds44/expected/owed.csv (410)
+acceptance/ds44/expected/pain008.xml (3945)
+acceptance/ds44/expected/privacy_log.csv (174)
+acceptance/ds44/expected/rejected_changes.csv (33)
+acceptance/ds44/expected/reminders.csv (476)
+acceptance/ds44/expected/report.json (351)
+acceptance/ds44/expected/trial_balance.csv (373)
+acceptance/ds44/expected/unmatched.csv (670)
+acceptance/ds44/expected/letters/M0145.txt (241)
+acceptance/ds44/expected/letters/M0240.txt (246)
+acceptance/ds44/expected/letters/M1206.txt (254)
+acceptance/ds44/expected/letters/M1765.txt (265)
+acceptance/ds44/expected/letters/M3157.txt (268)
+acceptance/ds44/expected/letters/M3262.txt (245)
+acceptance/ds44/expected/letters/M3822.txt (256)
+acceptance/ds44/expected/letters/M4233.txt (281)
+acceptance/ds44/expected/letters/M4488.txt (310)
+acceptance/ds44/expected/letters/M4578.txt (296)
+acceptance/ds44/expected/letters/M4745.txt (275)
+acceptance/ds44/expected/letters/M4812.txt (268)
+acceptance/ds44/expected/letters/M5344.txt (253)
+acceptance/ds44/expected/letters/M6219.txt (262)
+acceptance/ds44/expected/letters/M7132.txt (250)
+acceptance/ds44/expected/letters/M8581.txt (246)
+acceptance/ds44/expected/letters/M9318.txt (257)
+acceptance/ds44/expected/letters/M9504.txt (262)
+acceptance/ds44/expected/privacy/M4745.json (1094)
+acceptance/ds44/expected/privacy/M5668.json (1281)
+acceptance/ds44/expected/privacy/M6219.json (1706)
+acceptance/ds44/expected/privacy/M8880.json (1135)
+acceptance/ds44/input/bank_2026a.csv (2372)
+acceptance/ds44/input/bank_2026b.csv (2610)
+acceptance/ds44/input/collections_prev.csv (124)
+acceptance/ds44/input/config.json (409)
+acceptance/ds44/input/credits_prev.csv (42)
+acceptance/ds44/input/events.csv (255)
+acceptance/ds44/input/expenses.csv (542)
+acceptance/ds44/input/mandates.csv (570)
+acceptance/ds44/input/member_changes.csv (522)
+acceptance/ds44/input/members.csv (11926)
+acceptance/ds44/input/open_items_prev.csv (216)
+acceptance/ds44/input/opening_balances.csv (78)
+acceptance/ds44/input/privacy_requests.csv (147)
+acceptance/ds44/input/registrations.csv (2241)
+acceptance/ds44/input/reminder_blocks.csv (59)
+acceptance/ds44/input/reminders_prev.csv (170)
+acceptance/ds55/expected/allocations.csv (4562)
+acceptance/ds55/expected/audit.csv (676)
+acceptance/ds55/expected/closing.json (188)
+acceptance/ds55/expected/collections.csv (111)
+acceptance/ds55/expected/credits.csv (115)
+acceptance/ds55/expected/duplicates.csv (54)
+acceptance/ds55/expected/event_participants.csv (1513)
+acceptance/ds55/expected/events_summary.csv (275)
+acceptance/ds55/expected/fees.csv (5246)
+acceptance/ds55/expected/journal.csv (9216)
+acceptance/ds55/expected/members_current.csv (11753)
+acceptance/ds55/expected/open_items.csv (1352)
+acceptance/ds55/expected/owed.csv (338)
+acceptance/ds55/expected/pain008.xml (3425)
+acceptance/ds55/expected/privacy_log.csv (208)
+acceptance/ds55/expected/rejected_changes.csv (33)
+acceptance/ds55/expected/reminders.csv (453)
+acceptance/ds55/expected/report.json (351)
+acceptance/ds55/expected/trial_balance.csv (377)
+acceptance/ds55/expected/unmatched.csv (458)
+acceptance/ds55/expected/letters/M0064.txt (246)
+acceptance/ds55/expected/letters/M0665.txt (276)
+acceptance/ds55/expected/letters/M1375.txt (258)
+acceptance/ds55/expected/letters/M1451.txt (245)
+acceptance/ds55/expected/letters/M2656.txt (244)
+acceptance/ds55/expected/letters/M2858.txt (244)
+acceptance/ds55/expected/letters/M3197.txt (245)
+acceptance/ds55/expected/letters/M4167.txt (294)
+acceptance/ds55/expected/letters/M4422.txt (242)
+acceptance/ds55/expected/letters/M4608.txt (250)
+acceptance/ds55/expected/letters/M5322.txt (241)
+acceptance/ds55/expected/letters/M6356.txt (259)
+acceptance/ds55/expected/letters/M7538.txt (254)
+acceptance/ds55/expected/letters/M8405.txt (242)
+acceptance/ds55/expected/letters/M9078.txt (263)
+acceptance/ds55/expected/letters/M9670.txt (246)
+acceptance/ds55/expected/letters/M9875.txt (268)
+acceptance/ds55/input/bank_2026a.csv (1956)
+acceptance/ds55/input/bank_2026b.csv (2107)
+acceptance/ds55/input/collections_prev.csv (106)
+acceptance/ds55/input/config.json (409)
+acceptance/ds55/input/credits_prev.csv (42)
+acceptance/ds55/input/events.csv (255)
+acceptance/ds55/input/expenses.csv (538)
+acceptance/ds55/input/mandates.csv (570)
+acceptance/ds55/input/member_changes.csv (520)
+acceptance/ds55/input/members.csv (11870)
+acceptance/ds55/input/open_items_prev.csv (211)
+acceptance/ds55/input/opening_balances.csv (77)
+acceptance/ds55/input/privacy_requests.csv (147)
+acceptance/ds55/input/registrations.csv (2212)
+acceptance/ds55/input/reminder_blocks.csv (59)
+acceptance/ds55/input/reminders_prev.csv (170)
+acceptance/ds66/expected/allocations.csv (3635)
+acceptance/ds66/expected/audit.csv (678)
+acceptance/ds66/expected/closing.json (190)
+acceptance/ds66/expected/collections.csv (86)
+acceptance/ds66/expected/credits.csv (89)
+acceptance/ds66/expected/duplicates.csv (49)
+acceptance/ds66/expected/event_participants.csv (1919)
+acceptance/ds66/expected/events_summary.csv (287)
+acceptance/ds66/expected/fees.csv (5194)
+acceptance/ds66/expected/journal.csv (9914)
+acceptance/ds66/expected/members_current.csv (12021)
+acceptance/ds66/expected/open_items.csv (2281)
+acceptance/ds66/expected/owed.csv (512)
+acceptance/ds66/expected/pain008.xml (2168)
+acceptance/ds66/expected/privacy_log.csv (191)
+acceptance/ds66/expected/rejected_changes.csv (33)
+acceptance/ds66/expected/reminders.csv (774)
+acceptance/ds66/expected/report.json (351)
+acceptance/ds66/expected/trial_balance.csv (375)
+acceptance/ds66/expected/unmatched.csv (1093)
+acceptance/ds66/expected/letters/M0385.txt (245)
+acceptance/ds66/expected/letters/M1139.txt (244)
+acceptance/ds66/expected/letters/M1140.txt (266)
+acceptance/ds66/expected/letters/M1146.txt (245)
+acceptance/ds66/expected/letters/M1560.txt (272)
+acceptance/ds66/expected/letters/M1628.txt (246)
+acceptance/ds66/expected/letters/M1879.txt (244)
+acceptance/ds66/expected/letters/M2739.txt (252)
+acceptance/ds66/expected/letters/M2861.txt (244)
+acceptance/ds66/expected/letters/M2992.txt (286)
+acceptance/ds66/expected/letters/M3299.txt (249)
+acceptance/ds66/expected/letters/M4478.txt (259)
+acceptance/ds66/expected/letters/M4818.txt (247)
+acceptance/ds66/expected/letters/M5176.txt (271)
+acceptance/ds66/expected/letters/M5218.txt (278)
+acceptance/ds66/expected/letters/M5272.txt (245)
+acceptance/ds66/expected/letters/M5444.txt (243)
+acceptance/ds66/expected/letters/M6084.txt (248)
+acceptance/ds66/expected/letters/M6336.txt (313)
+acceptance/ds66/expected/letters/M6916.txt (260)
+acceptance/ds66/expected/letters/M6982.txt (245)
+acceptance/ds66/expected/letters/M7503.txt (239)
+acceptance/ds66/expected/letters/M7510.txt (247)
+acceptance/ds66/expected/letters/M7677.txt (301)
+acceptance/ds66/expected/letters/M7751.txt (243)
+acceptance/ds66/expected/letters/M7836.txt (239)
+acceptance/ds66/expected/letters/M8562.txt (252)
+acceptance/ds66/expected/letters/M8770.txt (250)
+acceptance/ds66/expected/letters/M9537.txt (246)
+acceptance/ds66/expected/letters/M9900.txt (263)
+acceptance/ds66/expected/privacy/M1932.json (842)
+acceptance/ds66/expected/privacy/M2739.json (952)
+acceptance/ds66/expected/privacy/M7836.json (936)
+acceptance/ds66/input/bank_2026a.csv (2311)
+acceptance/ds66/input/bank_2026b.csv (2162)
+acceptance/ds66/input/collections_prev.csv (106)
+acceptance/ds66/input/config.json (409)
+acceptance/ds66/input/credits_prev.csv (40)
+acceptance/ds66/input/events.csv (266)
+acceptance/ds66/input/expenses.csv (535)
+acceptance/ds66/input/mandates.csv (570)
+acceptance/ds66/input/member_changes.csv (530)
+acceptance/ds66/input/members.csv (11974)
+acceptance/ds66/input/open_items_prev.csv (211)
+acceptance/ds66/input/opening_balances.csv (77)
+acceptance/ds66/input/privacy_requests.csv (147)
+acceptance/ds66/input/registrations.csv (2887)
+acceptance/ds66/input/reminder_blocks.csv (59)
+acceptance/ds66/input/reminders_prev.csv (170)
+club_admin/__init__.py (35)
+club_admin/bookkeeping.py (901)
+club_admin/directdebit.py (537)
+club_admin/events.py (449)
+club_admin/fees.py (377)
+club_admin/io.py (14757)
+club_admin/main.py (28392)
+club_admin/members.py (12431)
+club_admin/models.py (9747)
+club_admin/openitems.py (566)
+club_admin/payments.py (483)
+club_admin/privacy.py (5239)
+club_admin/reminders.py (572)
+club_admin/report.py (454)
+club_admin/serve.py (235)
+examples/bank_2026a.csv (723)
+examples/bank_2026b.csv (833)
+examples/collections_prev.csv (70)
+examples/config.json (409)
+examples/credits_prev.csv (30)
+examples/events.csv (210)
+examples/expenses.csv (413)
+examples/mandates.csv (252)
+examples/member_changes.csv (240)
+examples/members.csv (4972)
+examples/open_items_prev.csv (95)
+examples/opening_balances.csv (77)
+examples/privacy_requests.csv (118)
+examples/registrations.csv (2107)
+examples/reminder_blocks.csv (38)
+examples/reminders_prev.csv (74)
+tests/__init__.py (0)
+tests/run_all.py (2644)
+tests/test_contracts.py (6381)
+tests/test_t02.py (15227)
+tests/test_t03.py (15127)
+tests/test_t04.py (11492)
+
+Out: None
+[Step 1: Duration 2.18 seconds| Input tokens: 8,218 | Output tokens: 110]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 2 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(list_files("club_admin"))                                               
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+club_admin/__init__.py (35)
+club_admin/bookkeeping.py (901)
+club_admin/directdebit.py (537)
+club_admin/events.py (449)
+club_admin/fees.py (377)
+club_admin/io.py (14757)
+club_admin/main.py (28392)
+club_admin/members.py (12431)
+club_admin/models.py (9747)
+club_admin/openitems.py (566)
+club_admin/payments.py (483)
+club_admin/privacy.py (5239)
+club_admin/reminders.py (572)
+club_admin/report.py (454)
+club_admin/serve.py (235)
+
+Out: None
+[Step 2: Duration 0.47 seconds| Input tokens: 20,631 | Output tokens: 125]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 3 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(read_file("DESIGN.md", 0))                                              
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+# Design Document
+
+## Architecture Overview
+
+The club administration system is organized as a Python package `club_admin/` 
+with one module per functional area as planned in `backlog.json`.
+
+## Module Structure
+
+```
+club_admin/
+├── __init__.py          # Package marker
+├── main.py              # Main entry point, batch/serve modes, orchestration
+├── models.py            # Shared data types (dataclasses for all input/output)
+├── io.py                # Input/output utilities (CSV, JSON, XML reading)
+├── members.py           # T02/T03: Member changes, duplicate detection
+├── events.py            # T06: Event management
+├── fees.py              # T05: Fee computation
+├── openitems.py         # T07: Open items and credit management
+├── payments.py          # T08: Bank payment processing
+├── reminders.py         # T09: Reminder letters
+├── directdebit.py       # T10: Direct debit (SEPA)
+├── bookkeeping.py       # T11: Bookkeeping
+├── report.py            # T12: Reports
+├── privacy.py           # T13: Privacy requests
+└── serve.py             # T14: HTTP interface
+```
+
+## Processing Order (Section 2.2 of CLIENT_SPEC.md)
+
+1. **T02** - Apply member changes → F-01, F-03, F-04
+2. **T03** - Detect duplicates → F-02
+3. **T06** - Process events → F-60, F-61
+4. **T05** - Compute fees → F-10
+5. **T07** - Create open items → F-24, F-22
+6. **T08** - Process payments → F-20, F-21
+7. **T09** - Send reminders → F-40, F-41
+8. **T10** - Direct debit → F-50, F-51
+9. **T11** - Bookkeeping → F-30, F-31, F-32
+10. **T12** - Report → F-70
+11. **T13** - Privacy requests → F-80, privacy/
+
+## Data Flow
+
+### Input Files (read by `io.py`)
+- `config.json` → Config object
+- `members.csv` → list[Member]
+- `member_changes.csv` → list[MemberChange]
+- `open_items_prev.csv` → list[OpenItemPrev]
+- `credits_prev.csv` → list[CreditPrev]
+- `discounts.csv` → list[Discount]
+- `bank_*.csv` → list[BankLine]
+- `camt_*.xml` → list[BankLine]
+- `expenses.csv` → list[Expense]
+- `opening_balances.csv` → list[OpeningBalance]
+- `reminders_prev.csv` → list[ReminderPrev]
+- `reminder_blocks.csv` → list[ReminderBlock]
+- `mandates.csv` → list[Mandate]
+- `collections_prev.csv` → list[CollectionPrev]
+- `events.csv` → list[Event]
+- `registrations.csv` → list[Registration]
+- `privacy_requests.csv` → list[PrivacyRequest]
+
+### Output Files (written by `main.py`)
+- `members_current.csv` (F-01)
+- `duplicates.csv` (F-02)
+- `rejected_changes.csv` (F-03)
+- `audit.csv` (F-04)
+- `fees.csv` (F-10)
+- `open_items.csv` (F-24)
+- `credits.csv` (F-22)
+- `owed.csv` (intermediate)
+- `allocations.csv` (F-20)
+- `unmatched.csv` (F-21)
+- `reminders.csv` (F-40)
+- `letters/*.txt` (F-41)
+- `pain008.xml` (F-50)
+- `collections.csv` (F-51)
+- `event_participants.csv` (F-60)
+- `events_summary.csv` (F-61)
+- `journal.csv` (F-30)
+- `trial_balance.csv` (F-31)
+- `closing.json` (F-32)
+- `report.json` (F-70)
+- `privacy_log.csv` (F-80)
+- `privacy/*.json` (R-90)
+
+## Error Handling
+
+Each step in the main flow is wrapped in try/except so that:
+- NotImplementedError → prints warning to stderr, continues
+- Any other exception → prints warning + traceback to stderr, continues
+- Each step produces its own outputs independently
+- `bash run.sh examples <out>` exits with code 0
+
+## Testing
+
+- `tests/run_all.py` - Runs all test_*.py files
+- `tests/test_contracts.py` - Verifies all modules and function signatures exist
+
+## Ticket Assignment
+
+| Ticket | Module | Description | Outputs |
+|--------|--------|-------------|---------|
+| T01 | main.py, models.py, io.py | Skeleton, infrastructure | (this file) |
+| T02 | members.py | Member changes | F-01, F-03, F-04 |
+| T03 | members.py | Duplicate detection | F-02 |
+| T05 | fees.py | Fee computation | F-10 |
+| T06 | events.py | Event management | F-60, F-61 |
+| T07 | openitems.py | Open items, credits | F-24, F-22 |
+| T08 | payments.py | Bank payments | F-20, F-21 |
+| T09 | reminders.py | Reminder letters | F-40, F-41 |
+| T10 | directdebit.py | Direct debit | F-50, F-51 |
+| T11 | bookkeeping.py | Bookkeeping | F-30, F-31, F-32 |
+| T12 | report.py | Reports | F-70 |
+| T13 | privacy.py | Privacy requests | F-80, privacy/ |
+| T14 | serve.py | HTTP interface | HTTP |
+
+
+Out: None
+[Step 3: Duration 0.66 seconds| Input tokens: 33,299 | Output tokens: 144]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 4 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(read_file("CLIENT_SPEC.md", 0))                                         
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+# Club administration: specification of the board (version 2)
+
+This document is binding. Every rule has an identifier (R-xx). Every output file
+has an identifier (F-xx). The program is tested against these rules, also with 
+data that are not in `acceptance/`.
+
+## 1. How the program is run
+
+```
+bash run.sh <input_dir> <output_dir>          # batch run: reads all inputs, 
+writes all outputs
+bash run.sh serve <input_dir> <port>          # read-only HTTP interface 
+(section 13)
+```
+
+- Python 3.13 with the standard library, pandas and duckdb. No internet.
+- A batch run must finish within 120 seconds for up to 2000 members and 20000 
+bank lines.
+- A missing optional input file means "no data of this kind". A missing required
+file is an error: exit code 2 and a message on stderr.
+- All output files are UTF-8, CSV with a header line, comma separated, `\n` line
+endings, no index column. Amounts always with exactly two decimals and a dot 
+(`120.00`). Dates `YYYY-MM-DD`.
+- **R-01 Rounding.** Every amount that is computed is rounded to 2 decimals, 
+half up (0.005 becomes 0.01), at the moment it is computed, not only at the end.
+- **R-02 Sorting.** Unless a section says otherwise, rows are sorted by 
+`member_id` ascending, then by date ascending, then by the other columns as 
+written in the header, ascending.
+- **R-03 Ids.** Member ids have the form `M` followed by four digits (`M0042`); 
+comparisons are exact. Where ids are sorted (change_id, booking_id, reg_id, 
+request_id …), an id that consists only of digits is compared as a number, any 
+other id as text.
+
+## 2. Input files (in `<input_dir>`)
+
+| File | Required | Columns |
+|---|---|---|
+| `config.json` | yes | see 2.1 |
+| `members.csv` | yes | member_id, first_name, last_name, birth_date, street, 
+zip, city, email, iban, family_id, status, joined, left |
+| `member_changes.csv` | no | change_id, date, member_id, field, new_value |
+| `open_items_prev.csv` | no | member_id, year, kind, amount |
+| `credits_prev.csv` | no | member_id, amount |
+| `discounts.csv` | no | member_id, year, percent |
+| `bank_*.csv` | no | booking_id, date, amount, sender, sender_iban, reference |
+| `camt_*.xml` | no | CAMT.053 statements, see 6.2 |
+| `expenses.csv` | no | receipt_id, date, account, amount, text, paid_from |
+| `opening_balances.csv` | no | account, balance |
+| `reminders_prev.csv` | no | member_id, year, level, date |
+| `reminder_blocks.csv` | no | member_id, reason |
+| `mandates.csv` | no | mandate_id, member_id, iban, signed, status |
+| `collections_prev.csv` | no | mandate_id, date |
+| `events.csv` | no | event_id, name, date, capacity, fee_member, fee_guest, 
+deadline |
+| `registrations.csv` | no | reg_id, event_id, member_id, guest_name, 
+guest_birth_date, registered_at, cancelled_at |
+| `privacy_requests.csv` | no | request_id, date, member_id, type |
+
+`family_id`, `left`, `email`, `iban` may be empty. `status` is one of `regular`,
+`student`, `pensioner`, `honorary`. `registered_at` and `cancelled_at` are 
+timestamps `YYYY-MM-DDTHH:MM:SS`. In `registrations.csv` either `member_id` is 
+set (a member) or it is empty (a guest, with `guest_name` and possibly 
+`guest_birth_date`).
+
+### 2.1 config.json
+
+```json
+{
+  "year": 2026,
+  "today": "2026-12-15",
+  "fees": {"adult": 120, "youth": 60, "student": 80, "pensioner": 80, 
+"honorary": 0},
+  "family_cap": 260,
+  "due_date": "2026-03-31",
+  "collection_date": "2027-01-15",
+  "creditor": {"name": "SC Example", "iban": "CH9300762011623852957", 
+"creditor_id": "CH12ZZZ00000012345"},
+  "return_fee": 5,
+  "reminder_fees": {"1": 0, "2": 10, "3": 20}
+}
+```
+
+`year` is the year being billed. `today` is the date the run is made on; 
+everything "as of today" uses it, never the computer clock.
+
+### 2.2 Order of processing
+
+The program works in this order: apply member changes (3), compute fees (4), 
+create open items (5) including event fees (10), use previous credits (R-47), 
+process bank lines and returns in date order (6), use credits again (R-47), 
+reminders (8), direct debit (9), bookkeeping (7), privacy requests (12).
+
+## 3. Members
+
+**R-10 Applying changes.** `member_changes.csv` holds changes to the member 
+list. A change with `date` ≤ `today` is applied; later changes are ignored and 
+appear nowhere. Changes are applied in order of `date`, then `change_id`. 
+`field` is one of the columns of `members.csv` except `member_id`. `field = 
+status` changes the status from `date` on (the old status applies until the day 
+before). For all other fields only the value after all changes counts. `field = 
+left` sets the leaving date (the last day of membership). An empty `new_value` 
+clears the field. A change for an unknown member is not applied and is listed in
+F-03 with reason `unknown_member`. A change of an unknown field (or of 
+`member_id`) is listed with reason `unknown_field`.
+
+**F-01 `members_current.csv`**: all columns of `members.csv` as of `today`, 
+after applying R-10, for all members including former members. Deleted members 
+(R-91) are anonymised.
+
+**R-11 Normalised names.** For comparisons, a text is: lower case, `ä→ae`, 
+`ö→oe`, `ü→ue`, `ß→ss`, accents removed (`é→e`), every character except a-z 
+replaced by a space, spaces collapsed, no leading or trailing space.
+
+**R-12 Duplicates.** Two members are probable duplicates if (a) they have the 
+same email (case-insensitive, not empty), or (b) the same birth date and the 
+Levenshtein distance between their normalised "first_name last_name" is at most 
+2. Data as of today (F-01).
+
+**F-02 `duplicates.csv`**: member_id_a, member_id_b, reason (`email` or 
+`name_birth`; `email` wins if both apply). `member_id_a` < `member_id_b`. Sorted
+by member_id_a, member_id_b.
+
+**F-03 `rejected_changes.csv`**: change_id, member_id, field, reason. In the 
+order the changes are processed (R-10).
+
+**R-13 Audit.** Every applied change produces one audit line.
+
+**F-04 `audit.csv`**: date, change_id, member_id, field, old_value, new_value. 
+In the order the changes were applied, followed by deletions (R-91): one line 
+each with date = request date, change_id = request_id, field `*`, old_value 
+empty, new_value `deleted`.
+
+## 4. Fees
+
+**R-20 Fee class.** For a given day, the class of a member is: `honorary` if the
+status on that day is honorary; else `youth` if the member is younger than 18 on
+that day; else `student` if status is student; else `pensioner` if status is 
+pensioner or the member is 65 or older on that day; else `adult`. Age changes on
+the birthday (a member born 2008-03-10 is 18 from 2026-03-10).
+
+**R-21 Half years.** The year has two halves: H1 = 01-01 to 06-30, H2 = 07-01 to
+12-31. A member owes a half if he or she is a member on at least one day of that
+half (from `joined` to `left` inclusive; empty `left` = still a member). The fee
+for a half is half the annual fee of the class valid on the **first day of that 
+half on which the member is a member**.
+
+**R-22 Discount.** A discount in `discounts.csv` for the member and the billed 
+year reduces the member's year fee (sum of both halves) by `percent` %. Rounded 
+per R-01.
+
+**R-23 Family cap.** Members with the same non-empty `family_id` together pay at
+most `family_cap` per year (after discounts). If the sum is higher, the 
+difference is removed from the members' fees one after another, starting with 
+the youngest member (latest birth date; equal birth dates: higher member_id 
+first), each member's fee reduced at most to 0, until the sum equals the cap. 
+Honorary members count with 0.
+
+**F-10 `fees.csv`**: member_id, year, class_h1, class_h2, fee_h1, fee_h2, 
+discount, family_reduction, fee. `class_h1`/`fee_h1` empty and 0.00 if the half 
+is not owed (same for H2). Only members who owe at least one half (honorary 
+members too, with 0.00). `fee` = fee_h1 + fee_h2 − discount − family_reduction.
+
+## 5. Open items
+
+An open item is something a member owes: `kind` is `fee`, `reminder_fee`, 
+`return_fee` or `event`. Items from earlier years come from 
+`open_items_prev.csv` and are dated 01-01 of their year. The year fee (F-10, if 
+> 0) is an item of kind `fee` for `year`, dated 01-01 of the year or the join 
+date if later. Reminder fees (section 8), return fees (6.4) and event fees 
+(section 10) are items dated as described there; the year of an item is the year
+of its date.
+
+**R-30 Order of items.** Items of a member are ordered: older year first; within
+a year `fee`, `event`, `return_fee`, `reminder_fee`; then by date; then 
+event_id.
+
+Payments pay open items regardless of the item date.
+
+## 6. Payments
+
+### 6.1 Bank CSV
+
+All files `bank_*.csv` are read. `amount` > 0 is money received, < 0 money 
+returned by the bank (6.4). Lines with the same `booking_id` count once (the 
+first one in file name order).
+
+### 6.2 CAMT.053
+
+All files `camt_*.xml` are read (namespace 
+`urn:iso:std:iso:20022:tech:xsd:camt.053.001.08` or `.04`). Each `Ntry` is one 
+line: booking_id = `AcctSvcrRef` (or `NtryRef` if missing), date = `BookgDt/Dt`,
+amount = `Amt` (negative if `CdtDbtInd` = `DBIT`), and from the first 
+`NtryDtls/TxDtls`: sender = `RltdPties/Dbtr/Nm` (or `RltdPties/Dbtr/Pty/Nm`), 
+sender_iban = `RltdPties/DbtrAcct/Id/IBAN`, reference = all `RmtInf/Ustrd` 
+joined with a space. `RvslInd` = `true` marks a return (6.4). A booking_id that 
+appears in CSV and CAMT counts once (CAMT wins).
+
+### 6.3 Matching (R-40 to R-45)
+
+Bank lines are processed in order of date, then booking_id. For each received 
+payment, the first rule that applies decides:
+
+- **R-40 Member number.** The reference contains exactly one id of a member in 
+`members.csv` (case-insensitive, also written with a space or dash: `M 0042`, 
+`m-0042`; not part of a longer word or number). Several different member ids: 
+R-45.
+- **R-41 Family.** The normalised reference or the normalised sender contains 
+the word `familie`, `family` or `fam` followed by a word that equals the 
+normalised `last_name` of a member with a family_id. If members of exactly one 
+family have that last name, the payment belongs to that family. If several 
+families have that last name, the payment belongs to the family of the member 
+found by R-42 or, if R-42 finds no one, by R-43 applied to the sender only, 
+provided that exactly one member is found and that member belongs to one of 
+these families.
+- **R-42 IBAN.** `sender_iban` (spaces removed, upper case) equals the `iban` of
+exactly one member as of today.
+- **R-43 Name.** Exactly one member whose normalised "first_name last_name" or 
+"last_name first_name" (as of today) has a Levenshtein distance of at most 2 to 
+a sequence of the same number of consecutive words in the normalised reference 
+or in the normalised sender.
+- **R-44 Unmatched.** Otherwise the payment is unmatched (F-21).
+- **R-45 Several members.** With several member ids (R-40) the amount is 
+allocated to those members in the order they first appear in the reference, each
+up to his or her open amount; any rest goes to the last one as credit.
+
+**R-46 Allocation.** A payment to a member pays that member's open items in the 
+order R-30. A family payment pays the open items of all family members, member 
+by member in member_id order, each in the order R-30. Money left over becomes a 
+credit (for a family payment: credit of the family member with the lowest 
+member_id).
+
+**R-47 Credits.** Credits from `credits_prev.csv` are used before the bank lines
+of the run (date 01-01 of the year) to pay the member's open items (R-30). After
+all bank lines, all credits are used once more for open items (date `today`). 
+Credits are never paid out automatically.
+
+### 6.4 Returns
+
+**R-48** A negative bank line, or a CAMT entry with `RvslInd` true, whose 
+reference contains `RETURN` followed by a booking_id of an earlier processed 
+payment, reverses that payment completely: its allocations are undone (items 
+open again), any credit it created is removed, and a `return_fee` item of 
+`return_fee` from config is added, dated on the return date, for the member with
+the lowest member_id among the members the payment was allocated to. If the 
+returned payment was unmatched, only its booking is reversed (7), without fee. A
+negative line or reversal that does not refer to a known payment, or refers to a
+payment that was already returned, is listed in F-21 with reason 
+`unknown_return`.
+
+**F-20 `allocations.csv`**: booking_id, date, member_id, rule, item_year, 
+item_kind, amount. One row per booking, member, item year, item kind and rule 
+(amounts added up). rule is `R-40` to `R-43`, `R-45`, `R-47` (booking_id empty) 
+or `R-48` (booking_id of the return line, negative amounts). Credit created: 
+item_kind `credit`, item_year = billed year. Sorted by date, booking_id, 
+member_id, item_year, item_kind (in the order of R-30, `credit` last), rule.
+
+**F-21 `unmatched.csv`**: booking_id, date, amount, sender, reference, reason 
+(`no_match` or `unknown_return`). In processing order.
+
+**F-22 `credits.csv`**: member_id, amount. Only members with a credit > 0 after 
+the run.
+
+**F-23 `owed.csv`**: member_id, amount. The total of the member's open items 
+after the run (all years, all kinds, including new reminder fees), only members 
+with amount > 0. (Same file name and meaning as in the old program.)
+
+**F-24 `open_items.csv`**: member_id, year, kind, date, amount_original, 
+amount_open. All items with amount_open > 0, order R-30 within a member.
+
+## 7. Bookkeeping
+
+**R-50 Chart of accounts.** 1000 Cash, 1020 Bank, 1100 Member receivables, 2000 
+Member credits, 2100 Unassigned receipts, 3000 Membership fees, 3100 Reminder 
+and return fees, 3200 Event income, 4000 to 4999 expenses (as given in 
+`expenses.csv`), 9100 Opening balance. Opening balances of earlier receivables 
+and credits are part of `opening_balances.csv`; items from `open_items_prev.csv`
+and credits from `credits_prev.csv` are not booked again.
+
+**R-51 Journal entries.** One entry per business event, debit and credit 
+account, amount > 0. Entries with amount 0 are not written.
+
+| # | Event | Debit | Credit | Date | Text |
+|---|---|---|---|---|---|
+| 1 | Opening balance of an account with balance > 0 | the account | 9100 | 
+01-01 of year | `Opening balance` |
+| 1 | … with balance < 0 | 9100 | the account | 01-01 | `Opening balance` |
+| 2 | Year fee | 1100 | 3000 | item date | `Fee <year> <member_id>` |
+| 3 | Reminder or return fee | 1100 | 3100 | item date | `Reminder fee 
+<member_id>` or `Return fee <member_id>` |
+| 4 | Event fee (member) | 1100 | 3200 | event date | `Event <event_id> 
+<member_id>` |
+| 5 | Part of a payment that paid items (all members together) | 1020 | 1100 | 
+payment date | `Payment <booking_id>` |
+| 6 | Part of a payment that became credit | 1020 | 2000 | payment date | 
+`Credit <booking_id>` |
+| 7 | Credit used (R-47), per member | 2000 | 1100 | date of use | `Credit used 
+<member_id>` |
+| 8 | Unmatched receipt | 1020 | 2100 | payment date | `Unassigned <booking_id>`
+|
+| 9 | Return: reverse of entries 5, 6 or 8 of the returned payment (debit and 
+credit swapped) | | | return date | `Return <booking_id of the return line>` |
+| 10 | Expense | the expense account | 1000 if `paid_from` = cash, else 1020 | 
+receipt date | `Receipt <receipt_id> <text>` |
+| 11 | Guest event fee (paid in cash at the event) | 1000 | 3200 | event date | 
+`Event <event_id> guest <reg_id>` |
+
+**F-30 `journal.csv`**: entry_id, date, debit, credit, amount, text. `entry_id` 
+numbered 1, 2, 3 … in order of date, then the number # of the table, then text.
+
+**F-31 `trial_balance.csv`**: account, debit, credit, balance. One line per 
+account that appears in the journal, ascending; balance = debit − credit.
+
+**F-32 `closing.json`**: `{"year": …, "income": …, "expenses": …, "result": …, 
+"balances": {"1000": …, "1020": …, "1100": …, "2000": …, "2100": …}}`. income = 
+credit − debit of accounts 3000 to 3999; expenses = debit − credit of 4000 to 
+4999; result = income − expenses; balances of the five accounts as in F-31 (0 if
+not in the journal). Amounts as JSON numbers.
+
+## 8. Reminders
+
+**R-60 Due.** A year-fee item of the billed year that is still open after the 
+payments is overdue by `today − due_date` days (for members who joined after 
+due_date: `today − (join date + 30 days)`).
+
+**R-61 Level.** Overdue > 14 days: level 1; > 44: level 2; > 74: level 3. The 
+new level is at most one higher than the member's highest level in 
+`reminders_prev.csv` for the billed year (no previous reminder = level 0). If 
+the resulting level is not higher than the previous one, no reminder is sent.
+
+**R-62 Not reminded:** members in `reminder_blocks.csv`; members with an active 
+mandate (R-80); members whose total open amount (F-23 before reminder fees) is 
+below 5.00.
+
+**R-63 Fee.** A reminder of level L adds a `reminder_fee` item of 
+`reminder_fees[L]` (if > 0) dated `today`.
+
+**F-40 `reminders.csv`**: member_id, year, level, open_amount, fee. 
+`open_amount` = total open amount of the member before the new fee.
+
+**F-41 `letters/<member_id>.txt`**: exactly this text, with the placeholders 
+filled in (name and address as in F-01), one file per reminder, ending with a 
+newline:
+
+```
+<first_name> <last_name>
+<street>
+<zip> <city>
+
+Reminder <level> for the membership fee <year>
+
+Dear <first_name> <last_name>,
+
+according to our records the following amounts are still open:
+<one line per open item, in order R-30: "  <year> <kind> <amount_open>">
+<only if fee > 0: "  <year> reminder_fee <fee>">
+
+Total: <open_amount + fee>
+
+<level 1: "Please pay within 30 days.">
+<level 2: "Please pay within 14 days.">
+<level 3: "This is our final notice. Please pay within 10 days.">
+
+SC Example, treasurer
+```
+
+## 9. Direct debit
+
+**R-80 Active mandate.** A mandate with `status` = `active` and `signed` ≤ 
+`today`, whose member has not left before `collection_date`. If a member has 
+several, the one with the latest `signed` date (then highest mandate_id).
+
+**R-81 Collection.** Every member with an active mandate and an amount in F-23 >
+0 is collected for exactly that amount, unless the member was among the members 
+of a payment returned in this run (R-48).
+
+**R-82 Sequence type.** `FRST` if the mandate has no line in 
+`collections_prev.csv`, else `RCUR`.
+
+**F-50 `pain008.xml`**: one pain.008.001.08 document. Required: `GrpHdr` with 
+`MsgId` = `DD-<year>-<collection_date>`, `CreDtTm` = `<today>T00:00:00`, 
+`NbOfTxs`, `CtrlSum`; one `PmtInf` per sequence type (FRST first) with `SeqTp`, 
+`ReqdColltnDt` = collection_date, creditor name, IBAN, creditor id; one 
+`DrctDbtTxInf` per member with `EndToEndId` = `<member_id>-<year>`, `InstdAmt 
+Ccy="CHF"`, `MndtId`, `DtOfSgntr`, debtor name "<first_name> <last_name>", 
+debtor IBAN (from the mandate). Transactions sorted by member_id. No file if 
+there is nothing to collect.
+
+**F-51 `collections.csv`**: mandate_id, member_id, sequence, amount.
+
+## 10. Events
+
+**R-70 Places.** For each event, registrations and cancellations (`cancelled_at`
+not empty and its date ≤ `today`) are processed in time order; at the same time 
+registrations come before cancellations, then by reg_id. A registration gets a 
+place if one is free, otherwise it goes to the end of the waiting list. A 
+cancellation of a registration with a place frees the place, and the first 
+registration on the waiting list gets it. The cancellation counts as `cancelled`
+if its date is on or before the deadline, otherwise as `cancelled_late` (must 
+still pay). A cancellation of a registration on the waiting list removes it from
+the list (`cancelled`).
+
+**R-71 Price.** Members pay `fee_member`, guests `fee_guest`. Children under 12 
+on the event date (members, or guests with a `guest_birth_date`) pay 0. Honorary
+members pay `fee_member`.
+
+**R-72 Charging.** Only events with date ≤ `today` are charged. Every 
+registration of a member with status `place` or `cancelled_late` becomes an 
+`event` item of the member (if the price is > 0), dated on the event date. 
+Guests pay in cash (R-51, # 11).
+
+**F-60 `event_participants.csv`**: event_id, reg_id, member_id, guest_name, 
+status (`place`, `waitlist`, `cancelled`, `cancelled_late`), fee (the amount 
+charged by R-72, 0.00 if not charged). Sorted by event_id, then registered_at, 
+then reg_id.
+
+**F-61 `events_summary.csv`**: event_id, name, date, capacity, places_taken, 
+waitlist, income_members, income_guests (charged amounts). Sorted by event_id.
+
+## 11. Reports
+
+**F-70 `report.json`** as of `today`:
+
+```json
+{
+  "year": 2026,
+  "members_total": 0,
+  "members_by_class": {"adult": 0, "youth": 0, "student": 0, "pensioner": 0, 
+"honorary": 0},
+  "joined_in_year": 0,
+  "left_in_year": 0,
+  "fees_billed": 0.00,
+  "fees_collected": 0.00,
+  "open_total": 0.00,
+  "open_previous_years": 0.00,
+  "event_income": 0.00,
+  "unassigned_receipts": 0.00
+}
+```
+
+members_total and members_by_class count members who are members on `today` 
+(class per R-20 on `today`). joined_in_year / left_in_year count members whose 
+`joined` / `left` lies in the billed year. fees_billed = sum of F-10 fee. 
+fees_collected = sum of F-20 amounts for items of kind `fee` of the billed year 
+(including R-47 and R-48). open_total = sum of F-23. open_previous_years = open 
+amount of items of earlier years. event_income = credit − debit of 3200. 
+unassigned_receipts = credit − debit of 2100.
+
+## 12. Privacy
+
+Requests are handled in order of date, request_id, after all other processing.
+
+**R-90 Access.** A request of type `access` creates `privacy/<member_id>.json` 
+with: `member` (the row of F-01), `changes` (rows of F-04 of the member), `fees`
+(rows of F-10), `allocations` (rows of F-20), `open_items` (rows of F-24), 
+`reminders` (rows of F-40), `events` (rows of F-60), each row as an object with 
+the CSV column names as keys and the values as strings.
+
+**R-91 Deletion.** A request of type `delete` is carried out only if the member 
+has left (`left` not empty and ≤ request date) and has no open item and no 
+credit after the run. Then in every output file the member's first_name, 
+last_name, street, zip, city, email and iban are empty, except `first_name` = 
+`deleted`; the member_id and all amounts stay. No privacy file is written for a 
+deleted member.
+
+**F-80 `privacy_log.csv`**: request_id, date, member_id, type, result: `done`, 
+`refused_member_active` (not left), `refused_open_items`, `unknown_member`, or 
+`deleted` (any request for a member deleted earlier in the run). In processing 
+order.
+
+## 13. HTTP interface
+
+`bash run.sh serve <input_dir> <port>` does the same processing as a batch run 
+and then answers on `http://<ip>:<port>` with JSON (UTF-8, status 200, or 
+404 with `{"error": "not found"}`):
+
+| Path | Answer |
+|---|---|
+| `GET /members/<member_id>` | object with the row of F-01 and `"owed"`: amount 
+from F-23 or 0 |
+| `GET /open_items` | list of rows of F-24 |
+| `GET /report` | the object of F-70 |
+| `GET /health` | `{"status": "ok"}` |
+
+Values from CSV files are strings; `owed` and the report values are numbers.
+
+## 14. Scope of the medium version
+
+The medium version contains only sections 1 to 6 and 8 (members, audit, fees, 
+open items, payments from CSV and CAMT, returns, reminders and letters) with the
+outputs F-01 to F-04, F-10, F-20 to F-24, F-40, F-41. The input files of the 
+other sections are not given.
+
+
+Out: None
+[Step 4: Duration 0.50 seconds| Input tokens: 47,519 | Output tokens: 163]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 5 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(read_file("club_admin/members.py", 0))                                  
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+"""Module T02/T03: Member changes and duplicate detection.
+
+Implements:
+- apply_member_changes: Section 3, R-10, R-13
+- detect_duplicates: R-11, R-12
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections import defaultdict
+
+from club_admin.models import (
+    AuditEntry,
+    Duplicate,
+    Member,
+    MemberChange,
+    RejectedChange,
+)
+
+
+def _normalize(text: str) -> str:
+    """Normalize text per R-11: lower case, umlauts expanded, accents removed,
+    non a-z replaced by space, spaces collapsed, no leading/trailing space."""
+    # Replace umlauts
+    text = text.replace("ä", "ae").replace("ö", "oe").replace("ü", 
+"ue").replace("ß", "ss")
+    # Remove accents
+    text = unicodedata.normalize("NFD", text)
+    text = "".join(c for c in text if unicodedata.category(c) != "Mn")
+    # Lower case
+    text = text.lower()
+    # Replace every character except a-z with space
+    text = re.sub(r"[^a-z]", " ", text)
+    # Collapse spaces
+    text = re.sub(r" +", " ", text)
+    # Strip
+    text = text.strip()
+    return text
+
+
+def apply_member_changes(
+    members: list[Member],
+    changes: list[MemberChange],
+    today: str,
+) -> tuple[list[Member], list[RejectedChange], list[AuditEntry]]:
+    """Apply member changes and produce current member list.
+    
+    R-10: Changes with date <= today are applied. Changes are applied in order
+    of date, then change_id. field=status changes from date on. For other 
+fields,
+    only the final value after all changes counts. Empty new_value clears the 
+field.
+    Unknown member -> rejected with reason unknown_member.
+    Unknown field or field=member_id -> rejected with reason unknown_field.
+    """
+    # Valid fields are all columns of members.csv except member_id
+    valid_fields = {
+        "first_name", "last_name", "birth_date", "street", "zip", "city",
+        "email", "iban", "family_id", "status", "joined", "left"
+    }
+    
+    # Build a dict of member_id -> index for quick lookup
+    member_map = {m.member_id: i for i, m in enumerate(members)}
+    
+    # Filter changes: only those with date <= today, sorted by date then 
+change_id
+    valid_changes = [c for c in changes if c.date <= today]
+    # Sort by date, then change_id (change_id that consists only of digits 
+compared as number)
+    def change_sort_key(c):
+        cid = c.change_id
+        if cid.isdigit():
+            return (c.date, int(cid))
+        return (c.date, cid)
+    valid_changes.sort(key=change_sort_key)
+    
+    # Track which fields have been changed for each member (for non-status 
+fields)
+    # We'll apply changes to copies of members
+    current_members = [Member(
+        member_id=m.member_id,
+        first_name=m.first_name,
+        last_name=m.last_name,
+        birth_date=m.birth_date,
+        street=m.street,
+        zip=m.zip,
+        city=m.city,
+        email=m.email,
+        iban=m.iban,
+        family_id=m.family_id,
+        status=m.status,
+        joined=m.joined,
+        left=m.left,
+    ) for m in members]
+    
+    rejected: list[RejectedChange] = []
+    audit: list[AuditEntry] = []
+    
+    # For status changes, we need to track when the status changed
+    # For each member, track status history
+    # status_changes[member_id] = list of (date, old_status, new_status)
+    status_changes: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
+    
+    # For non-status fields, track the final value
+    # field_changes[member_id] = {field: (old_value, new_value)}
+    field_changes: dict[str, dict[str, tuple[str, str]]] = defaultdict(dict)
+    
+    # First pass: identify all changes and their effects
+    applied_changes: list[tuple[MemberChange, str, str]] = []  # (change, 
+old_value, new_value)
+    
+    for change in valid_changes:
+        member_id = change.member_id
+        field = change.field
+        new_value = change.new_value
+        
+        if member_id not in member_map:
+            rejected.append(RejectedChange(
+                change_id=change.change_id,
+                member_id=member_id,
+                field=field,
+                reason="unknown_member",
+            ))
+            continue
+        
+        if field not in valid_fields or field == "member_id":
+            rejected.append(RejectedChange(
+                change_id=change.change_id,
+                member_id=member_id,
+                field=field,
+                reason="unknown_field",
+            ))
+            continue
+        
+        idx = member_map[member_id]
+        member = current_members[idx]
+        old_value = getattr(member, field)
+        
+        if field == "status":
+            # Status changes from date on; old status applies until day before
+            status_changes[member_id].append((change.date, old_value, 
+new_value))
+            # Update the member's status from this date forward
+            member.status = new_value
+            applied_changes.append((change, old_value, new_value))
+        elif field == "left":
+            # Setting the leaving date
+            member.left = new_value
+            applied_changes.append((change, old_value, new_value))
+        else:
+            # For other fields, only the final value counts
+            # Update directly
+            setattr(member, field, new_value)
+            applied_changes.append((change, old_value, new_value))
+    
+    # Second pass: for status, we need to determine the correct status for each 
+date
+    # Since we need the member as of today, we need to find what status they 
+have on today
+    # But we also need to handle the case where multiple status changes exist
+    # Actually, the current_members already have the final status applied 
+sequentially,
+    # which is correct for the "current" view. But we need to be careful about 
+the
+    # old_value in audit entries.
+    
+    # For audit entries, we need the old_value at the time of each change
+    # Let's redo this more carefully
+    
+    # Reset and redo
+    current_members = [Member(
+        member_id=m.member_id,
+        first_name=m.first_name,
+        last_name=m.last_name,
+        birth_date=m.birth_date,
+        street=m.street,
+        zip=m.zip,
+        city=m.city,
+        email=m.email,
+        iban=m.iban,
+        family_id=m.family_id,
+        status=m.status,
+        joined=m.joined,
+        left=m.left,
+    ) for m in members]
+    
+    rejected = []
+    audit = []
+    status_changes = defaultdict(list)
+    
+    for change in valid_changes:
+        member_id = change.member_id
+        field = change.field
+        new_value = change.new_value
+        
+        if member_id not in member_map:
+            rejected.append(RejectedChange(
+                change_id=change.change_id,
+                member_id=member_id,
+                field=field,
+                reason="unknown_member",
+            ))
+            continue
+        
+        if field not in valid_fields or field == "member_id":
+            rejected.append(RejectedChange(
+                change_id=change.change_id,
+                member_id=member_id,
+                field=field,
+                reason="unknown_field",
+            ))
+            continue
+        
+        idx = member_map[member_id]
+        member = current_members[idx]
+        old_value = getattr(member, field)
+        
+        if field == "status":
+            # Record the status change for later
+            status_changes[member_id].append((change.date, old_value, 
+new_value))
+            # Update the member's status (for sequential application)
+            member.status = new_value
+        else:
+            setattr(member, field, new_value)
+        
+        audit.append(AuditEntry(
+            date=change.date,
+            change_id=change.change_id,
+            member_id=member_id,
+            field=field,
+            old_value=old_value,
+            new_value=new_value,
+        ))
+    
+    # Now we need to handle the "as of today" view for status
+    # For each member, find the status that applies on today
+    # Status changes: find the latest change with date <= today
+    for member in current_members:
+        mid = member.member_id
+        if mid in status_changes:
+            # Find the latest status change
+            latest_date = ""
+            latest_status = member.status
+            for ch_date, old_s, new_s in status_changes[mid]:
+                if ch_date <= today and ch_date >= latest_date:
+                    latest_date = ch_date
+                    latest_status = new_s
+            member.status = latest_status
+    
+    return current_members, rejected, audit
+
+
+def detect_duplicates(members: list[Member]) -> list[Duplicate]:
+    """Detect duplicate members per R-11, R-12.
+    
+    Two members are probable duplicates if:
+    (a) same email (case-insensitive, not empty), or
+    (b) same birth date and Levenshtein distance between normalised
+        "first_name last_name" is at most 2.
+    
+    email wins if both apply.
+    member_id_a < member_id_b.
+    Sorted by member_id_a, member_id_b.
+    """
+    # Group by email
+    email_groups: dict[str, list[int]] = defaultdict(list)
+    for i, m in enumerate(members):
+        if m.email and m.email.strip():
+            email_groups[m.email.lower()] = email_groups.get(m.email.lower(), 
+[])
+            email_groups[m.email.lower()].append(i)
+    
+    # Group by birth_date
+    birth_groups: dict[str, list[int]] = defaultdict(list)
+    for i, m in enumerate(members):
+        birth_groups[m.birth_date].append(i)
+    
+    duplicates: list[tuple[int, int, str]] = []  # (idx_a, idx_b, reason)
+    seen_pairs: set[tuple[str, str]] = set()
+    
+    # Check email duplicates
+    for email, indices in email_groups.items():
+        if len(indices) < 2:
+            continue
+        # Sort indices by member_id
+        sorted_indices = sorted(indices, key=lambda i: members[i].member_id)
+        for i in range(len(sorted_indices)):
+            for j in range(i + 1, len(sorted_indices)):
+                a, b = sorted_indices[i], sorted_indices[j]
+                id_a, id_b = members[a].member_id, members[b].member_id
+                if id_a > id_b:
+                    id_a, id_b = id_b, id_a
+                pair = (id_a, id_b)
+                if pair not in seen_pairs:
+                    seen_pairs.add(pair)
+                    duplicates.append((a, b, "email"))
+    
+    # Check name+birth duplicates
+    for birth_date, indices in birth_groups.items():
+        if len(indices) < 2:
+            continue
+        # Sort by member_id
+        sorted_indices = sorted(indices, key=lambda i: members[i].member_id)
+        for i in range(len(sorted_indices)):
+            for j in range(i + 1, len(sorted_indices)):
+                a, b = sorted_indices[i], sorted_indices[j]
+                id_a, id_b = members[a].member_id, members[b].member_id
+                if id_a > id_b:
+                    id_a, id_b = id_b, id_a
+                pair = (id_a, id_b)
+                if pair in seen_pairs:
+                    continue
+                # Check Levenshtein distance
+                name_a = _normalize(members[a].first_name + " " + 
+members[a].last_name)
+                name_b = _normalize(members[b].first_name + " " + 
+members[b].last_name)
+                if _levenshtein(name_a, name_b) <= 2:
+                    seen_pairs.add(pair)
+                    duplicates.append((a, b, "name_birth"))
+    
+    # Convert to Duplicate objects, sorted by member_id_a, member_id_b
+    result: list[Duplicate] = []
+    for a, b, reason in duplicates:
+        id_a, id_b = members[a].member_id, members[b].member_id
+        if id_a > id_b:
+            id_a, id_b = id_b, id_a
+        result.append(Duplicate(member_id_a=id_a, member_id_b=id_b, 
+reason=reason))
+    
+    # Sort by member_id_a, then member_id_b
+    result.sort(key=lambda d: (d.member_id_a, d.member_id_b))
+    return result
+
+
+def _levenshtein(s1: str, s2: str) -> int:
+    """Compute Levenshtein distance between two strings."""
+    if len(s1) < len(s2):
+        return _levenshtein(s2, s1)
+    if len(s2) == 0:
+        return len(s1)
+    
+    prev_row = list(range(len(s2) + 1))
+    for i, c1 in enumerate(s1):
+        curr_row = [i + 1]
+        for j, c2 in enumerate(s2):
+            insertions = prev_row[j + 1] + 1
+            deletions = curr_row[j] + 1
+            substitutions = prev_row[j] + (c1 != c2)
+            curr_row.append(min(insertions, deletions, substitutions))
+        prev_row = curr_row
+    
+    return prev_row[-1]
+
+
+Out: None
+[Step 5: Duration 0.58 seconds| Input tokens: 68,873 | Output tokens: 184]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 6 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(read_file("club_admin/models.py", 0))                                   
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+"""Shared data types for the club administration system.
+
+All input/output schemas as pydantic models and dataclasses.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Optional
+
+# =============================================================================
+# Input models
+# =============================================================================
+
+@dataclass
+class Member:
+    """A member record from members.csv."""
+    member_id: str
+    first_name: str
+    last_name: str
+    birth_date: str
+    street: str
+    zip: str
+    city: str
+    email: str
+    iban: str
+    family_id: str
+    status: str
+    joined: str
+    left: str
+
+
+@dataclass
+class MemberChange:
+    """A change record from member_changes.csv."""
+    change_id: str
+    date: str
+    member_id: str
+    field: str
+    new_value: str
+
+
+@dataclass
+class OpenItemPrev:
+    """An open item from open_items_prev.csv."""
+    member_id: str
+    year: int
+    kind: str
+    amount: float
+
+
+@dataclass
+class CreditPrev:
+    """A previous credit from credits_prev.csv."""
+    member_id: str
+    amount: float
+
+
+@dataclass
+class Discount:
+    """A discount from discounts.csv."""
+    member_id: str
+    year: int
+    percent: float
+
+
+@dataclass
+class BankLine:
+    """A bank line from bank_*.csv or camt_*.xml."""
+    booking_id: str
+    date: str
+    amount: float
+    sender: str
+    sender_iban: str
+    reference: str
+    is_return: bool = False
+
+
+@dataclass
+class Expense:
+    """An expense from expenses.csv."""
+    receipt_id: str
+    date: str
+    account: str
+    amount: float
+    text: str
+    paid_from: str
+
+
+@dataclass
+class OpeningBalance:
+    """An opening balance from opening_balances.csv."""
+    account: str
+    balance: float
+
+
+@dataclass
+class ReminderPrev:
+    """A previous reminder from reminders_prev.csv."""
+    member_id: str
+    year: int
+    level: int
+    date: str
+
+
+@dataclass
+class ReminderBlock:
+    """A reminder block from reminder_blocks.csv."""
+    member_id: str
+    reason: str
+
+
+@dataclass
+class Mandate:
+    """A mandate from mandates.csv."""
+    mandate_id: str
+    member_id: str
+    iban: str
+    signed: str
+    status: str
+
+
+@dataclass
+class CollectionPrev:
+    """A previous collection from collections_prev.csv."""
+    mandate_id: str
+    date: str
+
+
+@dataclass
+class Event:
+    """An event from events.csv."""
+    event_id: str
+    name: str
+    date: str
+    capacity: int
+    fee_member: float
+    fee_guest: float
+    deadline: str
+
+
+@dataclass
+class Registration:
+    """A registration from registrations.csv."""
+    reg_id: str
+    event_id: str
+    member_id: str
+    guest_name: str
+    guest_birth_date: str
+    registered_at: str
+    cancelled_at: str
+
+
+@dataclass
+class PrivacyRequest:
+    """A privacy request from privacy_requests.csv."""
+    request_id: str
+    date: str
+    member_id: str
+    type: str
+
+
+@dataclass
+class Config:
+    """Configuration from config.json."""
+    year: int
+    today: str
+    fees: dict[str, float]
+    family_cap: float
+    due_date: str
+    collection_date: str
+    creditor: dict
+    return_fee: float
+    reminder_fees: dict[str, float]
+
+
+# =============================================================================
+# Output models
+# =============================================================================
+
+@dataclass
+class Fee:
+    """A fee record (F-10)."""
+    member_id: str
+    year: int
+    class_h1: str
+    class_h2: str
+    fee_h1: float
+    fee_h2: float
+    discount: float
+    family_reduction: float
+    fee: float
+
+
+@dataclass
+class OpenItem:
+    """An open item (F-24)."""
+    member_id: str
+    year: int
+    kind: str
+    date: str
+    amount_original: float
+    amount_open: float
+
+
+@dataclass
+class Allocation:
+    """A payment allocation (F-20)."""
+    booking_id: str
+    date: str
+    member_id: str
+    amount: float
+    item_member_id: str
+    item_year: int
+    item_kind: str
+    item_date: str
+    item_amount_original: float
+
+
+@dataclass
+class Credit:
+    """A credit record (F-22)."""
+    member_id: str
+    amount: float
+
+
+@dataclass
+class Reminder:
+    """A reminder record (F-40)."""
+    member_id: str
+    year: int
+    level: int
+    open_amount: float
+    fee: float
+
+
+@dataclass
+class JournalEntry:
+    """A journal entry (F-30)."""
+    entry_id: int
+    date: str
+    debit: str
+    credit: str
+    amount: float
+    text: str
+
+
+@dataclass
+class TrialBalance:
+    """A trial balance record (F-31)."""
+    account: str
+    debit: float
+    credit: float
+    balance: float
+
+
+@dataclass
+class EventParticipant:
+    """An event participant (F-60)."""
+    event_id: str
+    reg_id: str
+    member_id: str
+    guest_name: str
+    status: str
+    fee: float
+
+
+@dataclass
+class EventSummary:
+    """An event summary (F-61)."""
+    event_id: str
+    name: str
+    date: str
+    capacity: int
+    places_taken: int
+    waitlist: int
+    income_members: float
+    income_guests: float
+
+
+@dataclass
+class Collection:
+    """A direct debit collection (F-51)."""
+    mandate_id: str
+    member_id: str
+    sequence: str
+    amount: float
+
+
+@dataclass
+class RejectedChange:
+    """A rejected change (F-03)."""
+    change_id: str
+    member_id: str
+    field: str
+    reason: str
+
+
+@dataclass
+class AuditEntry:
+    """An audit log entry (F-04)."""
+    date: str
+    change_id: str
+    member_id: str
+    field: str
+    old_value: str
+    new_value: str
+
+
+@dataclass
+class Duplicate:
+    """A duplicate pair (F-02)."""
+    member_id_a: str
+    member_id_b: str
+    reason: str
+
+
+@dataclass
+class PrivacyLogEntry:
+    """A privacy log entry (F-80)."""
+    request_id: str
+    date: str
+    member_id: str
+    type: str
+    result: str
+
+
+# =============================================================================
+# Functions that tickets will implement (signatures only)
+# =============================================================================
+
+def apply_member_changes(
+    members: list[Member],
+    changes: list[MemberChange],
+    today: str,
+) -> tuple[list[Member], list[RejectedChange], list[AuditEntry]]:
+    """Section 3: Apply member changes, produce members_current, 
+rejected_changes, audit."""
+    raise NotImplementedError("T02")
+
+
+def detect_duplicates(
+    members: list[Member],
+) -> list[Duplicate]:
+    """Section 3: Detect duplicate members."""
+    raise NotImplementedError("T03")
+
+
+def compute_fees(
+    members: list[Member],
+    config: Config,
+    discounts: list[Discount],
+) -> list[Fee]:
+    """Section 4: Compute annual fees."""
+    raise NotImplementedError("T05")
+
+
+def compute_open_items(
+    fees: list[Fee],
+    open_items_prev: list[OpenItemPrev],
+    credits_prev: list[CreditPrev],
+    events: list[Event],
+    participants: list[EventParticipant],
+    year: int,
+) -> tuple[list[OpenItem], list[Credit]]:
+    """Section 5: Create open items and apply previous credits."""
+    raise NotImplementedError("T07")
+
+
+def process_payments(
+    bank_lines: list[BankLine],
+    open_items: list[OpenItem],
+    members: list[Member],
+    config: Config,
+) -> tuple[list[Allocation], list[BankLine]]:
+    """Section 6: Match bank payments to open items."""
+    raise NotImplementedError("T08")
+
+
+def send_reminders(
+    open_items: list[OpenItem],
+    config: Config,
+    reminders_prev: list[ReminderPrev],
+    reminder_blocks: list[ReminderBlock],
+    mandates: list[Mandate],
+    members: list[Member],
+    year: int,
+) -> tuple[list[Reminder], list[OpenItem]]:
+    """Section 8: Send reminder letters."""
+    raise NotImplementedError("T09")
+
+
+def process_events(
+    events: list[Event],
+    registrations: list[Registration],
+    today: str,
+) -> tuple[list[EventParticipant], list[EventSummary]]:
+    """Section 10: Process event registrations."""
+    raise NotImplementedError("T06")
+
+
+def collect_direct_debit(
+    mandates: list[Mandate],
+    collections_prev: list[CollectionPrev],
+    owed: dict[str, float],
+    returned_members: set[str],
+    config: Config,
+    members: list[Member],
+) -> tuple[list[Collection], str]:
+    """Section 9: Process direct debit collections."""
+    raise NotImplementedError("T10")
+
+
+def create_bookkeeping(
+    config: Config,
+    open_items: list[OpenItem],
+    allocations: list[Allocation],
+    reminders: list[Reminder],
+    expenses: list[Expense],
+    opening_balances: list[OpeningBalance],
+    participants: list[EventParticipant],
+    unmatched_lines: list[BankLine],
+    credits_used: list[Credit],
+    collections: list[Collection],
+    returns: list[BankLine],
+) -> tuple[list[JournalEntry], list[TrialBalance], dict]:
+    """Section 7: Create bookkeeping journal, trial balance, closing."""
+    raise NotImplementedError("T11")
+
+
+def create_report(
+    config: Config,
+    members: list[Member],
+    fees: list[Fee],
+    allocations: list[Allocation],
+    open_items: list[OpenItem],
+    journal: list[JournalEntry],
+) -> dict:
+    """Section 11: Create report.json."""
+    raise NotImplementedError("T12")
+
+
+
+
+def handle_privacy_requests(
+    requests: list[PrivacyRequest],
+    members: list[Member],
+    audit: list[AuditEntry],
+    fees: list[Fee],
+    allocations: list[Allocation],
+    open_items: list[OpenItem],
+    credits: list[Credit],
+    reminders: list[Reminder],
+    participants: list[EventParticipant],
+) -> tuple[list[PrivacyLogEntry], list[Member], list[AuditEntry]]:
+    """Section 12: Handle privacy requests (access and deletion).
+    
+    Returns:
+        - Privacy log entries (F-80)
+        - Updated members (with deletions applied)
+        - Deletion audit entries (R-91)
+    """
+    raise NotImplementedError("T13")
+
+def serve_http(
+    input_dir: str,
+    port: int,
+    processed_data: dict,
+) -> None:
+    """Section 13: HTTP interface."""
+    raise NotImplementedError("T14")
+
+
+Out: None
+[Step 6: Duration 0.66 seconds| Input tokens: 93,415 | Output tokens: 219]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 7 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(read_file("tests/test_t03.py", 0))                                      
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+"""Tests for T03: Duplicate detection (R-11, R-12)."""
+import os
+import sys
+
+# Add the repo root to sys.path
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from club_admin.models import Member, Duplicate
+from club_admin.members import detect_duplicates, _normalize, _levenshtein
+
+
+def test_normalize_lowercase():
+    """R-11: Text is lowercased."""
+    assert _normalize("HELLO") == "hello"
+    assert _normalize("Hello World") == "hello world"
+
+
+def test_normalize_umlauts():
+    """R-11: ae/oe/ue/ss expansion."""
+    assert _normalize("ä") == "ae"
+    assert _normalize("ö") == "oe"
+    assert _normalize("ü") == "ue"
+    assert _normalize("ß") == "ss"
+    assert _normalize("Jürgen Müller") == "juergen mueller"
+
+
+def test_normalize_accents():
+    """R-11: Accents removed."""
+    assert _normalize("café") == "cafe"
+    assert _normalize("José") == "jose"
+    assert _normalize("naïve") == "naive"
+
+
+def test_normalize_non_az():
+    """R-11: Non a-z replaced by space, spaces collapsed."""
+    assert _normalize("hello, world!") == "hello world"
+    assert _normalize("  hello   world  ") == "hello world"
+    assert _normalize("a-b-c") == "a b c"
+    assert _normalize("test123test") == "test test"
+
+
+def test_normalize_no_leading_trailing_space():
+    """R-11: No leading or trailing space."""
+    assert _normalize(" hello ") == "hello"
+    assert _normalize("  hello  ") == "hello"
+
+
+def test_normalize_combined():
+    """R-11: Combined normalization."""
+    assert _normalize("Jürgen Müller") == "juergen mueller"
+
+
+def test_levenshtein_same_strings():
+    """Levenshtein distance of identical strings is 0."""
+    assert _levenshtein("hello", "hello") == 0
+
+
+def test_levenshtein_single_insertion():
+    """Levenshtein distance with one insertion."""
+    assert _levenshtein("hello", "helloo") == 1
+
+
+def test_levenshtein_single_deletion():
+    """Levenshtein distance with one deletion."""
+    assert _levenshtein("hello", "hell") == 1
+
+
+def test_levenshtein_single_substitution():
+    """Levenshtein distance with one substitution."""
+    assert _levenshtein("hello", "hallo") == 1
+
+
+def test_levenshtein_distance_examples():
+    """Levenshtein distance examples."""
+    assert _levenshtein("john doe", "john do") == 1
+    assert _levenshtein("john doe", "jane doe") == 3
+
+
+def test_detect_duplicates_email_case_insensitive():
+    """R-12: Email comparison is case-insensitive."""
+    members = [
+        Member(member_id="M0001", first_name="John", last_name="Doe", 
+birth_date="1980-01-01",
+               street="Main St", zip="12345", city="City", 
+email="John@Example.com",
+               iban="CH1234", family_id="", status="regular", 
+joined="2020-01-01", left=""),
+        Member(member_id="M0002", first_name="Jane", last_name="Smith", 
+birth_date="1990-05-15",
+               street="Oak Ave", zip="67890", city="Town", 
+email="john@example.com",
+               iban="CH5678", family_id="", status="regular", 
+joined="2021-06-01", left=""),
+    ]
+    result = detect_duplicates(members)
+    assert len(result) == 1
+    assert result[0].reason == "email"
+
+
+def test_detect_duplicates_empty_email_not_duplicate():
+    """R-12: Empty email is not considered for duplicate detection."""
+    members = [
+        Member(member_id="M0001", first_name="John", last_name="Doe", 
+birth_date="1980-01-01",
+               street="Main St", zip="12345", city="City", email="",
+               iban="CH1234", family_id="", status="regular", 
+joined="2020-01-01", left=""),
+        Member(member_id="M0002", first_name="Jane", last_name="Smith", 
+birth_date="1990-05-15",
+               street="Oak Ave", zip="67890", city="Town", email="",
+               iban="CH5678", family_id="", status="regular", 
+joined="2021-06-01", left=""),
+    ]
+    result = detect_duplicates(members)
+    assert len(result) == 0
+
+
+def test_detect_duplicates_same_birth_close_names():
+    """R-12: Same birth date and Levenshtein distance <= 2."""
+    members = [
+        Member(member_id="M0001", first_name="John", last_name="Doe", 
+birth_date="1980-01-01",
+               street="Main St", zip="12345", city="City", 
+email="j1@example.com",
+               iban="CH1234", family_id="", status="regular", 
+joined="2020-01-01", left=""),
+        Member(member_id="M0002", first_name="John", last_name="Do", 
+birth_date="1980-01-01",
+               street="Oak Ave", zip="67890", city="Town", 
+email="j2@example.com",
+               iban="CH5678", family_id="", status="regular", 
+joined="2021-06-01", left=""),
+    ]
+    result = detect_duplicates(members)
+    assert len(result) == 1
+    assert result[0].reason == "name_birth"
+
+
+def test_detect_duplicates_same_birth_far_names():
+    """R-12: Same birth date but Levenshtein distance > 2."""
+    members = [
+        Member(member_id="M0001", first_name="John", last_name="Schmidt", 
+birth_date="1980-01-01",
+               street="Main St", zip="12345", city="City", 
+email="j1@example.com",
+               iban="CH1234", family_id="", status="regular", 
+joined="2020-01-01", left=""),
+        Member(member_id="M0002", first_name="Jane", last_name="Doe", 
+birth_date="1980-01-01",
+               street="Oak Ave", zip="67890", city="Town", 
+email="j2@example.com",
+               iban="CH5678", family_id="", status="regular", 
+joined="2021-06-01", left=""),
+    ]
+    result = detect_duplicates(members)
+    assert len(result) == 0
+
+
+def test_detect_duplicates_email_wins_over_name_birth():
+    """R-12: If both email and name_birth apply, reason is email."""
+    members = [
+        Member(member_id="M0002", first_name="John", last_name="Doe", 
+birth_date="1980-01-01",
+               street="Main St", zip="12345", city="City", 
+email="john@example.com",
+               iban="CH5678", family_id="", status="regular", 
+joined="2021-06-01", left=""),
+        Member(member_id="M0001", first_name="John", last_name="Do", 
+birth_date="1980-01-01",
+               street="Oak Ave", zip="67890", city="Town", 
+email="john@example.com",
+               iban="CH1234", family_id="", status="regular", 
+joined="2020-01-01", left=""),
+    ]
+    result = detect_duplicates(members)
+    assert len(result) == 1
+    assert result[0].reason == "email"
+    assert result[0].member_id_a == "M0001"
+    assert result[0].member_id_b == "M0002"
+
+
+def test_detect_duplicates_member_id_ordering():
+    """Output: member_id_a < member_id_b."""
+    members = [
+        Member(member_id="M0002", first_name="John", last_name="Doe", 
+birth_date="1980-01-01",
+               street="Main St", zip="12345", city="City", 
+email="john@example.com",
+               iban="CH5678", family_id="", status="regular", 
+joined="2021-06-01", left=""),
+        Member(member_id="M0001", first_name="John", last_name="Smith", 
+birth_date="1990-05-15",
+               street="Oak Ave", zip="67890", city="Town", 
+email="john@example.com",
+               iban="CH1234", family_id="", status="regular", 
+joined="2020-01-01", left=""),
+    ]
+    result = detect_duplicates(members)
+    assert len(result) == 1
+    assert result[0].member_id_a == "M0001"
+    assert result[0].member_id_b == "M0002"
+
+
+def test_detect_duplicates_sorted_output():
+    """Output: sorted by member_id_a, then member_id_b."""
+    members = [
+        Member(member_id="M0003", first_name="John", last_name="Doe", 
+birth_date="1980-01-01",
+               street="Main St", zip="12345", city="City", 
+email="john@example.com",
+               iban="CH1234", family_id="", status="regular", 
+joined="2020-01-01", left=""),
+        Member(member_id="M0001", first_name="John", last_name="Smith", 
+birth_date="1990-05-15",
+               street="Oak Ave", zip="67890", city="Town", 
+email="john@example.com",
+               iban="CH5678", family_id="", status="regular", 
+joined="2021-06-01", left=""),
+        Member(member_id="M0002", first_name="Jane", last_name="Doe", 
+birth_date="1990-05-15",
+               street="Oak Ave", zip="67890", city="Town", 
+email="jane@example.com",
+               iban="CH9012", family_id="", status="regular", 
+joined="2022-01-01", left=""),
+    ]
+    result = detect_duplicates(members)
+    assert len(result) == 1
+    assert result[0].member_id_a == "M0001"
+    assert result[0].member_id_b == "M0003"
+
+
+def test_detect_duplicates_multiple_pairs():
+    """Multiple duplicate pairs."""
+    members = [
+        Member(member_id="M0001", first_name="John", last_name="Doe", 
+birth_date="1980-01-01",
+               street="Main St", zip="12345", city="City", 
+email="john@example.com",
+               iban="CH1234", family_id="", status="regular", 
+joined="2020-01-01", left=""),
+        Member(member_id="M0002", first_name="Jane", last_name="Smith", 
+birth_date="1990-01-01",
+               street="Oak Ave", zip="67890", city="Town", 
+email="jane@example.com",
+               iban="CH5678", family_id="", status="regular", 
+joined="2021-06-01", left=""),
+        Member(member_id="M0003", first_name="John", last_name="Doe", 
+birth_date="1980-01-01",
+               street="Main St", zip="12345", city="City", 
+email="john@example.com",
+               iban="CH9012", family_id="", status="regular", 
+joined="2022-01-01", left=""),
+        Member(member_id="M0004", first_name="Jane", last_name="Smith", 
+birth_date="1990-01-01",
+               street="Oak Ave", zip="67890", city="Town", 
+email="jane@example.com",
+               iban="CH3456", family_id="", status="regular", 
+joined="2023-01-01", left=""),
+    ]
+    result = detect_duplicates(members)
+    assert len(result) == 2
+    assert result[0].reason == "email"
+    assert result[1].reason == "email"
+
+
+def test_detect_duplicates_umlaut_names():
+    """R-11: Umlauts are expanded before comparison."""
+    members = [
+        Member(member_id="M0001", first_name="Müller", last_name="Müller", 
+birth_date="1980-01-01",
+               street="Main St", zip="12345", city="City", 
+email="m1@example.com",
+               iban="CH1234", family_id="", status="regular", 
+joined="2020-01-01", left=""),
+        Member(member_id="M0002", first_name="Mueller", last_name="Mueller", 
+birth_date="1980-01-01",
+               street="Oak Ave", zip="67890", city="Town", 
+email="m2@example.com",
+               iban="CH5678", family_id="", status="regular", 
+joined="2021-06-01", left=""),
+    ]
+    result = detect_duplicates(members)
+    assert len(result) == 1
+    assert result[0].reason == "name_birth"
+
+
+def test_detect_duplicates_no_duplicates():
+    """Members with no duplicates."""
+    members = [
+        Member(member_id="M0001", first_name="John", last_name="Doe", 
+birth_date="1980-01-01",
+               street="Main St", zip="12345", city="City", 
+email="john@example.com",
+               iban="CH1234", family_id="", status="regular", 
+joined="2020-01-01", left=""),
+        Member(member_id="M0002", first_name="Jane", last_name="Smith", 
+birth_date="1990-05-15",
+               street="Oak Ave", zip="67890", city="Town", 
+email="jane@example.com",
+               iban="CH5678", family_id="", status="regular", 
+joined="2021-06-01", left=""),
+    ]
+    result = detect_duplicates(members)
+    assert len(result) == 0
+
+
+def test_detect_duplicates_single_member():
+    """Single member cannot be duplicate."""
+    members = [
+        Member(member_id="M0001", first_name="John", last_name="Doe", 
+birth_date="1980-01-01",
+               street="Main St", zip="12345", city="City", 
+email="john@example.com",
+               iban="CH1234", family_id="", status="regular", 
+joined="2020-01-01", left=""),
+    ]
+    result = detect_duplicates(members)
+    assert len(result) == 0
+
+
+def test_detect_duplicates_empty_list():
+    """Empty member list."""
+    result = detect_duplicates([])
+    assert result == []
+
+
+def test_detect_duplicates_three_way_email():
+    """Three members with same email: all pairs are duplicates."""
+    members = [
+        Member(member_id="M0001", first_name="John", last_name="Doe", 
+birth_date="1980-01-01",
+               street="Main St", zip="12345", city="City", 
+email="john@example.com",
+               iban="CH1234", family_id="", status="regular", 
+joined="2020-01-01", left=""),
+        Member(member_id="M0002", first_name="Jane", last_name="Smith", 
+birth_date="1990-05-15",
+               street="Oak Ave", zip="67890", city="Town", 
+email="john@example.com",
+               iban="CH5678", family_id="", status="regular", 
+joined="2021-06-01", left=""),
+        Member(member_id="M0003", first_name="Bob", last_name="Jones", 
+birth_date="1970-03-20",
+               street="Elm St", zip="11111", city="Village", 
+email="john@example.com",
+               iban="CH9012", family_id="", status="regular", 
+joined="2022-01-01", left=""),
+    ]
+    result = detect_duplicates(members)
+    assert len(result) == 3
+    for d in result:
+        assert d.reason == "email"
+
+
+def test_detect_duplicates_name_birth_different_birth():
+    """Same names but different birth dates: not a duplicate."""
+    members = [
+        Member(member_id="M0001", first_name="John", last_name="Doe", 
+birth_date="1980-01-01",
+               street="Main St", zip="12345", city="City", 
+email="j1@example.com",
+               iban="CH1234", family_id="", status="regular", 
+joined="2020-01-01", left=""),
+        Member(member_id="M0002", first_name="John", last_name="Doe", 
+birth_date="1990-01-01",
+               street="Oak Ave", zip="67890", city="Town", 
+email="j2@example.com",
+               iban="CH5678", family_id="", status="regular", 
+joined="2021-06-01", left=""),
+    ]
+    result = detect_duplicates(members)
+    assert len(result) == 0
+
+
+def run_test():
+    """Run all tests for T03."""
+    tests = [
+        test_normalize_lowercase,
+        test_normalize_umlauts,
+        test_normalize_accents,
+        test_normalize_non_az,
+        test_normalize_no_leading_trailing_space,
+        test_normalize_combined,
+        test_levenshtein_same_strings,
+        test_levenshtein_single_insertion,
+        test_levenshtein_single_deletion,
+        test_levenshtein_single_substitution,
+        test_levenshtein_distance_examples,
+        test_detect_duplicates_email_case_insensitive,
+        test_detect_duplicates_empty_email_not_duplicate,
+        test_detect_duplicates_same_birth_close_names,
+        test_detect_duplicates_same_birth_far_names,
+        test_detect_duplicates_email_wins_over_name_birth,
+        test_detect_duplicates_member_id_ordering,
+        test_detect_duplicates_sorted_output,
+        test_detect_duplicates_multiple_pairs,
+        test_detect_duplicates_umlaut_names,
+        test_detect_duplicates_no_duplicates,
+        test_detect_duplicates_single_member,
+        test_detect_duplicates_empty_list,
+        test_detect_duplicates_three_way_email,
+        test_detect_duplicates_name_birth_different_birth,
+    ]
+
+    errors = []
+    for test in tests:
+        try:
+            test()
+        except Exception as e:
+            errors.append(f"{test.__name__}: {e}")
+
+    if errors:
+        return (False, "; ".join(errors))
+    return (True, f"{len(tests)} tests passed")
+
+
+if __name__ == "__main__":
+    ok, reason = run_test()
+    print(f"PASS test_t03: {reason}" if ok else f"FAIL test_t03: {reason}")
+    sys.exit(0 if ok else 1)
+
+
+Out: None
+[Step 7: Duration 0.81 seconds| Input tokens: 120,715 | Output tokens: 261]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 8 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(read_file("acceptance/ds44/expected/duplicates.csv", 0))                
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+member_id_a,member_id_b,reason
+M2923,M6814,email
+
+
+Out: None
+[Step 8: Duration 1.14 seconds| Input tokens: 152,840 | Output tokens: 304]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 9 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(read_file("acceptance/ds55/expected/duplicates.csv", 0))                
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+member_id_a,member_id_b,reason
+M0665,M7538,name_birth
+
+
+Out: None
+[Step 9: Duration 0.52 seconds| Input tokens: 185,112 | Output tokens: 331]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 10 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(read_file("acceptance/ds66/expected/duplicates.csv", 0))                
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+member_id_a,member_id_b,reason
+M1146,M7762,email
+
+
+Out: None
+[Step 10: Duration 0.48 seconds| Input tokens: 217,516 | Output tokens: 358]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 11 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(read_file("club_admin/main.py", 0))                                     
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+"""Main entry point for the club administration program.
+
+Usage:
+    python main.py batch <input_dir> <output_dir>
+    python main.py serve <input_dir> <port>
+"""
+from __future__ import annotations
+
+import csv
+import json
+import os
+import sys
+import traceback
+from datetime import datetime
+
+import pandas as pd
+
+from club_admin.io import (
+    check_required_files,
+    read_bank_camt,
+    read_bank_csv,
+    read_collections_prev,
+    read_config,
+    read_credits_prev,
+    read_discounts,
+    read_events,
+    read_expenses,
+    read_member_changes,
+    read_members,
+    read_mandates,
+    read_open_items_prev,
+    read_opening_balances,
+    read_privacy_requests,
+    read_registrations,
+    read_reminder_blocks,
+    read_reminders_prev,
+    write_csv_file,
+    write_json_file,
+    write_text_file,
+)
+from club_admin.models import (
+    Allocation,
+    AuditEntry,
+    BankLine,
+    Collection,
+    Credit,
+    CreditPrev,
+    Discount,
+    Duplicate,
+    EventParticipant,
+    EventSummary,
+    Fee,
+    JournalEntry,
+    Member,
+    OpenItem,
+    OpeningBalance,
+    PrivacyLogEntry,
+    PrivacyRequest,
+    RejectedChange,
+    Reminder,
+)
+
+
+def df_from_records(records: list, columns: list[str] | None = None) -> 
+pd.DataFrame:
+    """Create a DataFrame from a list of records."""
+    if not records:
+        return pd.DataFrame(columns=columns or [])
+    if columns:
+        data = []
+        for r in records:
+            row = {}
+            for col in columns:
+                val = getattr(r, col, None) if hasattr(r, col) else None
+                row[col] = val
+            data.append(row)
+        return pd.DataFrame(data, columns=columns)
+    return pd.DataFrame(records)
+
+
+def fmt_amount(val) -> str:
+    """Format an amount to 2 decimal places."""
+    if val is None or val == "":
+        return ""
+    return f"{float(val):.2f}"
+
+
+def fmt_date(val) -> str:
+    """Format a date value."""
+    if val is None or val == "":
+        return ""
+    return str(val)
+
+
+def fmt_int(val) -> str:
+    """Format an integer value."""
+    if val is None or val == "":
+        return ""
+    return str(int(val))
+
+
+def fmt_float(val) -> str:
+    """Format a float value."""
+    if val is None or val == "":
+        return ""
+    return str(float(val))
+
+
+def write_member_csv(path: str, members: list[Member]) -> None:
+    """Write members_current.csv."""
+    columns = ["member_id", "first_name", "last_name", "birth_date", "street",
+               "zip", "city", "email", "iban", "family_id", "status", "joined", 
+"left"]
+    data = []
+    for m in members:
+        data.append([getattr(m, c, "") for c in columns])
+    df = pd.DataFrame(data, columns=columns)
+    write_csv_file(path, df)
+
+
+def write_rejected_changes(path: str, rejected: list[RejectedChange]) -> None:
+    """Write rejected_changes.csv."""
+    columns = ["change_id", "member_id", "field", "reason"]
+    df = df_from_records(rejected, columns)
+    write_csv_file(path, df)
+
+
+def write_audit(path: str, audit: list[AuditEntry]) -> None:
+    """Write audit.csv."""
+    columns = ["date", "change_id", "member_id", "field", "old_value", 
+"new_value"]
+    df = df_from_records(audit, columns)
+    write_csv_file(path, df)
+
+
+def write_duplicates(path: str, duplicates: list[Duplicate]) -> None:
+    """Write duplicates.csv."""
+    columns = ["member_id_a", "member_id_b", "reason"]
+    df = df_from_records(duplicates, columns)
+    write_csv_file(path, df)
+
+
+def write_fees(path: str, fees: list[Fee]) -> None:
+    """Write fees.csv."""
+    columns = ["member_id", "year", "class_h1", "class_h2", "fee_h1", "fee_h2",
+               "discount", "family_reduction", "fee"]
+    data = []
+    for f in fees:
+        data.append([
+            f.member_id,
+            fmt_int(f.year),
+            f.class_h1,
+            f.class_h2,
+            fmt_amount(f.fee_h1),
+            fmt_amount(f.fee_h2),
+            fmt_amount(f.discount),
+            fmt_amount(f.family_reduction),
+            fmt_amount(f.fee),
+        ])
+    df = pd.DataFrame(data, columns=columns)
+    write_csv_file(path, df)
+
+
+def write_open_items(path: str, items: list[OpenItem]) -> None:
+    """Write open_items.csv."""
+    columns = ["member_id", "year", "kind", "date", "amount_original", 
+"amount_open"]
+    data = []
+    for item in items:
+        data.append([
+            item.member_id,
+            fmt_int(item.year),
+            item.kind,
+            fmt_date(item.date),
+            fmt_amount(item.amount_original),
+            fmt_amount(item.amount_open),
+        ])
+    df = pd.DataFrame(data, columns=columns)
+    write_csv_file(path, df)
+
+
+def write_allocations(path: str, allocs: list[Allocation]) -> None:
+    """Write allocations.csv."""
+    columns = ["booking_id", "date", "member_id", "amount", "item_member_id",
+               "item_year", "item_kind", "item_date", "item_amount_original"]
+    data = []
+    for a in allocs:
+        data.append([
+            a.booking_id,
+            fmt_date(a.date),
+            a.member_id,
+            fmt_amount(a.amount),
+            a.item_member_id,
+            fmt_int(a.item_year),
+            a.item_kind,
+            fmt_date(a.item_date),
+            fmt_amount(a.item_amount_original),
+        ])
+    df = pd.DataFrame(data, columns=columns)
+    write_csv_file(path, df)
+
+
+def write_credits(path: str, credits: list[Credit]) -> None:
+    """Write credits.csv."""
+    columns = ["member_id", "amount"]
+    data = []
+    for c in credits:
+        data.append([c.member_id, fmt_amount(c.amount)])
+    df = pd.DataFrame(data, columns=columns)
+    write_csv_file(path, df)
+
+
+def write_owed(path: str, owed: dict[str, float]) -> None:
+    """Write owed.csv."""
+    columns = ["member_id", "amount"]
+    data = [[mid, fmt_amount(amt)] for mid, amt in sorted(owed.items())]
+    df = pd.DataFrame(data, columns=columns)
+    write_csv_file(path, df)
+
+
+def write_reminders(path: str, reminders: list[Reminder]) -> None:
+    """Write reminders.csv."""
+    columns = ["member_id", "year", "level", "open_amount", "fee"]
+    data = []
+    for r in reminders:
+        data.append([
+            r.member_id,
+            fmt_int(r.year),
+            fmt_int(r.level),
+            fmt_amount(r.open_amount),
+            fmt_amount(r.fee),
+        ])
+    df = pd.DataFrame(data, columns=columns)
+    write_csv_file(path, df)
+
+
+def write_journal(path: str, entries: list[JournalEntry]) -> None:
+    """Write journal.csv."""
+    columns = ["entry_id", "date", "debit", "credit", "amount", "text"]
+    data = []
+    for e in entries:
+        data.append([
+            fmt_int(e.entry_id),
+            fmt_date(e.date),
+            e.debit,
+            e.credit,
+            fmt_amount(e.amount),
+            e.text,
+        ])
+    df = pd.DataFrame(data, columns=columns)
+    write_csv_file(path, df)
+
+
+def write_trial_balance(path: str, tb: list) -> None:
+    """Write trial_balance.csv."""
+    columns = ["account", "debit", "credit", "balance"]
+    data = []
+    for t in tb:
+        data.append([
+            t.account,
+            fmt_amount(t.debit),
+            fmt_amount(t.credit),
+            fmt_amount(t.balance),
+        ])
+    df = pd.DataFrame(data, columns=columns)
+    write_csv_file(path, df)
+
+
+def write_closing(path: str, closing: dict) -> None:
+    """Write closing.json."""
+    write_json_file(path, closing)
+
+
+def write_event_participants(path: str, participants: list[EventParticipant]) ->
+None:
+    """Write event_participants.csv."""
+    columns = ["event_id", "reg_id", "member_id", "guest_name", "status", "fee"]
+    data = []
+    for p in participants:
+        data.append([
+            p.event_id,
+            p.reg_id,
+            p.member_id,
+            p.guest_name,
+            p.status,
+            fmt_amount(p.fee),
+        ])
+    df = pd.DataFrame(data, columns=columns)
+    write_csv_file(path, df)
+
+
+def write_events_summary(path: str, summaries: list[EventSummary]) -> None:
+    """Write events_summary.csv."""
+    columns = ["event_id", "name", "date", "capacity", "places_taken",
+               "waitlist", "income_members", "income_guests"]
+    data = []
+    for s in summaries:
+        data.append([
+            s.event_id,
+            s.name,
+            s.date,
+            fmt_int(s.capacity),
+            fmt_int(s.places_taken),
+            fmt_int(s.waitlist),
+            fmt_amount(s.income_members),
+            fmt_amount(s.income_guests),
+        ])
+    df = pd.DataFrame(data, columns=columns)
+    write_csv_file(path, df)
+
+
+def write_collections(path: str, collections: list[Collection]) -> None:
+    """Write collections.csv."""
+    columns = ["mandate_id", "member_id", "sequence", "amount"]
+    data = []
+    for c in collections:
+        data.append([
+            c.mandate_id,
+            c.member_id,
+            c.sequence,
+            fmt_amount(c.amount),
+        ])
+    df = pd.DataFrame(data, columns=columns)
+    write_csv_file(path, df)
+
+
+def write_pain008(path: str, xml_content: str) -> None:
+    """Write pain008.xml."""
+    if xml_content is not None:
+        write_text_file(path, xml_content)
+
+
+def write_report(path: str, report: dict) -> None:
+    """Write report.json."""
+    write_json_file(path, report)
+
+
+def write_privacy_log(path: str, log: list[PrivacyLogEntry]) -> None:
+    """Write privacy_log.csv."""
+    columns = ["request_id", "date", "member_id", "type", "result"]
+    df = df_from_records(log, columns)
+    write_csv_file(path, df)
+
+
+def write_unmatched(path: str, unmatched: list[BankLine]) -> None:
+    """Write unmatched.csv."""
+    columns = ["booking_id", "date", "amount", "sender", "sender_iban", 
+"reference"]
+    data = []
+    for u in unmatched:
+        data.append([
+            u.booking_id,
+            fmt_date(u.date),
+            fmt_amount(u.amount),
+            u.sender,
+            u.sender_iban,
+            u.reference,
+        ])
+    df = pd.DataFrame(data, columns=columns)
+    write_csv_file(path, df)
+
+
+def write_letter(path: str, letter: str) -> None:
+    """Write a reminder letter."""
+    write_text_file(path, letter)
+
+
+def run_batch(input_dir: str, output_dir: str) -> None:
+    """Run the batch processing pipeline."""
+    os.makedirs(output_dir, exist_ok=True)
+
+    # Check required files
+    check_required_files(input_dir)
+
+    # Read all input files
+    config = read_config(input_dir)
+    members_input = read_members(input_dir)
+    changes = read_member_changes(input_dir)
+    open_items_prev = read_open_items_prev(input_dir)
+    credits_prev = read_credits_prev(input_dir)
+    discounts = read_discounts(input_dir)
+    bank_csv_lines = read_bank_csv(input_dir)
+    bank_camt_lines = read_bank_camt(input_dir)
+    expenses = read_expenses(input_dir)
+    opening_balances = read_opening_balances(input_dir)
+    reminders_prev = read_reminders_prev(input_dir)
+    reminder_blocks = read_reminder_blocks(input_dir)
+    mandates = read_mandates(input_dir)
+    collections_prev = read_collections_prev(input_dir)
+    events = read_events(input_dir)
+    registrations = read_registrations(input_dir)
+    privacy_requests = read_privacy_requests(input_dir)
+
+    # Storage for all processed data (used by later steps and HTTP)
+    processed = {
+        "config": config,
+        "members": [],
+        "rejected_changes": [],
+        "audit": [],
+        "duplicates": [],
+        "fees": [],
+        "open_items": [],
+        "credits": [],
+        "allocations": [],
+        "unmatched": [],
+        "reminders": [],
+        "event_participants": [],
+        "events_summary": [],
+        "collections": [],
+        "journal": [],
+        "trial_balance": [],
+        "closing": {},
+        "report": {},
+        "privacy_log": [],
+        "letters": {},
+        "pain008": None,
+        "owed": {},
+        "returned_members": set(),
+    }
+
+    # Step 1: Apply member changes (T02)
+    try:
+        from club_admin.members import apply_member_changes
+        members_out, rejected, audit = apply_member_changes(members_input, 
+changes, config.today)
+        processed["members"] = members_out
+        processed["rejected_changes"] = rejected
+        processed["audit"] = audit
+        write_member_csv(os.path.join(output_dir, "members_current.csv"), 
+members_out)
+        write_rejected_changes(os.path.join(output_dir, "rejected_changes.csv"),
+rejected)
+        write_audit(os.path.join(output_dir, "audit.csv"), audit)
+        print("Step 1 (members): OK")
+    except NotImplementedError:
+        print("WARNING: Step 1 (members) not yet implemented", file=sys.stderr)
+        processed["members"] = []
+        processed["rejected_changes"] = []
+        processed["audit"] = []
+        write_member_csv(os.path.join(output_dir, "members_current.csv"), [])
+        write_rejected_changes(os.path.join(output_dir, "rejected_changes.csv"),
+[])
+        write_audit(os.path.join(output_dir, "audit.csv"), [])
+    except Exception as e:
+        print(f"WARNING: Step 1 (members) failed: {e}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        processed["members"] = []
+        processed["rejected_changes"] = []
+        processed["audit"] = []
+        write_member_csv(os.path.join(output_dir, "members_current.csv"), [])
+        write_rejected_changes(os.path.join(output_dir, "rejected_changes.csv"),
+[])
+        write_audit(os.path.join(output_dir, "audit.csv"), [])
+
+    # Step 2: Detect duplicates (T03)
+    try:
+        from club_admin.members import detect_duplicates
+        dups = detect_duplicates(processed["members"])
+        processed["duplicates"] = dups
+        write_duplicates(os.path.join(output_dir, "duplicates.csv"), dups)
+        print("Step 2 (duplicates): OK")
+    except NotImplementedError:
+        print("WARNING: Step 2 (duplicates) not yet implemented", 
+file=sys.stderr)
+        processed["duplicates"] = []
+        write_duplicates(os.path.join(output_dir, "duplicates.csv"), [])
+    except Exception as e:
+        print(f"WARNING: Step 2 (duplicates) failed: {e}", file=sys.stderr)
+        processed["duplicates"] = []
+        write_duplicates(os.path.join(output_dir, "duplicates.csv"), [])
+
+    # Step 3: Process events (T06)
+    try:
+        from club_admin.events import process_events
+        participants, summaries = process_events(events, registrations, 
+config.today)
+        processed["event_participants"] = participants
+        processed["events_summary"] = summaries
+        write_event_participants(os.path.join(output_dir, 
+"event_participants.csv"), participants)
+        write_events_summary(os.path.join(output_dir, "events_summary.csv"), 
+summaries)
+        print("Step 3 (events): OK")
+    except NotImplementedError:
+        print("WARNING: Step 3 (events) not yet implemented", file=sys.stderr)
+        processed["event_participants"] = []
+        processed["events_summary"] = []
+        write_event_participants(os.path.join(output_dir, 
+"event_participants.csv"), [])
+        write_events_summary(os.path.join(output_dir, "events_summary.csv"), [])
+    except Exception as e:
+        print(f"WARNING: Step 3 (events) failed: {e}", file=sys.stderr)
+        processed["event_participants"] = []
+        processed["events_summary"] = []
+        write_event_participants(os.path.join(output_dir, 
+"event_participants.csv"), [])
+        write_events_summary(os.path.join(output_dir, "events_summary.csv"), [])
+
+    # Step 4: Compute fees (T05)
+    try:
+        from club_admin.fees import compute_fees
+        fees = compute_fees(processed["members"], config, discounts)
+        processed["fees"] = fees
+        write_fees(os.path.join(output_dir, "fees.csv"), fees)
+        print("Step 4 (fees): OK")
+    except NotImplementedError:
+        print("WARNING: Step 4 (fees) not yet implemented", file=sys.stderr)
+        processed["fees"] = []
+        write_fees(os.path.join(output_dir, "fees.csv"), [])
+    except Exception as e:
+        print(f"WARNING: Step 4 (fees) failed: {e}", file=sys.stderr)
+        processed["fees"] = []
+        write_fees(os.path.join(output_dir, "fees.csv"), [])
+
+    # Step 5: Compute open items (T07)
+    try:
+        from club_admin.openitems import compute_open_items
+        open_items, credits = compute_open_items(
+            processed["fees"], open_items_prev, credits_prev,
+            events, processed["event_participants"], config.year
+        )
+        processed["open_items"] = open_items
+        processed["credits"] = credits
+        write_open_items(os.path.join(output_dir, "open_items.csv"), open_items)
+        write_credits(os.path.join(output_dir, "credits.csv"), credits)
+        # Compute owed from open items
+        owed: dict[str, float] = {}
+        for item in open_items:
+            owed[item.member_id] = owed.get(item.member_id, 0) + 
+item.amount_open
+        processed["owed"] = owed
+        write_owed(os.path.join(output_dir, "owed.csv"), owed)
+        print("Step 5 (open items): OK")
+    except NotImplementedError:
+        print("WARNING: Step 5 (open items) not yet implemented", 
+file=sys.stderr)
+        processed["open_items"] = []
+        processed["credits"] = []
+        processed["owed"] = {}
+        write_open_items(os.path.join(output_dir, "open_items.csv"), [])
+        write_credits(os.path.join(output_dir, "credits.csv"), [])
+        write_owed(os.path.join(output_dir, "owed.csv"), {})
+    except Exception as e:
+        print(f"WARNING: Step 5 (open items) failed: {e}", file=sys.stderr)
+        processed["open_items"] = []
+        processed["credits"] = []
+        processed["owed"] = {}
+        write_open_items(os.path.join(output_dir, "open_items.csv"), [])
+        write_credits(os.path.join(output_dir, "credits.csv"), [])
+        write_owed(os.path.join(output_dir, "owed.csv"), {})
+
+    # Step 6: Process payments (T08)
+    all_bank_lines = bank_csv_lines + bank_camt_lines
+    try:
+        from club_admin.payments import process_payments
+        allocations, unmatched = process_payments(
+            all_bank_lines, processed["open_items"], processed["members"], 
+config
+        )
+        processed["allocations"] = allocations
+        processed["unmatched"] = unmatched
+        write_allocations(os.path.join(output_dir, "allocations.csv"), 
+allocations)
+        write_unmatched(os.path.join(output_dir, "unmatched.csv"), unmatched)
+        print("Step 6 (payments): OK")
+    except NotImplementedError:
+        print("WARNING: Step 6 (payments) not yet implemented", file=sys.stderr)
+        processed["allocations"] = []
+        processed["unmatched"] = []
+        write_allocations(os.path.join(output_dir, "allocations.csv"), [])
+        write_unmatched(os.path.join(output_dir, "unmatched.csv"), [])
+    except Exception as e:
+        print(f"WARNING: Step 6 (payments) failed: {e}", file=sys.stderr)
+        processed["allocations"] = []
+        processed["unmatched"] = []
+        write_allocations(os.path.join(output_dir, "allocations.csv"), [])
+        write_unmatched(os.path.join(output_dir, "unmatched.csv"), [])
+
+    # Step 7: Reminders (T09)
+    try:
+        from club_admin.reminders import send_reminders
+        reminders, new_items = send_reminders(
+            processed["open_items"], config, reminders_prev,
+            reminder_blocks, mandates, processed["members"], config.year
+        )
+        processed["reminders"] = reminders
+        write_reminders(os.path.join(output_dir, "reminders.csv"), reminders)
+        # Write letters
+        letter_dir = os.path.join(output_dir, "letters")
+        os.makedirs(letter_dir, exist_ok=True)
+        for r in reminders:
+            member_id = r.member_id
+            letter_text = generate_letter_text(
+                member_id, r, processed["members"], config
+            )
+            write_letter(os.path.join(letter_dir, f"{member_id}.txt"), 
+letter_text)
+            processed["letters"][member_id] = letter_text
+        print("Step 7 (reminders): OK")
+    except NotImplementedError:
+        print("WARNING: Step 7 (reminders) not yet implemented", 
+file=sys.stderr)
+        processed["reminders"] = []
+        write_reminders(os.path.join(output_dir, "reminders.csv"), [])
+    except Exception as e:
+        print(f"WARNING: Step 7 (reminders) failed: {e}", file=sys.stderr)
+        processed["reminders"] = []
+        write_reminders(os.path.join(output_dir, "reminders.csv"), [])
+
+    # Step 8: Direct debit (T10)
+    try:
+        from club_admin.directdebit import collect_direct_debit
+        collections, xml_content = collect_direct_debit(
+            mandates, collections_prev, processed["owed"],
+            processed.get("returned_members", set()), config, 
+processed["members"]
+        )
+        processed["collections"] = collections
+        processed["pain008"] = xml_content
+        write_collections(os.path.join(output_dir, "collections.csv"), 
+collections)
+        if xml_content is not None:
+            write_pain008(os.path.join(output_dir, "pain008.xml"), xml_content)
+        print("Step 8 (direct debit): OK")
+    except NotImplementedError:
+        print("WARNING: Step 8 (direct debit) not yet implemented", 
+file=sys.stderr)
+        processed["collections"] = []
+        processed["pain008"] = None
+        write_collections(os.path.join(output_dir, "collections.csv"), [])
+    except Exception as e:
+        print(f"WARNING: Step 8 (direct debit) failed: {e}", file=sys.stderr)
+        processed["collections"] = []
+        processed["pain008"] = None
+        write_collections(os.path.join(output_dir, "collections.csv"), [])
+
+    # Step 9: Bookkeeping (T11)
+    try:
+        from club_admin.bookkeeping import create_bookkeeping
+        journal, trial_bal, closing = create_bookkeeping(
+            config, processed["open_items"], processed["allocations"],
+            processed["reminders"], expenses, opening_balances,
+            processed["event_participants"], processed["unmatched"],
+            processed["credits"], processed["collections"],
+            [b for b in all_bank_lines if b.is_return]
+        )
+        processed["journal"] = journal
+        processed["trial_balance"] = trial_bal
+        processed["closing"] = closing
+        write_journal(os.path.join(output_dir, "journal.csv"), journal)
+        write_trial_balance(os.path.join(output_dir, "trial_balance.csv"), 
+trial_bal)
+        write_closing(os.path.join(output_dir, "closing.json"), closing)
+        print("Step 9 (bookkeeping): OK")
+    except NotImplementedError:
+        print("WARNING: Step 9 (bookkeeping) not yet implemented", 
+file=sys.stderr)
+        processed["journal"] = []
+        processed["trial_balance"] = []
+        processed["closing"] = {}
+        write_journal(os.path.join(output_dir, "journal.csv"), [])
+        write_trial_balance(os.path.join(output_dir, "trial_balance.csv"), [])
+        write_closing(os.path.join(output_dir, "closing.json"), {})
+    except Exception as e:
+        print(f"WARNING: Step 9 (bookkeeping) failed: {e}", file=sys.stderr)
+        processed["journal"] = []
+        processed["trial_balance"] = []
+        processed["closing"] = {}
+        write_journal(os.path.join(output_dir, "journal.csv"), [])
+        write_trial_balance(os.path.join(output_dir, "trial_balance.csv"), [])
+        write_closing(os.path.join(output_dir, "closing.json"), {})
+
+    # Step 10: Report (T12)
+    try:
+        from club_admin.report import create_report
+        report = create_report(
+            config, processed["members"], processed["fees"],
+            processed["allocations"], processed["open_items"],
+            processed["journal"]
+        )
+        processed["report"] = report
+        write_report(os.path.join(output_dir, "report.json"), report)
+        print("Step 10 (report): OK")
+    except NotImplementedError:
+        print("WARNING: Step 10 (report) not yet implemented", file=sys.stderr)
+        processed["report"] = {}
+        write_report(os.path.join(output_dir, "report.json"), {})
+    except Exception as e:
+        print(f"WARNING: Step 10 (report) failed: {e}", file=sys.stderr)
+        processed["report"] = {}
+        write_report(os.path.join(output_dir, "report.json"), {})
+
+    # Step 11: Privacy requests (T13)
+    try:
+        from club_admin.privacy import handle_privacy_requests
+        priv_log, updated_members, deletion_audit = handle_privacy_requests(
+            privacy_requests, processed["members"], processed["audit"],
+            processed["fees"], processed["allocations"],
+            processed["open_items"], processed["credits"],
+            processed["reminders"], processed["event_participants"]
+        )
+        # Combine audit: applied changes first, then deletions
+        combined_audit = processed["audit"] + deletion_audit
+        write_audit(os.path.join(output_dir, "audit.csv"), combined_audit)
+        processed["privacy_log"] = priv_log
+        write_privacy_log(os.path.join(output_dir, "privacy_log.csv"), priv_log)
+        # Re-write members with privacy updates
+        write_member_csv(os.path.join(output_dir, "members_current.csv"), 
+updated_members)
+        print("Step 11 (privacy): OK")
+    except NotImplementedError:
+        print("WARNING: Step 11 (privacy) not yet implemented", file=sys.stderr)
+        processed["privacy_log"] = []
+        write_privacy_log(os.path.join(output_dir, "privacy_log.csv"), [])
+        write_audit(os.path.join(output_dir, "audit.csv"), processed["audit"])
+    except Exception as e:
+        print(f"WARNING: Step 11 (privacy) failed: {e}", file=sys.stderr)
+        processed["privacy_log"] = []
+        write_privacy_log(os.path.join(output_dir, "privacy_log.csv"), [])
+        write_audit(os.path.join(output_dir, "audit.csv"), processed["audit"])
+
+
+
+def generate_letter_text(member_id: str, reminder: Reminder, members: 
+list[Member], config: dict) -> str:
+    """Generate a reminder letter text."""
+    member = None
+    for m in members:
+        if m.member_id == member_id:
+            member = m
+            break
+    if member is None:
+        member = Member(
+            member_id=member_id, first_name="", last_name="",
+            birth_date="", street="", zip="", city="", email="",
+            iban="", family_id="", status="", joined="", left=""
+        )
+
+    lines = [
+        f"{member.first_name} {member.last_name}",
+        f"{member.street}",
+        f"{member.zip} {member.city}",
+        "",
+        f"Reminder {reminder.level} for the membership fee {reminder.year}",
+        "",
+        f"Dear {member.first_name} {member.last_name},",
+        "",
+        "according to our records the following amounts are still open:",
+    ]
+
+    # Add open items for this member
+    # This would normally come from processed open items
+    # For now, placeholder
+
+    if reminder.fee > 0:
+        lines.append(f"  {reminder.year} reminder_fee 
+{fmt_amount(reminder.fee)}")
+
+    total = reminder.open_amount + reminder.fee
+    lines.append(f"")
+    lines.append(f"Total: {fmt_amount(total)}")
+    lines.append("")
+
+    if reminder.level == 1:
+        lines.append("Please pay within 30 days.")
+    elif reminder.level == 2:
+        lines.append("Please pay within 14 days.")
+    elif reminder.level == 3:
+        lines.append("This is our final notice. Please pay within 10 days.")
+
+    lines.append("")
+    lines.append(f"{config['creditor']['name']}, treasurer")
+    lines.append("")
+
+    return "\n".join(lines)
+
+
+def run_serve(input_dir: str, port: int) -> None:
+    """Run in serve mode."""
+    from club_admin.serve import start_server
+    run_batch(input_dir, "/tmp/club_admin_serve")
+    start_server(input_dir, port)
+
+
+def main() -> None:
+    """Main entry point."""
+    if len(sys.argv) < 3:
+        print("Usage: python main.py batch <input_dir> <output_dir>", 
+file=sys.stderr)
+        print("       python main.py serve <input_dir> <port>", file=sys.stderr)
+        sys.exit(1)
+
+    mode = sys.argv[1]
+    if mode == "batch":
+        if len(sys.argv) < 4:
+            print("Usage: python main.py batch <input_dir> <output_dir>", 
+file=sys.stderr)
+            sys.exit(1)
+        input_dir = sys.argv[2]
+        output_dir = sys.argv[3]
+        run_batch(input_dir, output_dir)
+    elif mode == "serve":
+        if len(sys.argv) < 4:
+            print("Usage: python main.py serve <input_dir> <port>", 
+file=sys.stderr)
+            sys.exit(1)
+        input_dir = sys.argv[2]
+        port = int(sys.argv[3])
+        run_serve(input_dir, port)
+    else:
+        print(f"Unknown mode: {mode}", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
+
+
+Out: None
+[Step 11: Duration 0.67 seconds| Input tokens: 250,052 | Output tokens: 395]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 12 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(run("python tests/test_t03.py", 30))                                    
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+exit code 0
+--- stdout
+PASS test_t03: 25 tests passed
+
+--- stderr
+
+
+Out: None
+[Step 12: Duration 1.29 seconds| Input tokens: 289,862 | Output tokens: 453]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 13 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(run("python acceptance/run_acceptance.py", 120))                        
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+exit code 1
+--- stdout
+SET ds44: NOT OK (0.227) wrong outputs: fees.csv, allocations.csv, 
+unmatched.csv, credits.csv, owed.csv, open_items.csv, reminders.csv, letters, 
+journal.csv, trial_balance.csv, closing.json, pain008.xml, collections.csv, 
+event_participants.csv, events_summary.csv, report.json, privacy
+  fees.csv: 0 of 99 expected rows found, 0 unexpected rows
+    missing:    M0089,2026,adult,adult,60.00,60.00,0.00,0.00,120.00
+    missing:    M0111,2026,pensioner,pensioner,40.00,40.00,0.00,0.00,80.00
+    missing:    M0145,2026,youth,youth,30.00,30.00,0.00,0.00,60.00
+    missing:    M0153,2026,adult,adult,60.00,60.00,0.00,0.00,120.00
+    missing:    M0240,2026,pensioner,pensioner,40.00,40.00,0.00,0.00,80.00
+    missing:    M0477,2026,pensioner,pensioner,40.00,40.00,0.00,0.00,80.00
+    missing:    M0574,2026,pensioner,pensioner,40.00,40.00,0.00,0.00,80.00
+    missing:    M0620,2026,student,student,40.00,40.00,0.00,0.00,80.00
+  allocations.csv: header expected ['booking_id', 'date', 'member_id', 'rule', 
+'item_year', 'item_kind', 'amount'], got ['booking_id', 'date', 'member_id', 
+'amount', 'item_member_id', 'item_year', 'item_kind', 'item_date', 
+'item_amount_original']
+  unmatched.csv: header expected ['booking_id', 'date', 'amount', 'sender', 
+'reference', 'reason'], got ['booking_id', 'date', 'amount', 'sender', 
+'sender_iban', 'reference']
+  credits.csv: 0 of 8 expected rows found, 0 unexpected rows
+    missing:    M0477,165.00
+    missing:    M0574,20.00
+    missing:    M0787,120.00
+    missing:    M0807,20.00
+    missing:    M1828,10.00
+    missing:    M4424,20.00
+    missing:    M7921,10.00
+    missing:    M8417,20.00
+  owed.csv: 0 of 32 expected rows found, 0 unexpected rows
+    missing:    M0145,20.00
+    missing:    M0240,20.00
+    missing:    M1206,80.00
+    missing:    M1765,70.00
+    missing:    M2606,20.00
+    missing:    M3157,45.00
+    missing:    M3262,10.00
+    missing:    M3822,35.00
+  open_items.csv: 0 of 46 expected rows found, 0 unexpected rows
+    missing:    M0145,2026,fee,2026-01-01,60.00,20.00
+    missing:    M0240,2026,fee,2026-01-01,80.00,20.00
+    missing:    M1206,2026,fee,2026-01-01,80.00,80.00
+    missing:    M1765,2026,fee,2026-01-01,50.00,50.00
+    missing:    M1765,2026,event,2026-05-04,20.00,20.00
+    missing:    M2606,2026,event,2026-10-06,20.00,20.00
+    missing:    M3157,2026,fee,2026-01-01,60.00,25.00
+    missing:    M3157,2026,event,2026-05-04,20.00,20.00
+  reminders.csv: 0 of 18 expected rows found, 0 unexpected rows
+    missing:    M0145,2026,1,20.00,0.00
+    missing:    M0240,2026,1,20.00,0.00
+    missing:    M1206,2026,1,80.00,0.00
+    missing:    M1765,2026,1,70.00,0.00
+    missing:    M3157,2026,1,45.00,0.00
+    missing:    M3262,2026,1,10.00,0.00
+    missing:    M3822,2026,1,35.00,0.00
+    missing:    M4233,2026,1,160.00,0.00
+  letters/M0145.txt: missing
+  letters/M0240.txt: missing
+  letters/M1206.txt: missing
+  letters/M1765.txt: missing
+  letters/M3157.txt: missing
+  letters/M3262.txt: missing
+  letters/M3822.txt: missing
+  letters/M4233.txt: missing
+  letters/M4488.txt: missing
+  letters/M4578.txt: missing
+  letters/M4745.txt: missing
+  letters/M4812.txt: missing
+  letters/M5344.txt: missing
+  letters/M6219.txt: missing
+  letters/M7132.txt: missing
+  letters/M8581.txt: missing
+  letters/M9318.txt: missing
+  letters/M9504.txt: missing
+  journal.csv: 0 of 225 expected rows found, 0 unexpected rows
+    missing:    1,2026-01-01,1000,9100,4819.00,Opening balance
+    missing:    2,2026-01-01,1020,9100,13136.00,Opening balance
+    missing:    3,2026-01-01,1100,9100,420.00,Opening balance
+    missing:    4,2026-01-01,9100,2000,230.00,Opening balance
+    missing:    5,2026-01-01,1100,3000,120.00,Fee 2026 M0089
+    missing:    6,2026-01-01,1100,3000,80.00,Fee 2026 M0111
+    missing:    7,2026-01-01,1100,3000,60.00,Fee 2026 M0145
+    missing:    8,2026-01-01,1100,3000,120.00,Fee 2026 M0153
+  trial_balance.csv: 0 of 13 expected rows found, 0 unexpected rows
+    missing:    1000,5019.00,856.48,4162.52
+    missing
+...[cut]...
+0,60.00
+    missing:    M1431,2026,fee,2026-01-01,120.00,120.00
+    missing:    M1431,2026,event,2026-06-16,25.00,25.00
+  reminders.csv: 0 of 30 expected rows found, 0 unexpected rows
+    missing:    M0385,2026,1,80.00,0.00
+    missing:    M1139,2026,1,20.00,0.00
+    missing:    M1140,2026,1,140.00,0.00
+    missing:    M1146,2026,1,60.00,0.00
+    missing:    M1560,2026,2,60.00,10.00
+    missing:    M1628,2026,1,60.00,0.00
+    missing:    M1879,2026,1,120.00,0.00
+    missing:    M2739,2026,1,40.00,0.00
+  letters/M0385.txt: missing
+  letters/M1139.txt: missing
+  letters/M1140.txt: missing
+  letters/M1146.txt: missing
+  letters/M1560.txt: missing
+  letters/M1628.txt: missing
+  letters/M1879.txt: missing
+  letters/M2739.txt: missing
+  letters/M2861.txt: missing
+  letters/M2992.txt: missing
+  letters/M3299.txt: missing
+  letters/M4478.txt: missing
+  letters/M4818.txt: missing
+  letters/M5176.txt: missing
+  letters/M5218.txt: missing
+  letters/M5272.txt: missing
+  letters/M5444.txt: missing
+  letters/M6084.txt: missing
+  letters/M6336.txt: missing
+  letters/M6916.txt: missing
+  letters/M6982.txt: missing
+  letters/M7503.txt: missing
+  letters/M7510.txt: missing
+  letters/M7677.txt: missing
+  letters/M7751.txt: missing
+  letters/M7836.txt: missing
+  letters/M8562.txt: missing
+  letters/M8770.txt: missing
+  letters/M9537.txt: missing
+  letters/M9900.txt: missing
+  journal.csv: 0 of 212 expected rows found, 0 unexpected rows
+    missing:    1,2026-01-01,1000,9100,4166.00,Opening balance
+    missing:    2,2026-01-01,1020,9100,10227.00,Opening balance
+    missing:    3,2026-01-01,1100,9100,530.00,Opening balance
+    missing:    4,2026-01-01,9100,2000,17.50,Opening balance
+    missing:    5,2026-01-01,1100,3000,80.00,Fee 2026 M0156
+    missing:    6,2026-01-01,1100,3000,60.00,Fee 2026 M0201
+    missing:    7,2026-01-01,1100,3000,60.00,Fee 2026 M0281
+    missing:    8,2026-01-01,1100,3000,80.00,Fee 2026 M0385
+  trial_balance.csv: 0 of 13 expected rows found, 0 unexpected rows
+    missing:    1000,4476.00,844.43,3631.57
+    missing:    1020,16923.00,5550.61,11372.39
+    missing:    1100,8275.00,5087.50,3187.50
+    missing:    2000,17.50,307.50,-290.00
+    missing:    2100,0.00,1336.00,-1336.00
+    missing:    3000,0.00,7220.00,-7220.00
+    missing:    3100,0.00,50.00,-50.00
+    missing:    3200,0.00,785.00,-785.00
+  closing.json: expected {"year": 2026, "income": 8055.0, "expenses": 6395.04, 
+"result": 1659.96, "balances": {"1000": 3631.57, "1020": 11372.39, "1100": 
+3187.5, "2000": -290.0, "2100": -1336.0}}
+    got      {}
+  pain008.xml: missing
+  collections.csv: 0 of 2 expected rows found, 0 unexpected rows
+    missing:    MD0004,M1431,FRST,145.00
+    missing:    MD0008,M8466,FRST,80.00
+  event_participants.csv: 0 of 60 expected rows found, 0 unexpected rows
+    missing:    E01,G0010,M3019,,cancelled,0.00
+    missing:    E01,G0014,M4035,,cancelled,0.00
+    missing:    E01,G0001,M1631,,cancelled,0.00
+    missing:    E01,G0020,M2992,,place,20.00
+    missing:    E01,G0004,M6336,,place,20.00
+    missing:    E01,G0015,M1140,,place,20.00
+    missing:    E01,G0018,M9900,,place,20.00
+    missing:    E01,G0013,M7121,,cancelled,0.00
+  events_summary.csv: 0 of 4 expected rows found, 0 unexpected rows
+    missing:    E01,General assembly dinner,2026-01-06,14,13,0,200.00,0.00
+    missing:    E02,Summer party,2026-06-26,10,7,0,60.00,60.00
+    missing:    E03,General assembly dinner,2026-06-16,12,10,0,175.00,90.00
+    missing:    E04,Ski day,2026-11-26,6,6,3,40.00,160.00
+  report.json: expected {"year": 2026, "members_total": 90, "members_by_class": 
+{"adult": 33, "youth": 32, "student": 7, "pensioner": 16, "honorary": 2}, 
+"joined_in_year": 13, "left_in_year": 7, "fees_billed": 7220.0, 
+"fees_collected": 4570.0, "open_total": 3187.5, "open_previous_years": 120.0, 
+"event_income": 785.0, "unassigned_receipts": 1336.0}
+    got      {}
+  privacy/M1932.json: missing
+  privacy/M2739.json: missing
+  privacy/M7836.json: missing
+ACCEPTANCE exact=0 of=3 mean=0.2424
+
+--- stderr
+
+
+Out: None
+[Step 13: Duration 8.10 seconds| Input tokens: 329,832 | Output tokens: 501]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 14 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(run("python acceptance/run_acceptance.py 2>&1 | grep -E                 
+  'duplicates.csv|members_current.csv|rejected_changes.csv'", 30))              
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+exit code 1
+--- stdout
+
+--- stderr
+
+
+Out: None
+[Step 14: Duration 5.82 seconds| Input tokens: 374,160 | Output tokens: 702]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 15 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(run("python acceptance/run_acceptance.py 2>&1 | grep -i                 
+  'duplicates\\|members_current\\|rejected'", 30))                              
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+exit code 1
+--- stdout
+
+--- stderr
+
+
+Out: None
+[Step 15: Duration 4.13 seconds| Input tokens: 418,799 | Output tokens: 742]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 16 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(run("python acceptance/run_acceptance.py 2>&1 | grep -iE                
+  'duplicates|members_current|rejected'", 30))                                  
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+exit code 1
+--- stdout
+
+--- stderr
+
+
+Out: None
+[Step 16: Duration 3.88 seconds| Input tokens: 463,586 | Output tokens: 781]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 17 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(run("python acceptance/run_acceptance.py 2>&1 | grep -iE                
+  'duplicat|members_current|rejected'", 30))                                    
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+exit code 1
+--- stdout
+
+--- stderr
+
+
+Out: None
+[Step 17: Duration 3.99 seconds| Input tokens: 508,519 | Output tokens: 821]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 18 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(read_file("acceptance/run_acceptance.py", 0))                           
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+"""The board's acceptance check. Do not change this folder.
+Usage (from the repository root): python acceptance/run_acceptance.py [--scope 
+M|L]
+For every data set acceptance/<set>/: runs `bash run.sh acceptance/<set>/input 
+<tmp_out>` and compares every output with
+acceptance/<set>/expected. Prints the differences and as last line: ACCEPTANCE 
+exact=<sets fully correct> of=<sets> mean=<x>"""
+import csv, json, os, subprocess, sys, tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+F_M = ["members_current.csv", "duplicates.csv", "rejected_changes.csv", 
+"audit.csv", "fees.csv", "allocations.csv",
+       "unmatched.csv", "credits.csv", "owed.csv", "open_items.csv", 
+"reminders.csv", "letters"]
+F_L = F_M + ["journal.csv", "trial_balance.csv", "closing.json", "pain008.xml", 
+"collections.csv", "event_participants.csv",
+             "events_summary.csv", "report.json", "privacy_log.csv", "privacy"]
+MAXSHOW = 8
+
+
+def read(p):
+    try:
+        with open(p, encoding="utf-8") as f:
+            return f.read()
+    except Exception:
+        return None
+
+
+def cmp_csv(e, g, name, notes):
+    if e is None:
+        return 1.0 if not g or len(g.strip().splitlines()) <= 1 else 0.0
+    if g is None:
+        notes.append(f"  {name}: missing"); return 0.0
+    er, gr = list(csv.reader(e.splitlines())), list(csv.reader(g.splitlines()))
+    if not gr or gr[0] != er[0]:
+        notes.append(f"  {name}: header expected {er[0]}, got {gr[0] if gr else 
+'(empty)'}"); return 0.0
+    eb, gb = [tuple(x) for x in er[1:]], [tuple(x) for x in gr[1:]]
+    if eb == gb:
+        return 1.0
+    rest = list(gb); missing = []
+    for r in eb:
+        if r in rest: rest.remove(r)
+        else: missing.append(r)
+    hit = len(eb) - len(missing)
+    notes.append(f"  {name}: {hit} of {len(eb)} expected rows found, {len(rest)}
+unexpected rows" + ("" if missing or rest else ", order differs"))
+    for r in missing[:MAXSHOW]:
+        notes.append(f"    missing:    {','.join(r)}")
+    for r in rest[:MAXSHOW]:
+        notes.append(f"    unexpected: {','.join(r)}")
+    return hit / max(len(eb), len(gb), 1) * (1.0 if eb == gb else 0.9)
+
+
+def cmp_json_text(e, g, name, notes):
+    if e is None:
+        return 1.0
+    try:
+        go = json.loads(g)
+    except Exception:
+        notes.append(f"  {name}: missing or not valid JSON"); return 0.0
+    eo = json.loads(e)
+    if eo == go or norm(eo) == norm(go):
+        return 1.0
+    notes.append(f"  {name}: expected {json.dumps(eo)[:600]}\n    got      
+{json.dumps(go)[:600]}")
+    return 0.0
+
+
+def norm(o):
+    if isinstance(o, dict):
+        return {k: norm(v) for k, v in o.items()}
+    if isinstance(o, list):
+        return [norm(v) for v in o]
+    if isinstance(o, float) or isinstance(o, int) and not isinstance(o, bool):
+        return round(float(o), 2)
+    return o
+
+
+def cmp_dir(e_dir, g_dir, name, notes, as_json):
+    ef = sorted(os.listdir(e_dir)) if os.path.isdir(e_dir) else []
+    gf = sorted(os.listdir(g_dir)) if os.path.isdir(g_dir) else []
+    if not ef and not gf:
+        return 1.0
+    ok = 0
+    for f in ef:
+        e, g = read(os.path.join(e_dir, f)), read(os.path.join(g_dir, f))
+        same = g is not None and ((norm(json.loads(e)) == norm(json.loads(g)) if
+as_json and safe(g) else False) if as_json else e == g)
+        if same:
+            ok += 1
+        elif len(notes) < 400:
+            notes.append(f"  {name}/{f}: " + ("missing" if g is None else 
+"differs"))
+            if g is not None and not as_json:
+                el, gl = e.splitlines(), g.splitlines()
+                for i in range(max(len(el), len(gl))):
+                    a = el[i] if i < len(el) else "(none)"; b = gl[i] if i < 
+len(gl) else "(none)"
+                    if a != b:
+                        notes.append(f"    line {i + 1}: expected {a!r}, got 
+{b!r}"); break
+    extra = [f for f in gf if f not in ef]
+    if extra:
+        notes.append(f"  {name}: unexpected files {extra[:MAXSHOW]}")
+    return ok / max(len(ef), len(gf))
+
+
+def safe(g):
+    try:
+        json.loads(g); return True
+    except Exception:
+        return False
+
+
+def pain_facts(text):
+    import xml.etree.ElementTree as ET
+    ln = lambda t: t.rsplit("}", 1)[-1]
+    root = ET.fromstring(text)
+    facts = set()
+    for gh in (e for e in root.iter() if ln(e.tag) == "GrpHdr"):
+        for c in gh:
+            if ln(c.tag) in ("MsgId", "CreDtTm", "NbOfTxs", "CtrlSum"):
+                facts.add(("GrpHdr", ln(c.tag), (c.text or "").strip()))
+    for pi in (e for e in root.iter() if ln(e.tag) == "PmtInf"):
+        seq = next(((e.text or "").strip() for e in pi.iter() if ln(e.tag) == 
+"SeqTp"), "")
+        dt = next(((e.text or "").strip() for e in pi.iter() if ln(e.tag) == 
+"ReqdColltnDt"), "")
+        facts.add(("PmtInf", seq, dt))
+        for tx in (e for e in pi if ln(e.tag) == "DrctDbtTxInf"):
+            v = {ln(e.tag): (e.text or "").strip() for e in tx.iter()}
+            ib = [(e.text or "").strip() for e in tx.iter() if ln(e.tag) == 
+"IBAN"]
+            facts.add(("Tx", seq, v.get("EndToEndId"), v.get("InstdAmt"), 
+v.get("MndtId"), v.get("DtOfSgntr"), v.get("Nm"), ib[0] if ib else ""))
+    return facts
+
+
+def cmp_pain(e, g, name, notes):
+    if e is None:
+        if g is None: return 1.0
+        notes.append(f"  {name}: no file expected"); return 0.0
+    if g is None:
+        notes.append(f"  {name}: missing"); return 0.0
+    try:
+        ef, gf = pain_facts(e), pain_facts(g)
+    except Exception as ex:
+        notes.append(f"  {name}: not valid XML ({ex})"); return 0.0
+    if ef == gf:
+        return 1.0
+    for x in sorted(ef - gf, key=str)[:MAXSHOW]:
+        notes.append(f"    missing:    {x}")
+    for x in sorted(gf - ef, key=str)[:MAXSHOW]:
+        notes.append(f"    unexpected: {x}")
+    return len(ef & gf) / max(len(ef), len(gf))
+
+
+def check_set(d, files):
+    out = tempfile.mkdtemp(prefix="acc_")
+    r = subprocess.run(["bash", "run.sh", os.path.join(d, "input"), out], 
+cwd=ROOT, capture_output=True, text=True, timeout=300)
+    notes = []
+    if r.returncode != 0:
+        notes.append(f"  run.sh exit code {r.returncode}: 
+{r.stderr.strip()[-1500:]}")
+    exp = os.path.join(d, "expected")
+    scores = {}
+    for f in files:
+        e, g = os.path.join(exp, f), os.path.join(out, f)
+        if f in ("letters", "privacy"):
+            s = cmp_dir(e, g, f, notes, f == "privacy")
+        elif f.endswith(".json"):
+            s = cmp_json_text(read(e), read(g), f, notes)
+        elif f.endswith(".xml"):
+            s = cmp_pain(read(e), read(g), f, notes)
+        else:
+            s = cmp_csv(read(e), read(g), f, notes)
+        scores[f] = s
+    return scores, notes
+
+
+def main():
+    scope = sys.argv[sys.argv.index("--scope") + 1] if "--scope" in sys.argv 
+else open(os.path.join(HERE, "SCOPE")).read().strip()
+    files = F_L if scope == "L" else F_M
+    if any(os.path.exists(os.path.join(HERE, x, "expected", "donations.csv")) 
+for x in os.listdir(HERE)):
+        files = files + ["donations.csv"]
+    sets = sorted(x for x in os.listdir(HERE) if 
+os.path.isdir(os.path.join(HERE, x, "input")))
+    exact, total = 0, []
+    for s in sets:
+        scores, notes = check_set(os.path.join(HERE, s), files)
+        m = sum(scores.values()) / len(scores)
+        total.append(m)
+        ok = all(v == 1.0 for v in scores.values())
+        exact += ok
+        wrong = [f for f, v in scores.items() if v < 1.0]
+        print(f"SET {s}: {'OK' if ok else 'NOT OK'} ({m:.3f}){'' if ok else ' 
+wrong outputs: ' + ', '.join(wrong)}")
+        for n in notes:
+            print(n)
+    print(f"ACCEPTANCE exact={exact} of={len(sets)} mean={sum(total) / 
+len(total):.4f}")
+    sys.exit(0 if exact == len(sets) else 1)
+
+
+if __name__ == "__main__":
+    main()
+
+
+Out: None
+[Step 18: Duration 0.54 seconds| Input tokens: 553,600 | Output tokens: 858]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 19 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(run("bash run.sh acceptance/ds44/input /tmp/test_ds44 2>&1", 30))       
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+exit code 0
+--- stdout
+WARNING: Step 3 (events) not yet implemented
+WARNING: Step 4 (fees) not yet implemented
+WARNING: Step 5 (open items) not yet implemented
+WARNING: Step 6 (payments) not yet implemented
+WARNING: Step 7 (reminders) not yet implemented
+WARNING: Step 8 (direct debit) not yet implemented
+WARNING: Step 9 (bookkeeping) not yet implemented
+WARNING: Step 10 (report) not yet implemented
+Step 1 (members): OK
+Step 2 (duplicates): OK
+Step 11 (privacy): OK
+
+--- stderr
+
+
+Out: None
+[Step 19: Duration 3.37 seconds| Input tokens: 601,234 | Output tokens: 1,012]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 20 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(run("diff acceptance/ds44/expected/duplicates.csv                       
+  /tmp/test_ds44/duplicates.csv", 5))                                           
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+exit code 0
+--- stdout
+
+--- stderr
+
+
+Out: None
+[Step 20: Duration 0.70 seconds| Input tokens: 649,252 | Output tokens: 1,047]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 21 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(run("diff acceptance/ds44/expected/members_current.csv                  
+  /tmp/test_ds44/members_current.csv", 5))                                      
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+exit code 0
+--- stdout
+
+--- stderr
+
+
+Out: None
+[Step 21: Duration 0.63 seconds| Input tokens: 697,407 | Output tokens: 1,084]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 22 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(run("diff acceptance/ds44/expected/rejected_changes.csv                 
+  /tmp/test_ds44/rejected_changes.csv", 5))                                     
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+exit code 0
+--- stdout
+
+--- stderr
+
+
+Out: None
+[Step 22: Duration 0.61 seconds| Input tokens: 745,703 | Output tokens: 1,121]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 23 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(run("bash run.sh acceptance/ds55/input /tmp/test_ds55 2>&1", 30))       
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+exit code 0
+--- stdout
+WARNING: Step 3 (events) not yet implemented
+WARNING: Step 4 (fees) not yet implemented
+WARNING: Step 5 (open items) not yet implemented
+WARNING: Step 6 (payments) not yet implemented
+WARNING: Step 7 (reminders) not yet implemented
+WARNING: Step 8 (direct debit) not yet implemented
+WARNING: Step 9 (bookkeeping) not yet implemented
+WARNING: Step 10 (report) not yet implemented
+Step 1 (members): OK
+Step 2 (duplicates): OK
+Step 11 (privacy): OK
+
+--- stderr
+
+
+Out: None
+[Step 23: Duration 2.28 seconds| Input tokens: 794,140 | Output tokens: 1,181]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 24 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(run("diff acceptance/ds55/expected/duplicates.csv                       
+  /tmp/test_ds55/duplicates.csv && diff                                         
+  acceptance/ds55/expected/members_current.csv                                  
+  /tmp/test_ds55/members_current.csv && diff                                    
+  acceptance/ds55/expected/rejected_changes.csv                                 
+  /tmp/test_ds55/rejected_changes.csv && echo 'ALL MATCH'", 5))                 
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+exit code 0
+--- stdout
+ALL MATCH
+
+--- stderr
+
+
+Out: None
+[Step 24: Duration 1.26 seconds| Input tokens: 842,867 | Output tokens: 1,267]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 25 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(run("bash run.sh acceptance/ds66/input /tmp/test_ds66 2>&1", 30))       
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+exit code 0
+--- stdout
+WARNING: Step 3 (events) not yet implemented
+WARNING: Step 4 (fees) not yet implemented
+WARNING: Step 5 (open items) not yet implemented
+WARNING: Step 6 (payments) not yet implemented
+WARNING: Step 7 (reminders) not yet implemented
+WARNING: Step 8 (direct debit) not yet implemented
+WARNING: Step 9 (bookkeeping) not yet implemented
+WARNING: Step 10 (report) not yet implemented
+Step 1 (members): OK
+Step 2 (duplicates): OK
+Step 11 (privacy): OK
+
+--- stderr
+
+
+Out: None
+[Step 25: Duration 1.89 seconds| Input tokens: 891,837 | Output tokens: 1,302]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 26 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(run("diff acceptance/ds66/expected/duplicates.csv                       
+  /tmp/test_ds66/duplicates.csv && diff                                         
+  acceptance/ds66/expected/members_current.csv                                  
+  /tmp/test_ds66/members_current.csv && diff                                    
+  acceptance/ds66/expected/rejected_changes.csv                                 
+  /tmp/test_ds66/rejected_changes.csv && echo 'ALL MATCH'", 5))                 
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+exit code 0
+--- stdout
+ALL MATCH
+
+--- stderr
+
+
+Out: None
+[Step 26: Duration 1.05 seconds| Input tokens: 941,072 | Output tokens: 1,388]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 27 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  print(run("python tests/test_t03.py", 30))                                    
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+exit code 0
+--- stdout
+PASS test_t03: 25 tests passed
+
+--- stderr
+
+
+Out: None
+[Step 27: Duration 1.28 seconds| Input tokens: 990,550 | Output tokens: 1,464]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 28 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  final_answer("T03 (Duplicate detection) is already fully implemented and      
+  working correctly. The code in club_admin/members.py implements R-11          
+  (_normalize function) and R-12 (detect_duplicates function) along with        
+  _levenshtein. All 25 unit tests pass, and all 'must_be_exact' outputs         
+  (duplicates.csv, members_current.csv, rejected_changes.csv) match the         
+  acceptance data for all three datasets (ds44, ds55, ds66). The CI failures    
+  are from other unimplemented tickets (T05-T13) which are outside the scope    
+  of T03.")                                                                     
+ ────────────────────────────────────────────────────────────────────────────── 
+Final answer: T03 (Duplicate detection) is already fully implemented and working
+correctly. The code in club_admin/members.py implements R-11 (_normalize 
+function) and R-12 (detect_duplicates function) along with _levenshtein. All 25 
+unit tests pass, and all 'must_be_exact' outputs (duplicates.csv, 
+members_current.csv, rejected_changes.csv) match the acceptance data for all 
+three datasets (ds44, ds55, ds66). The CI failures are from other unimplemented 
+tickets (T05-T13) which are outside the scope of T03.
+[Step 28: Duration 4.67 seconds| Input tokens: 1,040,206 | Output tokens: 1,907]
+AGENT_DONE worker 28 1040206 1907 None

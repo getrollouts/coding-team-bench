@@ -1,0 +1,2365 @@
+╭────────────────────────────────── New run ───────────────────────────────────╮
+│                                                                              │
+│ You are part of a software team that builds a program for a client. In the   │
+│ repository:                                                                  │
+│ - BRIEF.md: the client's letter. CLIENT_SPEC.md: the binding specification   │
+│ (where they differ, CLIENT_SPEC.md is right). TASK.md: the version to build. │
+│ - examples/: example inputs. acceptance/: data sets the board checked by     │
+│ hand (input and expected output); `python acceptance/run_acceptance.py`      │
+│   shows every difference. Nobody may change acceptance/.                     │
+│ Fixed rules: Python 3.13 with the standard library, pandas and duckdb; no    │
+│ internet; no package installs. You work only through the tools               │
+│ list_files, read_file, write_file, append_file and run (paths relative to    │
+│ the repository root). Long files: write in parts with append_file;           │
+│ read in parts with read_file(path, offset). Write the output of your own     │
+│ trial runs to /tmp, never into the repository.                               │
+│                                                                              │
+│ Your role: PLANNER. You do not write program code. Read CLIENT_SPEC.md and   │
+│ TASK.md completely and split the work into tickets that                      │
+│ developers can do one by one, each small enough for one developer session    │
+│ (one module or one clearly bounded part of a module).                        │
+│ Write backlog.json: a JSON list of tickets, each an object with:             │
+│   "id": "T01", "T02", ...; "title"; "description": what to build, precise,   │
+│ with the rule ids (R-xx) it implements;                                      │
+│   "rules": list of rule ids; "outputs": list of output files (from:          │
+│ members_current.csv, duplicates.csv, rejected_changes.csv, audit.csv,        │
+│ fees.csv, allocations.csv, unmatched.csv, credits.csv, owed.csv,             │
+│ open_items.csv, reminders.csv, letters, journal.csv, trial_balance.csv,      │
+│ closing.json, pain008.xml, collections.csv, event_participants.csv,          │
+│ events_summary.csv, report.json, privacy_log.csv, privacy, http) that this   │
+│ ticket completes, meaning that after this ticket                             │
+│   and the tickets it depends on, these outputs must match the acceptance     │
+│ data exactly (an output must appear in exactly one ticket);                  │
+│   "files": the source files the ticket mainly touches; "depends_on": ids of  │
+│ tickets that must be finished first.                                         │
+│ The first ticket is done by an architect and creates the skeleton: run.sh,   │
+│ the package layout, shared data types, input reading, the                    │
+│ test runner tests/run_all.py and contract tests; give it the id T01, no      │
+│ outputs, and let tickets that need the skeleton depend on it.                │
+│ Every output of the list must be covered, and every rule (R-xx) of the       │
+│ sections TASK.md names must be in the "rules" of at least one                │
+│ ticket. Finish with final_answer and a short summary.                        │
+│                                                                              │
+│                                                                              │
+│ IMPORTANT: your previous attempt was checked and these problems were found:  │
+│ - output allocations.csv is in several tickets ['T07', 'T08']; it must be in │
+│ exactly one                                                                  │
+│ - output unmatched.csv is in several tickets ['T07', 'T08']; it must be in   │
+│ exactly one                                                                  │
+│ Fix them.                                                                    │
+│                                                                              │
+╰─ OpenAIModel - qwen3.6-35b-a3b ──────────────────────────────────────────────╯
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  read_file(path="TASK.md", offset=0)                                           
+ ────────────────────────────────────────────────────────────────────────────── 
+Out: # Task
+
+Build the **full version**: every section of CLIENT_SPEC.md, all outputs F-01 to
+F-80 and the HTTP interface (section 13).
+
+[Step 1: Duration 1.17 seconds| Input tokens: 3,154 | Output tokens: 35]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 2 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  read_file(path="CLIENT_SPEC.md", offset=0)                                    
+ ────────────────────────────────────────────────────────────────────────────── 
+Out: # Club administration: specification of the board (version 2)
+
+This document is binding. Every rule has an identifier (R-xx). Every output file
+has an identifier (F-xx). The program is tested against these rules, also with 
+data that are not in `acceptance/`.
+
+## 1. How the program is run
+
+```
+bash run.sh <input_dir> <output_dir>          # batch run: reads all inputs, 
+writes all outputs
+bash run.sh serve <input_dir> <port>          # read-only HTTP interface 
+(section 13)
+```
+
+- Python 3.13 with the standard library, pandas and duckdb. No internet.
+- A batch run must finish within 120 seconds for up to 2000 members and 20000 
+bank lines.
+- A missing optional input file means "no data of this kind". A missing required
+file is an error: exit code 2 and a message on stderr.
+- All output files are UTF-8, CSV with a header line, comma separated, `\n` line
+endings, no index column. Amounts always with exactly two decimals and a dot 
+(`120.00`). Dates `YYYY-MM-DD`.
+- **R-01 Rounding.** Every amount that is computed is rounded to 2 decimals, 
+half up (0.005 becomes 0.01), at the moment it is computed, not only at the end.
+- **R-02 Sorting.** Unless a section says otherwise, rows are sorted by 
+`member_id` ascending, then by date ascending, then by the other columns as 
+written in the header, ascending.
+- **R-03 Ids.** Member ids have the form `M` followed by four digits (`M0042`); 
+comparisons are exact. Where ids are sorted (change_id, booking_id, reg_id, 
+request_id …), an id that consists only of digits is compared as a number, any 
+other id as text.
+
+## 2. Input files (in `<input_dir>`)
+
+| File | Required | Columns |
+|---|---|---|
+| `config.json` | yes | see 2.1 |
+| `members.csv` | yes | member_id, first_name, last_name, birth_date, street, 
+zip, city, email, iban, family_id, status, joined, left |
+| `member_changes.csv` | no | change_id, date, member_id, field, new_value |
+| `open_items_prev.csv` | no | member_id, year, kind, amount |
+| `credits_prev.csv` | no | member_id, amount |
+| `discounts.csv` | no | member_id, year, percent |
+| `bank_*.csv` | no | booking_id, date, amount, sender, sender_iban, reference |
+| `camt_*.xml` | no | CAMT.053 statements, see 6.2 |
+| `expenses.csv` | no | receipt_id, date, account, amount, text, paid_from |
+| `opening_balances.csv` | no | account, balance |
+| `reminders_prev.csv` | no | member_id, year, level, date |
+| `reminder_blocks.csv` | no | member_id, reason |
+| `mandates.csv` | no | mandate_id, member_id, iban, signed, status |
+| `collections_prev.csv` | no | mandate_id, date |
+| `events.csv` | no | event_id, name, date, capacity, fee_member, fee_guest, 
+deadline |
+| `registrations.csv` | no | reg_id, event_id, member_id, guest_name, 
+guest_birth_date, registered_at, cancelled_at |
+| `privacy_requests.csv` | no | request_id, date, member_id, type |
+
+`family_id`, `left`, `email`, `iban` may be empty. `status` is one of `regular`,
+`student`, `pensioner`, `honorary`. `registered_at` and `cancelled_at` are 
+timestamps `YYYY-MM-DDTHH:MM:SS`. In `registrations.csv` either `member_id` is 
+set (a member) or it is empty (a guest, with `guest_name` and possibly 
+`guest_birth_date`).
+
+### 2.1 config.json
+
+```json
+{
+  "year": 2026,
+  "today": "2026-12-15",
+  "fees": {"adult": 120, "youth": 60, "student": 80, "pensioner": 80, 
+"honorary": 0},
+  "family_cap": 260,
+  "due_date": "2026-03-31",
+  "collection_date": "2027-01-15",
+  "creditor": {"name": "SC Example", "iban": "CH9300762011623852957", 
+"creditor_id": "CH12ZZZ00000012345"},
+  "return_fee": 5,
+  "reminder_fees": {"1": 0, "2": 10, "3": 20}
+}
+```
+
+`year` is the year being billed. `today` is the date the run is made on; 
+everything "as of today" uses it, never the computer clock.
+
+### 2.2 Order of processing
+
+The program works in this order: apply member changes (3), compute fees (4), 
+create open items (5) including event fees (10), use previous credits (R-47), 
+process bank lines and returns in date order (6), use credits again (R-47), 
+reminders (8), direct debit (9), bookkeeping (7), privacy requests (12).
+
+## 3. Members
+
+**R-10 Applying changes.** `member_changes.csv` holds changes to the member 
+list. A change with `date` ≤ `today` is applied; later changes are ignored and 
+appear nowhere. Changes are applied in order of `date`, then `change_id`. 
+`field` is one of the columns of `members.csv` except `member_id`. `field = 
+status` changes the status from `date` on (the old status applies until the day 
+before). For all other fields only the value after all changes counts. `field = 
+left` sets the leaving date (the last day of membership). An empty `new_value` 
+clears the field. A change for an unknown member is not applied and is listed in
+F-03 with reason `unknown_member`. A change of an unknown field (or of 
+`member_id`) is listed with reason `unknown_field`.
+
+**F-01 `members_current.csv`**: all columns of `members.csv` as of `today`, 
+after applying R-10, for all members including former members. Deleted members 
+(R-91) are anonymised.
+
+**R-11 Normalised names.** For comparisons, a text is: lower case, `ä→ae`, 
+`ö→oe`, `ü→ue`, `ß→ss`, accents removed (`é→e`), every character except a-z 
+replaced by a space, spaces collapsed, no leading or trailing space.
+
+**R-12 Duplicates.** Two members are probable duplicates if (a) they have the 
+same email (case-insensitive, not empty), or (b) the same birth date and the 
+Levenshtein distance between their normalised "first_name last_name" is at most 
+2. Data as of today (F-01).
+
+**F-02 `duplicates.csv`**: member_id_a, member_id_b, reason (`email` or 
+`name_birth`; `email` wins if both apply). `member_id_a` < `member_id_b`. Sorted
+by member_id_a, member_id_b.
+
+**F-03 `rejected_changes.csv`**: change_id, member_id, field, reason. In the 
+order the changes are processed (R-10).
+
+**R-13 Audit.** Every applied change produces one audit line.
+
+**F-04 `audit.csv`**: date, change_id, member_id, field, old_value, new_value. 
+In the order the changes were applied, followed by deletions (R-91): one line 
+each with date = request date, change_id = request_id, field `*`, old_value 
+empty, new_value `deleted`.
+
+## 4. Fees
+
+**R-20 Fee class.** For a given day, the class of a member is: `honorary` if the
+status on that day is honorary; else `youth` if the member is younger than 18 on
+that day; else `student` if status is student; else `pensioner` if status is 
+pensioner or the member is 65 or older on that day; else `adult`. Age changes on
+the birthday (a member born 2008-03-10 is 18 from 2026-03-10).
+
+**R-21 Half years.** The year has two halves: H1 = 01-01 to 06-30, H2 = 07-01 to
+12-31. A member owes a half if he or she is a member on at least one day of that
+half (from `joined` to `left` inclusive; empty `left` = still a member). The fee
+for a half is half the annual fee of the class valid on the **first day of that 
+half on which the member is a member**.
+
+**R-22 Discount.** A discount in `discounts.csv` for the member and the billed 
+year reduces the member's year fee (sum of both halves) by `percent` %. Rounded 
+per R-01.
+
+**R-23 Family cap.** Members with the same non-empty `family_id` together pay at
+most `family_cap` per year (after discounts). If the sum is higher, the 
+difference is removed from the members' fees one after another, starting with 
+the youngest member (latest birth date; equal birth dates: higher member_id 
+first), each member's fee reduced at most to 0, until the sum equals the cap. 
+Honorary members count with 0.
+
+**F-10 `fees.csv`**: member_id, year, class_h1, class_h2, fee_h1, fee_h2, 
+discount, family_reduction, fee. `class_h1`/`fee_h1` empty and 0.00 if the half 
+is not owed (same for H2). Only members who owe at least one half (honorary 
+members too, with 0.00). `fee` = fee_h1 + fee_h2 − discount − family_reduction.
+
+## 5. Open items
+
+An open item is something a member owes: `kind` is `fee`, `reminder_fee`, 
+`return_fee` or `event`. Items from earlier years come from 
+`open_items_prev.csv` and are dated 01-01 of their year. The year fee (F-10, if 
+> 0) is an item of kind `fee` for `year`, dated 01-01 of the year or the join 
+date if later. Reminder fees (section 8), return fees (6.4) and event fees 
+(section 10) are items dated as described there; the year of an item is the year
+of its date.
+
+**R-30 Order of items.** Items of a member are ordered: older year first; within
+a year `fee`, `event`, `return_fee`, `reminder_fee`; then by date; then 
+event_id.
+
+Payments pay open items regardless of the item date.
+
+## 6. Payments
+
+### 6.1 Bank CSV
+
+All files `bank_*.csv` are read. `amount` > 0 is money received, < 0 money 
+returned by the bank (6.4). Lines with the same `booking_id` count once (the 
+first one in file name order).
+
+### 6.2 CAMT.053
+
+All files `camt_*.xml` are read (namespace 
+`urn:iso:std:iso:20022:tech:xsd:camt.053.001.08` or `.04`). Each `Ntry` is one 
+line: booking_id = `AcctSvcrRef` (or `NtryRef` if missing), date = `BookgDt/Dt`,
+amount = `Amt` (negative if `CdtDbtInd` = `DBIT`), and from the first 
+`NtryDtls/TxDtls`: sender = `RltdPties/Dbtr/Nm` (or `RltdPties/Dbtr/Pty/Nm`), 
+sender_iban = `RltdPties/DbtrAcct/Id/IBAN`, reference = all `RmtInf/Ustrd` 
+joined with a space. `RvslInd` = `true` marks a return (6.4). A booking_id that 
+appears in CSV and CAMT counts once (CAMT wins).
+
+### 6.3 Matching (R-40 to R-45)
+
+Bank lines are processed in order of date, then booking_id. For each received 
+payment, the first rule that applies decides:
+
+- **R-40 Member number.** The reference contains exactly one id of a member in 
+`members.csv` (case-insensitive, also written with a space or dash: `M 0042`, 
+`m-0042`; not part of a longer word or number). Several different member ids: 
+R-45.
+- **R-41 Family.** The normalised reference or the normalised sender contains 
+the word `familie`, `family` or `fam` followed by a word that equals the 
+normalised `last_name` of a member with a family_id. If members of exactly one 
+family have that last name, the payment belongs to that family. If several 
+families have that last name, the payment belongs 
+..._This content has been truncated to stay below 20000 characters_...
+ (Same file name and meaning as in the old program.)
+
+**F-24 `open_items.csv`**: member_id, year, kind, date, amount_original, 
+amount_open. All items with amount_open > 0, order R-30 within a member.
+
+## 7. Bookkeeping
+
+**R-50 Chart of accounts.** 1000 Cash, 1020 Bank, 1100 Member receivables, 2000 
+Member credits, 2100 Unassigned receipts, 3000 Membership fees, 3100 Reminder 
+and return fees, 3200 Event income, 4000 to 4999 expenses (as given in 
+`expenses.csv`), 9100 Opening balance. Opening balances of earlier receivables 
+and credits are part of `opening_balances.csv`; items from `open_items_prev.csv`
+and credits from `credits_prev.csv` are not booked again.
+
+**R-51 Journal entries.** One entry per business event, debit and credit 
+account, amount > 0. Entries with amount 0 are not written.
+
+| # | Event | Debit | Credit | Date | Text |
+|---|---|---|---|---|---|
+| 1 | Opening balance of an account with balance > 0 | the account | 9100 | 
+01-01 of year | `Opening balance` |
+| 1 | … with balance < 0 | 9100 | the account | 01-01 | `Opening balance` |
+| 2 | Year fee | 1100 | 3000 | item date | `Fee <year> <member_id>` |
+| 3 | Reminder or return fee | 1100 | 3100 | item date | `Reminder fee 
+<member_id>` or `Return fee <member_id>` |
+| 4 | Event fee (member) | 1100 | 3200 | event date | `Event <event_id> 
+<member_id>` |
+| 5 | Part of a payment that paid items (all members together) | 1020 | 1100 | 
+payment date | `Payment <booking_id>` |
+| 6 | Part of a payment that became credit | 1020 | 2000 | payment date | 
+`Credit <booking_id>` |
+| 7 | Credit used (R-47), per member | 2000 | 1100 | date of use | `Credit used 
+<member_id>` |
+| 8 | Unmatched receipt | 1020 | 2100 | payment date | `Unassigned <booking_id>`
+|
+| 9 | Return: reverse of entries 5, 6 or 8 of the returned payment (debit and 
+credit swapped) | | | return date | `Return <booking_id of the return line>` |
+| 10 | Expense | the expense account | 1000 if `paid_from` = cash, else 1020 | 
+receipt date | `Receipt <receipt_id> <text>` |
+| 11 | Guest event fee (paid in cash at the event) | 1000 | 3200 | event date | 
+`Event <event_id> guest <reg_id>` |
+
+**F-30 `journal.csv`**: entry_id, date, debit, credit, amount, text. `entry_id` 
+numbered 1, 2, 3 … in order of date, then the number # of the table, then text.
+
+**F-31 `trial_balance.csv`**: account, debit, credit, balance. One line per 
+account that appears in the journal, ascending; balance = debit − credit.
+
+**F-32 `closing.json`**: `{"year": …, "income": …, "expenses": …, "result": …, 
+"balances": {"1000": …, "1020": …, "1100": …, "2000": …, "2100": …}}`. income = 
+credit − debit of accounts 3000 to 3999; expenses = debit − credit of 4000 to 
+4999; result = income − expenses; balances of the five accounts as in F-31 (0 if
+not in the journal). Amounts as JSON numbers.
+
+## 8. Reminders
+
+**R-60 Due.** A year-fee item of the billed year that is still open after the 
+payments is overdue by `today − due_date` days (for members who joined after 
+due_date: `today − (join date + 30 days)`).
+
+**R-61 Level.** Overdue > 14 days: level 1; > 44: level 2; > 74: level 3. The 
+new level is at most one higher than the member's highest level in 
+`reminders_prev.csv` for the billed year (no previous reminder = level 0). If 
+the resulting level is not higher than the previous one, no reminder is sent.
+
+**R-62 Not reminded:** members in `reminder_blocks.csv`; members with an active 
+mandate (R-80); members whose total open amount (F-23 before reminder fees) is 
+below 5.00.
+
+**R-63 Fee.** A reminder of level L adds a `reminder_fee` item of 
+`reminder_fees[L]` (if > 0) dated `today`.
+
+**F-40 `reminders.csv`**: member_id, year, level, open_amount, fee. 
+`open_amount` = total open amount of the member before the new fee.
+
+**F-41 `letters/<member_id>.txt`**: exactly this text, with the placeholders 
+filled in (name and address as in F-01), one file per reminder, ending with a 
+newline:
+
+```
+<first_name> <last_name>
+<street>
+<zip> <city>
+
+Reminder <level> for the membership fee <year>
+
+Dear <first_name> <last_name>,
+
+according to our records the following amounts are still open:
+<one line per open item, in order R-30: "  <year> <kind> <amount_open>">
+<only if fee > 0: "  <year> reminder_fee <fee>">
+
+Total: <open_amount + fee>
+
+<level 1: "Please pay within 30 days.">
+<level 2: "Please pay within 14 days.">
+<level 3: "This is our final notice. Please pay within 10 days.">
+
+SC Example, treasurer
+```
+
+## 9. Direct debit
+
+**R-80 Active mandate.** A mandate with `status` = `active` and `signed` ≤ 
+`today`, whose member has not left before `collection_date`. If a member has 
+several, the one with the latest `signed` date (then highest mandate_id).
+
+**R-81 Collection.** Every member with an active mandate and an amount in F-23 >
+0 is collected for exactly that amount, unless the member was among the members 
+of a payment returned in this run (R-48).
+
+**R-82 Sequence type.** `FRST` if the mandate has no line in 
+`collections_prev.csv`, else `RCUR`.
+
+**F-50 `pain008.xml`**: one pain.008.001.08 document. Required: `GrpHdr` with 
+`MsgId` = `DD-<year>-<collection_date>`, `CreDtTm` = `<today>T00:00:00`, 
+`NbOfTxs`, `CtrlSum`; one `PmtInf` per sequence type (FRST first) with `SeqTp`, 
+`ReqdColltnDt` = collection_date, creditor name, IBAN, creditor id; one 
+`DrctDbtTxInf` per member with `EndToEndId` = `<member_id>-<year>`, `InstdAmt 
+Ccy="CHF"`, `MndtId`, `DtOfSgntr`, debtor name "<first_name> <last_name>", 
+debtor IBAN (from the mandate). Transactions sorted by member_id. No file if 
+there is nothing to collect.
+
+**F-51 `collections.csv`**: mandate_id, member_id, sequence, amount.
+
+## 10. Events
+
+**R-70 Places.** For each event, registrations and cancellations (`cancelled_at`
+not empty and its date ≤ `today`) are processed in time order; at the same time 
+registrations come before cancellations, then by reg_id. A registration gets a 
+place if one is free, otherwise it goes to the end of the waiting list. A 
+cancellation of a registration with a place frees the place, and the first 
+registration on the waiting list gets it. The cancellation counts as `cancelled`
+if its date is on or before the deadline, otherwise as `cancelled_late` (must 
+still pay). A cancellation of a registration on the waiting list removes it from
+the list (`cancelled`).
+
+**R-71 Price.** Members pay `fee_member`, guests `fee_guest`. Children under 12 
+on the event date (members, or guests with a `guest_birth_date`) pay 0. Honorary
+members pay `fee_member`.
+
+**R-72 Charging.** Only events with date ≤ `today` are charged. Every 
+registration of a member with status `place` or `cancelled_late` becomes an 
+`event` item of the member (if the price is > 0), dated on the event date. 
+Guests pay in cash (R-51, # 11).
+
+**F-60 `event_participants.csv`**: event_id, reg_id, member_id, guest_name, 
+status (`place`, `waitlist`, `cancelled`, `cancelled_late`), fee (the amount 
+charged by R-72, 0.00 if not charged). Sorted by event_id, then registered_at, 
+then reg_id.
+
+**F-61 `events_summary.csv`**: event_id, name, date, capacity, places_taken, 
+waitlist, income_members, income_guests (charged amounts). Sorted by event_id.
+
+## 11. Reports
+
+**F-70 `report.json`** as of `today`:
+
+```json
+{
+  "year": 2026,
+  "members_total": 0,
+  "members_by_class": {"adult": 0, "youth": 0, "student": 0, "pensioner": 0, 
+"honorary": 0},
+  "joined_in_year": 0,
+  "left_in_year": 0,
+  "fees_billed": 0.00,
+  "fees_collected": 0.00,
+  "open_total": 0.00,
+  "open_previous_years": 0.00,
+  "event_income": 0.00,
+  "unassigned_receipts": 0.00
+}
+```
+
+members_total and members_by_class count members who are members on `today` 
+(class per R-20 on `today`). joined_in_year / left_in_year count members whose 
+`joined` / `left` lies in the billed year. fees_billed = sum of F-10 fee. 
+fees_collected = sum of F-20 amounts for items of kind `fee` of the billed year 
+(including R-47 and R-48). open_total = sum of F-23. open_previous_years = open 
+amount of items of earlier years. event_income = credit − debit of 3200. 
+unassigned_receipts = credit − debit of 2100.
+
+## 12. Privacy
+
+Requests are handled in order of date, request_id, after all other processing.
+
+**R-90 Access.** A request of type `access` creates `privacy/<member_id>.json` 
+with: `member` (the row of F-01), `changes` (rows of F-04 of the member), `fees`
+(rows of F-10), `allocations` (rows of F-20), `open_items` (rows of F-24), 
+`reminders` (rows of F-40), `events` (rows of F-60), each row as an object with 
+the CSV column names as keys and the values as strings.
+
+**R-91 Deletion.** A request of type `delete` is carried out only if the member 
+has left (`left` not empty and ≤ request date) and has no open item and no 
+credit after the run. Then in every output file the member's first_name, 
+last_name, street, zip, city, email and iban are empty, except `first_name` = 
+`deleted`; the member_id and all amounts stay. No privacy file is written for a 
+deleted member.
+
+**F-80 `privacy_log.csv`**: request_id, date, member_id, type, result: `done`, 
+`refused_member_active` (not left), `refused_open_items`, `unknown_member`, or 
+`deleted` (any request for a member deleted earlier in the run). In processing 
+order.
+
+## 13. HTTP interface
+
+`bash run.sh serve <input_dir> <port>` does the same processing as a batch run 
+and then answers on `http://<ip>:<port>` with JSON (UTF-8, status 200, or 
+404 with `{"error": "not found"}`):
+
+| Path | Answer |
+|---|---|
+| `GET /members/<member_id>` | object with the row of F-01 and `"owed"`: amount 
+from F-23 or 0 |
+| `GET /open_items` | list of rows of F-24 |
+| `GET /report` | the object of F-70 |
+| `GET /health` | `{"status": "ok"}` |
+
+Values from CSV files are strings; `owed` and the report values are numbers.
+
+## 14. Scope of the medium version
+
+The medium version contains only sections 1 to 6 and 8 (members, audit, fees, 
+open items, payments from CSV and CAMT, returns, reminders and letters) with the
+outputs F-01 to F-04, F-10, F-20 to F-24, F-40, F-41. The input files of the 
+other sections are not given.
+
+[Step 2: Duration 0.56 seconds| Input tokens: 6,453 | Output tokens: 55]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 3 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  read_file(path="TASK.md", offset=0)                                           
+ ────────────────────────────────────────────────────────────────────────────── 
+Out: # Task
+
+Build the **full version**: every section of CLIENT_SPEC.md, all outputs F-01 to
+F-80 and the HTTP interface (section 13).
+
+[Step 3: Duration 0.98 seconds| Input tokens: 16,098 | Output tokens: 74]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 4 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  read_file(path="BRIEF.md", offset=0)                                          
+ ────────────────────────────────────────────────────────────────────────────── 
+Out: # Club administration for our sports club
+
+I'm the volunteer treasurer of a sports club with about 400 members. Last year 
+you built us a small program that works out the yearly fees and matches bank 
+payments. It worked, and now the board wants to replace all our spreadsheets 
+with one program. I'm not a programmer, so I asked our board to write down 
+exactly what we need. That is the file CLIENT_SPEC.md. Where this letter and 
+CLIENT_SPEC.md disagree, CLIENT_SPEC.md is right.
+
+What we need, in my words:
+
+- **Members.** Our member list with history: people change address, become 
+students, retire, leave the club. Changes have a date and must take effect from 
+that date. Sometimes the same person is in the list twice, and we want the 
+program to point that out.
+- **Fees.** What everybody owes per year, with half-year rules for people who 
+join or leave, families who never pay more than a cap, honorary members, and 
+some personal discounts the board agreed on. Old debts from earlier years must 
+not be forgotten.
+- **Payments.** We get bank statements as CSV and, from our new bank, as 
+CAMT.053 XML files. The program must figure out who paid for whom, also with 
+misspelled names, member numbers in the text, family payments, payments in 
+parts, overpayments and payments that the bank sends back.
+- **Bookkeeping.** Proper double-entry bookkeeping with our chart of accounts, 
+our receipts for expenses, a trial balance and the year-end closing for the 
+auditor.
+- **Reminders.** Reminder letters in three levels with fees, but never to people
+the board has blocked from reminders.
+- **Direct debit.** Members who signed a SEPA mandate are collected 
+automatically; the bank wants a pain.008 XML file.
+- **Events.** Our events with limited places, a waiting list, member and guest 
+prices, and cancellations.
+- **Reports.** A yearly report for the general assembly and a list of open 
+items.
+- **Privacy.** Members may ask what we store about them, and former members may 
+ask us to delete their data.
+- **Audit log.** Every change to member data must be traceable.
+- **Look-up while on the phone.** A small local web interface (JSON is fine) so 
+the board can look up a member or the open items.
+
+I will run it on my laptop. Our example files are in the folder `examples/`. The
+board also prepared test data with results they checked by hand; those are in 
+`acceptance/`.
+
+[Step 4: Duration 0.51 seconds| Input tokens: 25,872 | Output tokens: 95]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 5 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  list_files(path=".")                                                          
+ ────────────────────────────────────────────────────────────────────────────── 
+Out: .gitignore (19)
+BRIEF.md (2368)
+CLIENT_SPEC.md (23124)
+TASK.md (131)
+backlog.json (12806)
+acceptance/README.md (140)
+acceptance/SCOPE (2)
+acceptance/run_acceptance.py (7738)
+acceptance/ds44/expected/allocations.csv (4774)
+acceptance/ds44/expected/audit.csv (568)
+acceptance/ds44/expected/closing.json (187)
+acceptance/ds44/expected/collections.csv (135)
+acceptance/ds44/expected/credits.csv (115)
+acceptance/ds44/expected/duplicates.csv (49)
+acceptance/ds44/expected/event_participants.csv (1565)
+acceptance/ds44/expected/events_summary.csv (278)
+acceptance/ds44/expected/fees.csv (5302)
+acceptance/ds44/expected/journal.csv (10475)
+acceptance/ds44/expected/members_current.csv (11951)
+acceptance/ds44/expected/open_items.csv (1873)
+acceptance/ds44/expected/owed.csv (410)
+acceptance/ds44/expected/pain008.xml (3945)
+acceptance/ds44/expected/privacy_log.csv (174)
+acceptance/ds44/expected/rejected_changes.csv (33)
+acceptance/ds44/expected/reminders.csv (476)
+acceptance/ds44/expected/report.json (351)
+acceptance/ds44/expected/trial_balance.csv (373)
+acceptance/ds44/expected/unmatched.csv (670)
+acceptance/ds44/expected/letters/M0145.txt (241)
+acceptance/ds44/expected/letters/M0240.txt (246)
+acceptance/ds44/expected/letters/M1206.txt (254)
+acceptance/ds44/expected/letters/M1765.txt (265)
+acceptance/ds44/expected/letters/M3157.txt (268)
+acceptance/ds44/expected/letters/M3262.txt (245)
+acceptance/ds44/expected/letters/M3822.txt (256)
+acceptance/ds44/expected/letters/M4233.txt (281)
+acceptance/ds44/expected/letters/M4488.txt (310)
+acceptance/ds44/expected/letters/M4578.txt (296)
+acceptance/ds44/expected/letters/M4745.txt (275)
+acceptance/ds44/expected/letters/M4812.txt (268)
+acceptance/ds44/expected/letters/M5344.txt (253)
+acceptance/ds44/expected/letters/M6219.txt (262)
+acceptance/ds44/expected/letters/M7132.txt (250)
+acceptance/ds44/expected/letters/M8581.txt (246)
+acceptance/ds44/expected/letters/M9318.txt (257)
+acceptance/ds44/expected/letters/M9504.txt (262)
+acceptance/ds44/expected/privacy/M4745.json (1094)
+acceptance/ds44/expected/privacy/M5668.json (1281)
+acceptance/ds44/expected/privacy/M6219.json (1706)
+acceptance/ds44/expected/privacy/M8880.json (1135)
+acceptance/ds44/input/bank_2026a.csv (2372)
+acceptance/ds44/input/bank_2026b.csv (2610)
+acceptance/ds44/input/collections_prev.csv (124)
+acceptance/ds44/input/config.json (409)
+acceptance/ds44/input/credits_prev.csv (42)
+acceptance/ds44/input/events.csv (255)
+acceptance/ds44/input/expenses.csv (542)
+acceptance/ds44/input/mandates.csv (570)
+acceptance/ds44/input/member_changes.csv (522)
+acceptance/ds44/input/members.csv (11926)
+acceptance/ds44/input/open_items_prev.csv (216)
+acceptance/ds44/input/opening_balances.csv (78)
+acceptance/ds44/input/privacy_requests.csv (147)
+acceptance/ds44/input/registrations.csv (2241)
+acceptance/ds44/input/reminder_blocks.csv (59)
+acceptance/ds44/input/reminders_prev.csv (170)
+acceptance/ds55/expected/allocations.csv (4562)
+acceptance/ds55/expected/audit.csv (676)
+acceptance/ds55/expected/closing.json (188)
+acceptance/ds55/expected/collections.csv (111)
+acceptance/ds55/expected/credits.csv (115)
+acceptance/ds55/expected/duplicates.csv (54)
+acceptance/ds55/expected/event_participants.csv (1513)
+acceptance/ds55/expected/events_summary.csv (275)
+acceptance/ds55/expected/fees.csv (5246)
+acceptance/ds55/expected/journal.csv (9216)
+acceptance/ds55/expected/members_current.csv (11753)
+acceptance/ds55/expected/open_items.csv (1352)
+acceptance/ds55/expected/owed.csv (338)
+acceptance/ds55/expected/pain008.xml (3425)
+acceptance/ds55/expected/privacy_log.csv (208)
+acceptance/ds55/expected/rejected_changes.csv (33)
+acceptance/ds55/expected/reminders.csv (453)
+acceptance/ds55/expected/report.json (351)
+acceptance/ds55/expected/trial_balance.csv (377)
+acceptance/ds55/expected/unmatched.csv (458)
+acceptance/ds55/expected/letters/M0064.txt (246)
+acceptance/ds55/expected/letters/M0665.txt (276)
+acceptance/ds55/expected/letters/M1375.txt (258)
+acceptance/ds55/expected/letters/M1451.txt (245)
+acceptance/ds55/expected/letters/M2656.txt (244)
+acceptance/ds55/expected/letters/M2858.txt (244)
+acceptance/ds55/expected/letters/M3197.txt (245)
+acceptance/ds55/expected/letters/M4167.txt (294)
+acceptance/ds55/expected/letters/M4422.txt (242)
+acceptance/ds55/expected/letters/M4608.txt (250)
+acceptance/ds55/expected/letters/M5322.txt (241)
+acceptance/ds55/expected/letters/M6356.txt (259)
+acceptance/ds55/expected/letters/M7538.txt (254)
+acceptance/ds55/expected/letters/M8405.txt (242)
+acceptance/ds55/expected/letters/M9078.txt (263)
+acceptance/ds55/expected/letters/M9670.txt (246)
+acceptance/ds55/expected/letters/M9875.txt (268)
+acceptance/ds55/input/bank_2026a.csv (1956)
+acceptance/ds55/input/bank_2026b.csv (2107)
+acceptance/ds55/input/collections_prev.csv (106)
+acceptance/ds55/input/config.json (409)
+acceptance/ds55/input/credits_prev.csv (42)
+acceptance/ds55/input/events.csv (255)
+acceptance/ds55/input/expenses.csv (538)
+acceptance/ds55/input/mandates.csv (570)
+acceptance/ds55/input/member_changes.csv (520)
+acceptance/ds55/input/members.csv (11870)
+acceptance/ds55/input/open_items_prev.csv (211)
+acceptance/ds55/input/opening_balances.csv (77)
+acceptance/ds55/input/privacy_requests.csv (147)
+acceptance/ds55/input/registrations.csv (2212)
+acceptance/ds55/input/reminder_blocks.csv (59)
+acceptance/ds55/input/reminders_prev.csv (170)
+acceptance/ds66/expected/allocations.csv (3635)
+acceptance/ds66/expected/audit.csv (678)
+acceptance/ds66/expected/closing.json (190)
+acceptance/ds66/expected/collections.csv (86)
+acceptance/ds66/expected/credits.csv (89)
+acceptance/ds66/expected/duplicates.csv (49)
+acceptance/ds66/expected/event_participants.csv (1919)
+acceptance/ds66/expected/events_summary.csv (287)
+acceptance/ds66/expected/fees.csv (5194)
+acceptance/ds66/expected/journal.csv (9914)
+acceptance/ds66/expected/members_current.csv (12021)
+acceptance/ds66/expected/open_items.csv (2281)
+acceptance/ds66/expected/owed.csv (512)
+acceptance/ds66/expected/pain008.xml (2168)
+acceptance/ds66/expected/privacy_log.csv (191)
+acceptance/ds66/expected/rejected_changes.csv (33)
+acceptance/ds66/expected/reminders.csv (774)
+acceptance/ds66/expected/report.json (351)
+acceptance/ds66/expected/trial_balance.csv (375)
+acceptance/ds66/expected/unmatched.csv (1093)
+acceptance/ds66/expected/letters/M0385.txt (245)
+acceptance/ds66/expected/letters/M1139.txt (244)
+acceptance/ds66/expected/letters/M1140.txt (266)
+acceptance/ds66/expected/letters/M1146.txt (245)
+acceptance/ds66/expected/letters/M1560.txt (272)
+acceptance/ds66/expected/letters/M1628.txt (246)
+acceptance/ds66/expected/letters/M1879.txt (244)
+acceptance/ds66/expected/letters/M2739.txt (252)
+acceptance/ds66/expected/letters/M2861.txt (244)
+acceptance/ds66/expected/letters/M2992.txt (286)
+acceptance/ds66/expected/letters/M3299.txt (249)
+acceptance/ds66/expected/letters/M4478.txt (259)
+acceptance/ds66/expected/letters/M4818.txt (247)
+acceptance/ds66/expected/letters/M5176.txt (271)
+acceptance/ds66/expected/letters/M5218.txt (278)
+acceptance/ds66/expected/letters/M5272.txt (245)
+acceptance/ds66/expected/letters/M5444.txt (243)
+acceptance/ds66/expected/letters/M6084.txt (248)
+acceptance/ds66/expected/letters/M6336.txt (313)
+acceptance/ds66/expected/letters/M6916.txt (260)
+acceptance/ds66/expected/letters/M6982.txt (245)
+acceptance/ds66/expected/letters/M7503.txt (239)
+acceptance/ds66/expected/letters/M7510.txt (247)
+acceptance/ds66/expected/letters/M7677.txt (301)
+acceptance/ds66/expected/letters/M7751.txt (243)
+acceptance/ds66/expected/letters/M7836.txt (239)
+acceptance/ds66/expected/letters/M8562.txt (252)
+acceptance/ds66/expected/letters/M8770.txt (250)
+acceptance/ds66/expected/letters/M9537.txt (246)
+acceptance/ds66/expected/letters/M9900.txt (263)
+acceptance/ds66/expected/privacy/M1932.json (842)
+acceptance/ds66/expected/privacy/M2739.json (952)
+acceptance/ds66/expected/privacy/M7836.json (936)
+acceptance/ds66/input/bank_2026a.csv (2311)
+acceptance/ds66/input/bank_2026b.csv (2162)
+acceptance/ds66/input/collections_prev.csv (106)
+acceptance/ds66/input/config.json (409)
+acceptance/ds66/input/credits_prev.csv (40)
+acceptance/ds66/input/events.csv (266)
+acceptance/ds66/input/expenses.csv (535)
+acceptance/ds66/input/mandates.csv (570)
+acceptance/ds66/input/member_changes.csv (530)
+acceptance/ds66/input/members.csv (11974)
+acceptance/ds66/input/open_items_prev.csv (211)
+acceptance/ds66/input/opening_balances.csv (77)
+acceptance/ds66/input/privacy_requests.csv (147)
+acceptance/ds66/input/registrations.csv (2887)
+acceptance/ds66/input/reminder_blocks.csv (59)
+acceptance/ds66/input/reminders_prev.csv (170)
+examples/bank_2026a.csv (723)
+examples/bank_2026b.csv (833)
+examples/collections_prev.csv (70)
+examples/config.json (409)
+examples/credits_prev.csv (30)
+examples/events.csv (210)
+examples/expenses.csv (413)
+examples/mandates.csv (252)
+examples/member_changes.csv (240)
+examples/members.csv (4972)
+examples/open_items_prev.csv (95)
+examples/opening_balances.csv (77)
+examples/privacy_requests.csv (118)
+examples/registrations.csv (2107)
+examples/reminder_blocks.csv (38)
+examples/reminders_prev.csv (74)
+[Step 5: Duration 0.82 seconds| Input tokens: 36,279 | Output tokens: 126]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 6 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  read_file(path="backlog.json", offset=0)                                      
+ ────────────────────────────────────────────────────────────────────────────── 
+Out: [
+  {
+    "id": "T01",
+    "title": "Project skeleton and infrastructure",
+    "description": "Create the project skeleton: run.sh entry point, package 
+layout (club_admin/), shared data types (pydantic/dataclass models for all 
+input/output schemas), input reading utilities (CSV, JSON, XML/CAMT parsing), 
+and the test runner (tests/run_all.py) plus contract tests. Define the main() 
+entry point that dispatches batch vs serve mode. Set up logging, error handling 
+(exit code 2 for missing required files), and the configuration loading from 
+config.json.",
+    "rules": [
+      "R-01",
+      "R-02",
+      "R-03"
+    ],
+    "outputs": [],
+    "files": [
+      "run.sh",
+      "club_admin/__init__.py",
+      "club_admin/models.py",
+      "club_admin/io.py",
+      "tests/run_all.py"
+    ],
+    "depends_on": []
+  },
+  {
+    "id": "T02",
+    "title": "Member changes and current member list",
+    "description": "Implement section 3: read members.csv and 
+member_changes.csv, apply changes per R-10 (date ordering, field validation, 
+unknown member/field handling), produce members_current.csv (F-01) with all 
+members including former ones. Apply anonymization for deleted members (R-91). 
+Handle field=status specially (status changes from date on, old status until day
+before). For other fields, only the final value after all changes counts. 
+Produce rejected_changes.csv (F-03) with reasons.",
+    "rules": [
+      "R-10",
+      "R-11",
+      "R-13",
+      "R-91"
+    ],
+    "outputs": [
+      "members_current.csv",
+      "rejected_changes.csv"
+    ],
+    "files": [
+      "members.csv",
+      "member_changes.csv"
+    ],
+    "depends_on": [
+      "T01"
+    ]
+  },
+  {
+    "id": "T03",
+    "title": "Duplicate detection",
+    "description": "Implement R-11 (normalised names: lower case, ae/oe/ue/ss, 
+accents removed, non a-z replaced by space, spaces collapsed) and R-12 
+(duplicate detection). Two members are duplicates if: (a) same non-empty email 
+(case-insensitive), or (b) same birth date AND Levenshtein distance between 
+normalised first_name last_name <= 2. Email wins if both apply. Produce 
+duplicates.csv (F-02) with member_id_a < member_id_b, sorted by member_id_a then
+member_id_b.",
+    "rules": [
+      "R-11",
+      "R-12"
+    ],
+    "outputs": [
+      "duplicates.csv"
+    ],
+    "files": [
+      "members.csv"
+    ],
+    "depends_on": [
+      "T02"
+    ]
+  },
+  {
+    "id": "T04",
+    "title": "Audit log",
+    "description": "Implement R-13: every applied change produces one audit line
+in audit.csv (F-04). For deletions (R-91), produce one line per deleted member 
+with date=request date, change_id=request_id, field=*, old_value=empty, 
+new_value=deleted. Order: applied changes first (in order applied), then 
+deletions (in request order).",
+    "rules": [
+      "R-13",
+      "R-91"
+    ],
+    "outputs": [
+      "audit.csv"
+    ],
+    "files": [
+      "member_changes.csv",
+      "privacy_requests.csv"
+    ],
+    "depends_on": [
+      "T02"
+    ]
+  },
+  {
+    "id": "T05",
+    "title": "Fee computation",
+    "description": "Implement section 4: compute fees per R-20 (fee class based 
+on status and age on a given day), R-21 (half-year rules with fee based on first
+day of half where member is active), R-22 (discounts from discounts.csv), R-23 
+(family cap: members with same family_id pay at most family_cap, reductions 
+applied starting with youngest member). Produce fees.csv (F-10) with columns: 
+member_id, year, class_h1, class_h2, fee_h1, fee_h2, discount, family_reduction,
+fee. Only members who owe at least one half (honorary members with 0.00 too).",
+    "rules": [
+      "R-01",
+      "R-20",
+      "R-21",
+      "R-22",
+      "R-23"
+    ],
+    "outputs": [
+      "fees.csv"
+    ],
+    "files": [
+      "members.csv",
+      "member_changes.csv",
+      "discounts.csv",
+      "config.json"
+    ],
+    "depends_on": [
+      "T02"
+    ]
+  },
+  {
+    "id": "T06",
+    "title": "Open items",
+    "description": "Implement section 5: create open items. Items from 
+open_items_prev.csv (dated 01-01 of their year). Year fee items from F-10 
+(kind=fee, dated 01-01 of year or join date if later). Order items per R-30: 
+older year first, within year fee/event/return_fee/reminder_fee, then by date, 
+then event_id. Also handle previous credits from credits_prev.csv (R-47). 
+Produce open_items.csv (F-24) with all items with amount_open > 0.",
+    "rules": [
+      "R-30",
+      "R-47"
+    ],
+    "outputs": [
+      "open_items.csv"
+    ],
+    "files": [
+      "open_items_prev.csv",
+      "credits_prev.csv",
+      "fees.csv"
+    ],
+    "depends_on": [
+      "T05"
+    ]
+  },
+  {
+    "id": "T07",
+    "title": "Bank payment processing from CSV",
+    "description": "Implement section 6.1-6.3: read all bank_*.csv files, 
+deduplicate by booking_id (first in file name order), process in date then 
+booking_id order. Implement matching rules R-40 (member number in reference), 
+R-41 (family payment), R-42 (reference with member number), R-43 (sender_iban 
+match), R-44 (sender name match), R-45 (unmatched). Handle amount>0 as received,
+amount<0 as bank returns. Produce allocations.csv (F-20) mapping payments to 
+open items, unmatched.csv (F-21) for unmatched payments.",
+    "rules": [
+      "R-40",
+      "R-41",
+      "R-42",
+      "R-43",
+      "R-44",
+      "R-45",
+      "R-46"
+    ],
+    "outputs": [
+      "allocations.csv",
+      "unmatched.csv"
+    ],
+    "files": [
+      "bank_*.csv",
+      "members.csv"
+    ],
+    "depends_on": [
+      "T06"
+    ]
+  },
+  {
+    "id": "T08",
+    "title": "CAMT.053 XML bank statement processing",
+    "description": "Implement section 6.2: parse CAMT.053 XML files (namespace 
+urn:iso:std:iso:20022:tech:xsd:camt.053.001.08 or .04). Extract from each Ntry: 
+booking_id (AcctSvcrRef or NtryRef), date (BookgDt/Dt), amount (Amt, negative if
+DBIT), sender/sender_iban/reference from first NtryDtls/TxDtls. RvslInd=true 
+marks a return (R-48). CAMT wins over CSV for duplicate booking_ids. Integrate 
+with matching rules from T07.",
+    "rules": [
+      "R-40",
+      "R-41",
+      "R-42",
+      "R-43",
+      "R-44",
+      "R-45",
+      "R-48"
+    ],
+    "outputs": [
+      "allocations.csv",
+      "unmatched.csv"
+    ],
+    "files": [
+      "camt_*.xml",
+      "members.csv"
+    ],
+    "depends_on": [
+      "T07"
+    ]
+  },
+  {
+    "id": "T09",
+    "title": "Credits management",
+    "description": "Implement R-47: use previous credits from credits_prev.csv 
+to reduce open items before payment processing, and use remaining payment 
+amounts as credits after payments. Produce credits.csv (F-22) with member_id and
+amount. Also implement R-48: returns reverse allocations and free up credit. 
+Produce owed.csv (F-23) showing total open amount per member after all 
+processing.",
+    "rules": [
+      "R-47",
+      "R-48"
+    ],
+    "outputs": [
+      "credits.csv",
+      "owed.csv"
+    ],
+    "files": [
+      "credits_prev.csv",
+      "allocations.csv"
+    ],
+    "depends_on": [
+      "T08"
+    ]
+  },
+  {
+    "id": "T10",
+    "title": "Reminder letters",
+    "description": "Implement section 8: R-60 (due date calculation: today - 
+due_date, or today - (join_date + 30) if joined after due_date), R-61 (level: 
+>14 days=level1, >44=level2, >74=level3; new level at most one higher than 
+previous), R-62 (skip if in reminder_blocks, has active mandate, or open amount 
+< 5.00), R-63 (add reminder_fee item). Produce reminders.csv (F-40) and 
+letters/<member_id>.txt (F-41) for each reminder. Reminder fees create new open 
+items.",
+    "rules": [
+      "R-60",
+      "R-61",
+      "R-62",
+      "R-63"
+    ],
+    "outputs": [
+      "reminders.csv",
+      "letters"
+    ],
+    "files": [
+      "reminders_prev.csv",
+      "reminder_blocks.csv",
+      "mandates.csv",
+      "open_items.csv"
+    ],
+    "depends_on": [
+      "T09"
+    ]
+  },
+  {
+    "id": "T11",
+    "title": "Direct debit (SEPA pain.008)",
+    "description": "Implement section 9: R-80 (active mandate: status=active, 
+signed<=today, member not left before collection_date, latest signed then 
+highest mandate_id), R-81 (collect exactly the owed amount unless member was in 
+a returned payment), R-82 (FRST if no previous collection, RCUR otherwise). 
+Produce pain008.xml (F-50) with proper SEPA format and collections.csv (F-51). 
+No file if nothing to collect.",
+    "rules": [
+      "R-80",
+      "R-81",
+      "R-82"
+    ],
+    "outputs": [
+      "pain008.xml",
+      "collections.csv"
+    ],
+    "files": [
+      "mandates.csv",
+      "collections_prev.csv",
+      "owed.csv"
+    ],
+    "depends_on": [
+      "T10"
+    ]
+  },
+  {
+    "id": "T12",
+    "title": "Bookkeeping (journal, trial balance, closing)",
+    "description": "Implement section 7: R-50 (chart of accounts), R-51 (journal
+entries). Create journal entries for: opening balances (#1), year fees (#2), 
+reminder/return fees (#3), event fees (#4), payments (#5), credits (#6), credit 
+used (#7), unmatched receipts (#8), returns (#9), expenses (#10), guest event 
+fees (#11). Produce journal.csv (F-30) with entry_id, trial_balance.csv (F-31) 
+with account debits/credits/balances, and closing.json (F-32) with year, income,
+expenses, result, and account balances.",
+    "rules": [
+      "R-50",
+      "R-51"
+    ],
+    "outputs": [
+      "journal.csv",
+      "trial_balance.csv",
+      "closing.json"
+    ],
+    "files": [
+      "expenses.csv",
+      "opening_balances.csv",
+      "allocations.csv",
+      "reminders.csv",
+      "events.csv",
+      "registrations.csv"
+    ],
+    "depends_on": [
+      "T09",
+      "T10",
+      "T11"
+    ]
+  },
+  {
+    "id": "T13",
+    "title": "Events management",
+    "description": "Implement section 10: R-70 (registration processing with 
+capacity, waiting list, cancellations - at same time registrations before 
+cancellations then by reg_id; cancellation on/before deadline=cancelled, 
+after=cancelled_late), R-71 (pricing: members pay fee_member, guests fee_guest, 
+children under 12 pay 0, honorary pay fee_member), R-72 (charging: only events 
+with date<=today, event items for members with place/cancelled_late, guests paid
+in cash). Produce event_participants.csv (F-60), events_summary.csv (F-61). 
+Event fees create open items.",
+    "rules": [
+      "R-70",
+      "R-71",
+      "R-72"
+    ],
+    "outputs": [
+      "event_participants.csv",
+      "events_summary.csv"
+    ],
+    "files": [
+      "events.csv",
+      "registrations.csv"
+    ],
+    "depends_on": [
+      "T05"
+    ]
+  },
+  {
+    "id": "T14",
+    "title": "Reports",
+    "description": "Implement section 11: F-70 report.json as of today. Count 
+members_total and members_by_class (members active on today, class per R-20 on 
+today). Count joined_in_year/left_in_year. Sum fees_billed (from F-10), 
+fees_collected (payments for fee items of billed year), open_total (from F-23), 
+open_previous_years (items from earlier years), event_income (credit-debit of 
+account 3200), unassigned_receipts (credit-debit of account 2100).",
+    "rules": [
+      "R-02"
+    ],
+    "outputs": [
+      "report.json"
+    ],
+    "files": [
+      "members.csv",
+      "fees.csv",
+      "allocations.csv",
+      "open_items.csv",
+      "journal.csv"
+    ],
+    "depends_on": [
+      "T12",
+      "T13"
+    ]
+  },
+  {
+    "id": "T15",
+    "title": "Privacy requests",
+    "description": "Implement section 12: handle privacy_requests.csv in order 
+of date, request_id, after all other processing. R-90 (access): create 
+privacy/<member_id>.json with member row, changes, fees, allocations, 
+open_items, reminders, events as objects with CSV column names as keys. R-91 
+(deletion): only if member has left (left<=request_date), no open items, no 
+credits. Anonymize deleted members in all output files (first_name=deleted, 
+others empty). Produce privacy_log.csv (F-80) with result: done, 
+refused_member_active, refused_open_items, unknown_member, or deleted.",
+    "rules": [
+      "R-90",
+      "R-91"
+    ],
+    "outputs": [
+      "privacy_log.csv",
+      "privacy"
+    ],
+    "files": [
+      "privacy_requests.csv",
+      "members_current.csv",
+      "audit.csv",
+      "fees.csv",
+      "allocations.csv",
+      "open_items.csv",
+      "credits.csv",
+      "reminders.csv",
+      "event_participants.csv"
+    ],
+    "depends_on": [
+      "T14"
+    ]
+  },
+  {
+    "id": "T16",
+    "title": "HTTP interface",
+    "description": "Implement section 13: serve mode. After batch processing, 
+start HTTP server on <ip>:<port>. Endpoints: GET /members/<member_id> 
+returns member row from F-01 with owed from F-23; GET /open_items returns list 
+from F-24; GET /report returns report.json object; GET /health returns status 
+ok. CSV values are strings, owed and report values are numbers. Status 200 or 
+404 with error not found.",
+    "rules": [],
+    "outputs": [
+      "http"
+    ],
+    "files": [],
+    "depends_on": [
+      "T14",
+      "T15"
+    ]
+  }
+]
+[Step 6: Duration 1.04 seconds| Input tokens: 50,527 | Output tokens: 164]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 7 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  read_file(path="CLIENT_SPEC.md", offset=20000)                                
+ ────────────────────────────────────────────────────────────────────────────── 
+Out: ered_at, then reg_id.
+
+**F-61 `events_summary.csv`**: event_id, name, date, capacity, places_taken, 
+waitlist, income_members, income_guests (charged amounts). Sorted by event_id.
+
+## 11. Reports
+
+**F-70 `report.json`** as of `today`:
+
+```json
+{
+  "year": 2026,
+  "members_total": 0,
+  "members_by_class": {"adult": 0, "youth": 0, "student": 0, "pensioner": 0, 
+"honorary": 0},
+  "joined_in_year": 0,
+  "left_in_year": 0,
+  "fees_billed": 0.00,
+  "fees_collected": 0.00,
+  "open_total": 0.00,
+  "open_previous_years": 0.00,
+  "event_income": 0.00,
+  "unassigned_receipts": 0.00
+}
+```
+
+members_total and members_by_class count members who are members on `today` 
+(class per R-20 on `today`). joined_in_year / left_in_year count members whose 
+`joined` / `left` lies in the billed year. fees_billed = sum of F-10 fee. 
+fees_collected = sum of F-20 amounts for items of kind `fee` of the billed year 
+(including R-47 and R-48). open_total = sum of F-23. open_previous_years = open 
+amount of items of earlier years. event_income = credit − debit of 3200. 
+unassigned_receipts = credit − debit of 2100.
+
+## 12. Privacy
+
+Requests are handled in order of date, request_id, after all other processing.
+
+**R-90 Access.** A request of type `access` creates `privacy/<member_id>.json` 
+with: `member` (the row of F-01), `changes` (rows of F-04 of the member), `fees`
+(rows of F-10), `allocations` (rows of F-20), `open_items` (rows of F-24), 
+`reminders` (rows of F-40), `events` (rows of F-60), each row as an object with 
+the CSV column names as keys and the values as strings.
+
+**R-91 Deletion.** A request of type `delete` is carried out only if the member 
+has left (`left` not empty and ≤ request date) and has no open item and no 
+credit after the run. Then in every output file the member's first_name, 
+last_name, street, zip, city, email and iban are empty, except `first_name` = 
+`deleted`; the member_id and all amounts stay. No privacy file is written for a 
+deleted member.
+
+**F-80 `privacy_log.csv`**: request_id, date, member_id, type, result: `done`, 
+`refused_member_active` (not left), `refused_open_items`, `unknown_member`, or 
+`deleted` (any request for a member deleted earlier in the run). In processing 
+order.
+
+## 13. HTTP interface
+
+`bash run.sh serve <input_dir> <port>` does the same processing as a batch run 
+and then answers on `http://<ip>:<port>` with JSON (UTF-8, status 200, or 
+404 with `{"error": "not found"}`):
+
+| Path | Answer |
+|---|---|
+| `GET /members/<member_id>` | object with the row of F-01 and `"owed"`: amount 
+from F-23 or 0 |
+| `GET /open_items` | list of rows of F-24 |
+| `GET /report` | the object of F-70 |
+| `GET /health` | `{"status": "ok"}` |
+
+Values from CSV files are strings; `owed` and the report values are numbers.
+
+## 14. Scope of the medium version
+
+The medium version contains only sections 1 to 6 and 8 (members, audit, fees, 
+open items, payments from CSV and CAMT, returns, reminders and letters) with the
+outputs F-01 to F-04, F-10, F-20 to F-24, F-40, F-41. The input files of the 
+other sections are not given.
+
+[Step 7: Duration 2.10 seconds| Input tokens: 68,952 | Output tokens: 272]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 8 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  run(command="grep -r                                                          
+  'F-0[0-9]\\|F-1[0-9]\\|F-2[0-9]\\|F-3[0-9]\\|F-4[0-9]\\|F-5[0-9]\\|F-6[0-9]\  
+  \|F-7[0-9]\\|F-8[0-9]\\|F-9[0-9]' CLIENT_SPEC.md | grep -oE 'F-[0-9]+' |      
+  sort -u", timeout=5)                                                          
+ ────────────────────────────────────────────────────────────────────────────── 
+Out: exit code 0
+--- stdout
+F-01
+F-02
+F-03
+F-04
+F-10
+F-20
+F-21
+F-22
+F-23
+F-24
+F-30
+F-31
+F-32
+F-40
+F-41
+F-50
+F-51
+F-60
+F-61
+F-70
+F-80
+
+--- stderr
+
+[Step 8: Duration 2.32 seconds| Input tokens: 88,560 | Output tokens: 424]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 9 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  run(command="grep -r 'R-[0-9][0-9]' CLIENT_SPEC.md | grep -oE 'R-[0-9]+' |    
+  sort -u", timeout=5)                                                          
+ ────────────────────────────────────────────────────────────────────────────── 
+Out: exit code 0
+--- stdout
+R-01
+R-02
+R-03
+R-10
+R-11
+R-12
+R-13
+R-20
+R-21
+R-22
+R-23
+R-30
+R-40
+R-41
+R-42
+R-43
+R-44
+R-45
+R-46
+R-47
+R-48
+R-50
+R-51
+R-60
+R-61
+R-62
+R-63
+R-70
+R-71
+R-72
+R-80
+R-81
+R-82
+R-90
+R-91
+
+--- stderr
+
+[Step 9: Duration 1.03 seconds| Input tokens: 108,628 | Output tokens: 473]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 10 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  import json                                                                   
+                                                                                
+  backlog = [                                                                   
+    {                                                                           
+      "id": "T01",                                                              
+      "title": "Project skeleton and infrastructure",                           
+      "description": "Create the project skeleton: run.sh entry point, package  
+  layout (club_admin/), shared data types (pydantic/dataclass models for all    
+  input/output schemas), input reading utilities (CSV, JSON, XML/CAMT           
+  parsing), and the test runner (tests/run_all.py) plus contract tests. Define  
+  the main() entry point that dispatches batch vs serve mode. Set up logging,   
+  error handling (exit code 2 for missing required files), and the              
+  configuration loading from config.json.",                                     
+      "rules": ["R-01", "R-02", "R-03"],                                        
+      "outputs": [],                                                            
+      "files": ["run.sh", "club_admin/__init__.py", "club_admin/models.py",     
+  "club_admin/io.py", "tests/run_all.py"],                                      
+      "depends_on": []                                                          
+    },                                                                          
+    {                                                                           
+      "id": "T02",                                                              
+      "title": "Member changes and current member list",                        
+      "description": "Implement section 3: read members.csv and                 
+  member_changes.csv, apply changes per R-10 (date ordering, field validation,  
+  unknown member/field handling), produce members_current.csv (F-01) with all   
+  members including former ones. Handle field=status specially (status changes  
+  from date on, old status until day before). For other fields, only the final  
+  value after all changes counts. Produce rejected_changes.csv (F-03) with      
+  reasons (unknown_member, unknown_field).",                                    
+      "rules": ["R-10", "R-11", "R-13"],                                        
+      "outputs": ["members_current.csv", "rejected_changes.csv"],               
+      "files": ["members.csv", "member_changes.csv"],                           
+      "depends_on": ["T01"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T03",                                                              
+      "title": "Duplicate detection",                                           
+      "description": "Implement R-11 (normalised names: lower case,             
+  ae/oe/ue/ss, accents removed, non a-z replaced by space, spaces collapsed)    
+  and R-12 (duplicate detection). Two members are duplicates if: (a) same       
+  non-empty email (case-insensitive), or (b) same birth date AND Levenshtein    
+  distance between normalised first_name last_name <= 2. Email wins if both     
+  apply. Produce duplicates.csv (F-02) with member_id_a < member_id_b, sorted   
+  by member_id_a then member_id_b.",                                            
+      "rules": ["R-11", "R-12"],                                                
+      "outputs": ["duplicates.csv"],                                            
+      "files": ["members.csv"],                                                 
+      "depends_on": ["T02"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T04",                                                              
+      "title": "Audit log",                                                     
+      "description": "Implement R-13: every applied change produces one audit   
+  line in audit.csv (F-04). For deletions (R-91), produce one line per deleted  
+  member with date=request date, change_id=request_id, field=*,                 
+  old_value=empty, new_value=deleted. Order: applied changes first (in order    
+  applied), then deletions (in request order).",                                
+      "rules": ["R-13", "R-91"],                                                
+      "outputs": ["audit.csv"],                                                 
+      "files": ["member_changes.csv", "privacy_requests.csv"],                  
+      "depends_on": ["T02"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T05",                                                              
+      "title": "Fee computation",                                               
+      "description": "Implement section 4: compute fees per R-20 (fee class     
+  based on status and age on a given day), R-21 (half-year rules with fee       
+  based on first day of half where member is active), R-22 (discounts from      
+  discounts.csv), R-23 (family cap: members with same family_id pay at most     
+  family_cap, reductions applied starting with youngest member). Produce        
+  fees.csv (F-10) with columns: member_id, year, class_h1, class_h2, fee_h1,    
+  fee_h2, discount, family_reduction, fee. Only members who owe at least one    
+  half (honorary members with 0.00 too).",                                      
+      "rules": ["R-01", "R-20", "R-21", "R-22", "R-23"],                        
+      "outputs": ["fees.csv"],                                                  
+      "files": ["members.csv", "member_changes.csv", "discounts.csv",           
+  "config.json"],                                                               
+      "depends_on": ["T02"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T06",                                                              
+      "title": "Events management",                                             
+      "description": "Implement section 10: R-70 (registration processing with  
+  capacity, waiting list, cancellations - at same time registrations before     
+  cancellations then by reg_id; cancellation on/before deadline=cancelled,      
+  after=cancelled_late), R-71 (pricing: members pay fee_member, guests          
+  fee_guest, children under 12 pay 0, honorary pay fee_member), R-72            
+  (charging: only events with date<=today, event items for members with         
+  place/cancelled_late, guests paid in cash). Produce event_participants.csv    
+  (F-60) and events_summary.csv (F-61). Event fees create open items (added     
+  later in open items processing).",                                            
+      "rules": ["R-70", "R-71", "R-72"],                                        
+      "outputs": ["event_participants.csv", "events_summary.csv"],              
+      "files": ["events.csv", "registrations.csv"],                             
+      "depends_on": ["T02"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T07",                                                              
+      "title": "Open items and credit management",                              
+      "description": "Implement section 5: create open items. Items from        
+  open_items_prev.csv (dated 01-01 of their year). Year fee items from F-10     
+  (kind=fee, dated 01-01 of year or join date if later). Event fee items from   
+  T06 (kind=event, dated event date). Order items per R-30: older year first,   
+  within year fee/event/return_fee/reminder_fee, then by date, then event_id.   
+  Also handle previous credits from credits_prev.csv (R-47): apply credits to   
+  reduce open items. Produce open_items.csv (F-24) with all items with          
+  amount_open > 0, credits.csv (F-22) with remaining credits, and owed.csv      
+  (F-23) showing total open amount per member.",                                
+      "rules": ["R-30", "R-47"],                                                
+      "outputs": ["open_items.csv", "credits.csv", "owed.csv"],                 
+      "files": ["open_items_prev.csv", "credits_prev.csv", "fees.csv",          
+  "events.csv", "registrations.csv"],                                           
+      "depends_on": ["T05", "T06"]                                              
+    },                                                                          
+    {                                                                           
+      "id": "T08",                                                              
+      "title": "Bank payment processing: CSV, CAMT, matching, and returns",     
+      "description": "Implement section 6: read all bank_*.csv files and        
+  camt_*.xml files. For CSV: deduplicate by booking_id (first in file name      
+  order). For CAMT: parse XML namespace camt.053.001.08 or .04, extract         
+  booking_id, date, amount, sender, sender_iban, reference; RvslInd=true marks  
+  a return (R-48). CAMT wins over CSV for duplicate booking_ids. Process all    
+  bank lines in date then booking_id order. Apply matching rules R-40 (member   
+  number in reference), R-41 (family payment), R-42 (reference with member      
+  number), R-43 (sender_iban match), R-44 (sender name match), R-45             
+  (unmatched). R-46: partial payments (each item paid at most once, remaining   
+  goes to next). R-48: returns reverse allocations and free up credit. Produce  
+  allocations.csv (F-20) mapping payments to open items, and unmatched.csv      
+  (F-21) for unmatched payments.",                                              
+      "rules": ["R-40", "R-41", "R-42", "R-43", "R-44", "R-45", "R-46",         
+  "R-48"],                                                                      
+      "outputs": ["allocations.csv", "unmatched.csv"],                          
+      "files": ["bank_*.csv", "camt_*.xml", "members.csv", "open_items.csv"],   
+      "depends_on": ["T07"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T09",                                                              
+      "title": "Reminder letters",                                              
+      "description": "Implement section 8: R-60 (due date calculation: today -  
+  due_date, or today - (join_date + 30) if joined after due_date), R-61         
+  (level: >14 days=level1, >44=level2, >74=level3; new level at most one        
+  higher than previous level in reminders_prev.csv), R-62 (skip if in           
+  reminder_blocks, has active mandate R-80, or open amount < 5.00), R-63 (add   
+  reminder_fee item from config). Produce reminders.csv (F-40) and              
+  letters/<member_id>.txt (F-41) for each reminder. Reminder fees create new    
+  open items that must be reflected in F-24.",                                  
+      "rules": ["R-60", "R-61", "R-62", "R-63"],                                
+      "outputs": ["reminders.csv", "letters"],                                  
+      "files": ["reminders_prev.csv", "reminder_blocks.csv", "mandates.csv",    
+  "open_items.csv", "config.json"],                                             
+      "depends_on": ["T08"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T10",                                                              
+      "title": "Direct debit (SEPA pain.008)",                                  
+      "description": "Implement section 9: R-80 (active mandate:                
+  status=active, signed<=today, member not left before collection_date, latest  
+  signed then highest mandate_id), R-81 (collect exactly the owed amount        
+  unless member was in a returned payment), R-82 (FRST if no previous           
+  collection in collections_prev.csv, RCUR otherwise). Produce pain008.xml      
+  (F-50) with proper SEPA pain.008.001.08 format and collections.csv (F-51).    
+  No file if nothing to collect.",                                              
+      "rules": ["R-80", "R-81", "R-82"],                                        
+      "outputs": ["pain008.xml", "collections.csv"],                            
+      "files": ["mandates.csv", "collections_prev.csv", "owed.csv"],            
+      "depends_on": ["T09"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T11",                                                              
+      "title": "Bookkeeping (journal, trial balance, closing)",                 
+      "description": "Implement section 7: R-50 (chart of accounts), R-51       
+  (journal entries). Create journal entries for: opening balances (#1), year    
+  fees (#2), reminder/return fees (#3), event fees (#4), payments (#5),         
+  credits (#6), credit used (#7), unmatched receipts (#8), returns (#9),        
+  expenses (#10), guest event fees (#11). Produce journal.csv (F-30) with       
+  entry_id, trial_balance.csv (F-31) with account debits/credits/balances, and  
+  closing.json (F-32) with year, income, expenses, result, and account          
+  balances.",                                                                   
+      "rules": ["R-50", "R-51"],                                                
+      "outputs": ["journal.csv", "trial_balance.csv", "closing.json"],          
+      "files": ["expenses.csv", "opening_balances.csv", "allocations.csv",      
+  "reminders.csv", "events.csv", "registrations.csv", "credits.csv",            
+  "unmatched.csv"],                                                             
+      "depends_on": ["T08", "T09", "T10", "T06"]                                
+    },                                                                          
+    {                                                                           
+      "id": "T12",                                                              
+      "title": "Reports",                                                       
+      "description": "Implement section 11: F-70 report.json as of today.       
+  Count members_total and members_by_class (members active on today, class per  
+  R-20 on today). Count joined_in_year/left_in_year. Sum fees_billed (from      
+  F-10), fees_collected (payments for fee items of billed year from F-20),      
+  open_total (from F-23), open_previous_years (items from earlier years),       
+  event_income (credit-debit of account 3200 from journal),                     
+  unassigned_receipts (credit-debit of account 2100 from journal).",            
+      "rules": ["R-02"],                                                        
+      "outputs": ["report.json"],                                               
+      "files": ["members.csv", "fees.csv", "allocations.csv",                   
+  "open_items.csv", "journal.csv"],                                             
+      "depends_on": ["T11"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T13",                                                              
+      "title": "Privacy requests",                                              
+      "description": "Implement section 12: handle privacy_requests.csv in      
+  order of date, request_id, after all other processing. R-90 (access): create  
+  privacy/<member_id>.json with member row (F-01), changes (F-04), fees         
+  (F-10), allocations (F-20), open_items (F-24), reminders (F-40), events       
+  (F-60) as objects with CSV column names as keys. R-91 (deletion): only if     
+  member has left (left<=request_date), no open items, no credits. Anonymize    
+  deleted members in all output files (first_name=deleted, others empty).       
+  Produce privacy_log.csv (F-80) with result: done, refused_member_active,      
+  refused_open_items, unknown_member, or deleted.",                             
+      "rules": ["R-90", "R-91"],                                                
+      "outputs": ["privacy_log.csv", "privacy"],                                
+      "files": ["privacy_requests.csv", "members_current.csv", "audit.csv",     
+  "fees.csv", "allocations.csv", "open_items.csv", "credits.csv",               
+  "reminders.csv", "event_participants.csv"],                                   
+      "depends_on": ["T12"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T14",                                                              
+      "title": "HTTP interface",                                                
+      "description": "Implement section 13: serve mode. After batch             
+  processing, start HTTP server on <ip>:<port>. Endpoints: GET             
+  /members/<member_id> returns member row from F-01 with owed from F-23; GET    
+  /open_items returns list from F-24; GET /report returns report.json object;   
+  GET /health returns {status: ok}. CSV values are strings, owed and report     
+  values are numbers. Status 200 or 404 with {error: not found}.",              
+      "rules": [],                                                              
+      "outputs": ["http"],                                                      
+      "files": [],                                                              
+      "depends_on": ["T12", "T13"]                                              
+    }                                                                           
+  ]                                                                             
+                                                                                
+  with open("backlog.json", "w") as f:                                          
+      json.dump(backlog, f, indent=2)                                           
+                                                                                
+  print("backlog.json written successfully")                                    
+  print(f"Number of tickets: {len(backlog)}")                                   
+                                                                                
+  # Verify all outputs are in exactly one ticket                                
+  all_outputs = []                                                              
+  for t in backlog:                                                             
+      for o in t.get("outputs", []):                                            
+          all_outputs.append(o)                                                 
+                                                                                
+  from collections import Counter                                               
+  counts = Counter(all_outputs)                                                 
+  duplicates = {k: v for k, v in counts.items() if v > 1}                       
+  if duplicates:                                                                
+      print(f"ERROR: outputs in multiple tickets: {duplicates}")                
+  else:                                                                         
+      print("OK: each output appears in exactly one ticket")                    
+                                                                                
+  # Verify all rules are covered                                                
+  all_rules = set()                                                             
+  for t in backlog:                                                             
+      for r in t.get("rules", []):                                              
+          all_rules.add(r)                                                      
+                                                                                
+  expected_rules = {f"R-{i:02d}" for i in range(1, 5)}                          
+  expected_rules.update({f"R-{i:02d}" for i in range(10, 14)})                  
+  expected_rules.update({f"R-{i:02d}" for i in range(20, 24)})                  
+  expected_rules.update({f"R-{i:02d}" for i in range(30, 31)})                  
+  expected_rules.update({f"R-{i:02d}" for i in range(40, 49)})                  
+  expected_rules.update({f"R-{i:02d}" for i in range(50, 52)})                  
+  expected_rules.update({f"R-{i:02d}" for i in range(60, 64)})                  
+  expected_rules.update({f"R-{i:02d}" for i in range(70, 73)})                  
+  expected_rules.update({f"R-{i:02d}" for i in range(80, 83)})                  
+  expected_rules.update({f"R-{i:02d}" for i in range(90, 92)})                  
+                                                                                
+  missing_rules = expected_rules - all_rules                                    
+  if missing_rules:                                                             
+      print(f"ERROR: rules not covered: {missing_rules}")                       
+  else:                                                                         
+      print("OK: all rules are covered")                                        
+ ────────────────────────────────────────────────────────────────────────────── 
+Code execution failed at line 'with open("backlog.json", "w") as f:
+    json.dump(backlog, f, indent=2)' due to: InterpreterError: Forbidden 
+function evaluation: 'open' is not among the explicitly allowed tools or 
+defined/imported in the preceding code
+[Step 10: Duration 54.47 seconds| Input tokens: 129,035 | Output tokens: 4,826]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 11 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  import json                                                                   
+  from collections import Counter                                               
+                                                                                
+  backlog = [                                                                   
+    {                                                                           
+      "id": "T01",                                                              
+      "title": "Project skeleton and infrastructure",                           
+      "description": "Create the project skeleton: run.sh entry point, package  
+  layout (club_admin/), shared data types (pydantic/dataclass models for all    
+  input/output schemas), input reading utilities (CSV, JSON, XML/CAMT           
+  parsing), and the test runner (tests/run_all.py) plus contract tests. Define  
+  the main() entry point that dispatches batch vs serve mode. Set up logging,   
+  error handling (exit code 2 for missing required files), and the              
+  configuration loading from config.json.",                                     
+      "rules": ["R-01", "R-02", "R-03"],                                        
+      "outputs": [],                                                            
+      "files": ["run.sh", "club_admin/__init__.py", "club_admin/models.py",     
+  "club_admin/io.py", "tests/run_all.py"],                                      
+      "depends_on": []                                                          
+    },                                                                          
+    {                                                                           
+      "id": "T02",                                                              
+      "title": "Member changes and current member list",                        
+      "description": "Implement section 3: read members.csv and                 
+  member_changes.csv, apply changes per R-10 (date ordering, field validation,  
+  unknown member/field handling), produce members_current.csv (F-01) with all   
+  members including former ones. Handle field=status specially (status changes  
+  from date on, old status until day before). For other fields, only the final  
+  value after all changes counts. Produce rejected_changes.csv (F-03) with      
+  reasons (unknown_member, unknown_field).",                                    
+      "rules": ["R-10", "R-11", "R-13"],                                        
+      "outputs": ["members_current.csv", "rejected_changes.csv"],               
+      "files": ["members.csv", "member_changes.csv"],                           
+      "depends_on": ["T01"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T03",                                                              
+      "title": "Duplicate detection",                                           
+      "description": "Implement R-11 (normalised names: lower case,             
+  ae/oe/ue/ss, accents removed, non a-z replaced by space, spaces collapsed)    
+  and R-12 (duplicate detection). Two members are duplicates if: (a) same       
+  non-empty email (case-insensitive), or (b) same birth date AND Levenshtein    
+  distance between normalised first_name last_name <= 2. Email wins if both     
+  apply. Produce duplicates.csv (F-02) with member_id_a < member_id_b, sorted   
+  by member_id_a then member_id_b.",                                            
+      "rules": ["R-11", "R-12"],                                                
+      "outputs": ["duplicates.csv"],                                            
+      "files": ["members.csv"],                                                 
+      "depends_on": ["T02"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T04",                                                              
+      "title": "Audit log",                                                     
+      "description": "Implement R-13: every applied change produces one audit   
+  line in audit.csv (F-04). For deletions (R-91), produce one line per deleted  
+  member with date=request date, change_id=request_id, field=*,                 
+  old_value=empty, new_value=deleted. Order: applied changes first (in order    
+  applied), then deletions (in request order).",                                
+      "rules": ["R-13", "R-91"],                                                
+      "outputs": ["audit.csv"],                                                 
+      "files": ["member_changes.csv", "privacy_requests.csv"],                  
+      "depends_on": ["T02"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T05",                                                              
+      "title": "Fee computation",                                               
+      "description": "Implement section 4: compute fees per R-20 (fee class     
+  based on status and age on a given day), R-21 (half-year rules with fee       
+  based on first day of half where member is active), R-22 (discounts from      
+  discounts.csv), R-23 (family cap: members with same family_id pay at most     
+  family_cap, reductions applied starting with youngest member). Produce        
+  fees.csv (F-10) with columns: member_id, year, class_h1, class_h2, fee_h1,    
+  fee_h2, discount, family_reduction, fee. Only members who owe at least one    
+  half (honorary members with 0.00 too).",                                      
+      "rules": ["R-01", "R-20", "R-21", "R-22", "R-23"],                        
+      "outputs": ["fees.csv"],                                                  
+      "files": ["members.csv", "member_changes.csv", "discounts.csv",           
+  "config.json"],                                                               
+      "depends_on": ["T02"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T06",                                                              
+      "title": "Events management",                                             
+      "description": "Implement section 10: R-70 (registration processing with  
+  capacity, waiting list, cancellations - at same time registrations before     
+  cancellations then by reg_id; cancellation on/before deadline=cancelled,      
+  after=cancelled_late), R-71 (pricing: members pay fee_member, guests          
+  fee_guest, children under 12 pay 0, honorary pay fee_member), R-72            
+  (charging: only events with date<=today, event items for members with         
+  place/cancelled_late, guests paid in cash). Produce event_participants.csv    
+  (F-60) and events_summary.csv (F-61). Event fees create open items (added     
+  later in open items processing).",                                            
+      "rules": ["R-70", "R-71", "R-72"],                                        
+      "outputs": ["event_participants.csv", "events_summary.csv"],              
+      "files": ["events.csv", "registrations.csv"],                             
+      "depends_on": ["T02"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T07",                                                              
+      "title": "Open items and credit management",                              
+      "description": "Implement section 5: create open items. Items from        
+  open_items_prev.csv (dated 01-01 of their year). Year fee items from F-10     
+  (kind=fee, dated 01-01 of year or join date if later). Event fee items from   
+  T06 (kind=event, dated event date). Order items per R-30: older year first,   
+  within year fee/event/return_fee/reminder_fee, then by date, then event_id.   
+  Also handle previous credits from credits_prev.csv (R-47): apply credits to   
+  reduce open items. Produce open_items.csv (F-24) with all items with          
+  amount_open > 0, credits.csv (F-22) with remaining credits, and owed.csv      
+  (F-23) showing total open amount per member.",                                
+      "rules": ["R-30", "R-47"],                                                
+      "outputs": ["open_items.csv", "credits.csv", "owed.csv"],                 
+      "files": ["open_items_prev.csv", "credits_prev.csv", "fees.csv",          
+  "events.csv", "registrations.csv"],                                           
+      "depends_on": ["T05", "T06"]                                              
+    },                                                                          
+    {                                                                           
+      "id": "T08",                                                              
+      "title": "Bank payment processing: CSV, CAMT, matching, and returns",     
+      "description": "Implement section 6: read all bank_*.csv files and        
+  camt_*.xml files. For CSV: deduplicate by booking_id (first in file name      
+  order). For CAMT: parse XML namespace camt.053.001.08 or .04, extract         
+  booking_id, date, amount, sender, sender_iban, reference; RvslInd=true marks  
+  a return (R-48). CAMT wins over CSV for duplicate booking_ids. Process all    
+  bank lines in date then booking_id order. Apply matching rules R-40 (member   
+  number in reference), R-41 (family payment), R-42 (reference with member      
+  number), R-43 (sender_iban match), R-44 (sender name match), R-45             
+  (unmatched). R-46: partial payments (each item paid at most once, remaining   
+  goes to next). R-48: returns reverse allocations and free up credit. Produce  
+  allocations.csv (F-20) mapping payments to open items, and unmatched.csv      
+  (F-21) for unmatched payments.",                                              
+      "rules": ["R-40", "R-41", "R-42", "R-43", "R-44", "R-45", "R-46",         
+  "R-48"],                                                                      
+      "outputs": ["allocations.csv", "unmatched.csv"],                          
+      "files": ["bank_*.csv", "camt_*.xml", "members.csv", "open_items.csv"],   
+      "depends_on": ["T07"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T09",                                                              
+      "title": "Reminder letters",                                              
+      "description": "Implement section 8: R-60 (due date calculation: today -  
+  due_date, or today - (join_date + 30) if joined after due_date), R-61         
+  (level: >14 days=level1, >44=level2, >74=level3; new level at most one        
+  higher than previous level in reminders_prev.csv), R-62 (skip if in           
+  reminder_blocks, has active mandate R-80, or open amount < 5.00), R-63 (add   
+  reminder_fee item from config). Produce reminders.csv (F-40) and              
+  letters/<member_id>.txt (F-41) for each reminder. Reminder fees create new    
+  open items that must be reflected in F-24.",                                  
+      "rules": ["R-60", "R-61", "R-62", "R-63"],                                
+      "outputs": ["reminders.csv", "letters"],                                  
+      "files": ["reminders_prev.csv", "reminder_blocks.csv", "mandates.csv",    
+  "open_items.csv", "config.json"],                                             
+      "depends_on": ["T08"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T10",                                                              
+      "title": "Direct debit (SEPA pain.008)",                                  
+      "description": "Implement section 9: R-80 (active mandate:                
+  status=active, signed<=today, member not left before collection_date, latest  
+  signed then highest mandate_id), R-81 (collect exactly the owed amount        
+  unless member was in a returned payment), R-82 (FRST if no previous           
+  collection in collections_prev.csv, RCUR otherwise). Produce pain008.xml      
+  (F-50) with proper SEPA pain.008.001.08 format and collections.csv (F-51).    
+  No file if nothing to collect.",                                              
+      "rules": ["R-80", "R-81", "R-82"],                                        
+      "outputs": ["pain008.xml", "collections.csv"],                            
+      "files": ["mandates.csv", "collections_prev.csv", "owed.csv"],            
+      "depends_on": ["T09"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T11",                                                              
+      "title": "Bookkeeping (journal, trial balance, closing)",                 
+      "description": "Implement section 7: R-50 (chart of accounts), R-51       
+  (journal entries). Create journal entries for: opening balances (#1), year    
+  fees (#2), reminder/return fees (#3), event fees (#4), payments (#5),         
+  credits (#6), credit used (#7), unmatched receipts (#8), returns (#9),        
+  expenses (#10), guest event fees (#11). Produce journal.csv (F-30) with       
+  entry_id, trial_balance.csv (F-31) with account debits/credits/balances, and  
+  closing.json (F-32) with year, income, expenses, result, and account          
+  balances.",                                                                   
+      "rules": ["R-50", "R-51"],                                                
+      "outputs": ["journal.csv", "trial_balance.csv", "closing.json"],          
+      "files": ["expenses.csv", "opening_balances.csv", "allocations.csv",      
+  "reminders.csv", "events.csv", "registrations.csv", "credits.csv",            
+  "unmatched.csv"],                                                             
+      "depends_on": ["T08", "T09", "T10", "T06"]                                
+    },                                                                          
+    {                                                                           
+      "id": "T12",                                                              
+      "title": "Reports",                                                       
+      "description": "Implement section 11: F-70 report.json as of today.       
+  Count members_total and members_by_class (members active on today, class per  
+  R-20 on today). Count joined_in_year/left_in_year. Sum fees_billed (from      
+  F-10), fees_collected (payments for fee items of billed year from F-20),      
+  open_total (from F-23), open_previous_years (items from earlier years),       
+  event_income (credit-debit of account 3200 from journal),                     
+  unassigned_receipts (credit-debit of account 2100 from journal).",            
+      "rules": ["R-02"],                                                        
+      "outputs": ["report.json"],                                               
+      "files": ["members.csv", "fees.csv", "allocations.csv",                   
+  "open_items.csv", "journal.csv"],                                             
+      "depends_on": ["T11"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T13",                                                              
+      "title": "Privacy requests",                                              
+      "description": "Implement section 12: handle privacy_requests.csv in      
+  order of date, request_id, after all other processing. R-90 (access): create  
+  privacy/<member_id>.json with member row (F-01), changes (F-04), fees         
+  (F-10), allocations (F-20), open_items (F-24), reminders (F-40), events       
+  (F-60) as objects with CSV column names as keys. R-91 (deletion): only if     
+  member has left (left<=request_date), no open items, no credits. Anonymize    
+  deleted members in all output files (first_name=deleted, others empty).       
+  Produce privacy_log.csv (F-80) with result: done, refused_member_active,      
+  refused_open_items, unknown_member, or deleted.",                             
+      "rules": ["R-90", "R-91"],                                                
+      "outputs": ["privacy_log.csv", "privacy"],                                
+      "files": ["privacy_requests.csv", "members_current.csv", "audit.csv",     
+  "fees.csv", "allocations.csv", "open_items.csv", "credits.csv",               
+  "reminders.csv", "event_participants.csv"],                                   
+      "depends_on": ["T12"]                                                     
+    },                                                                          
+    {                                                                           
+      "id": "T14",                                                              
+      "title": "HTTP interface",                                                
+      "description": "Implement section 13: serve mode. After batch             
+  processing, start HTTP server on <ip>:<port>. Endpoints: GET             
+  /members/<member_id> returns member row from F-01 with owed from F-23; GET    
+  /open_items returns list from F-24; GET /report returns report.json object;   
+  GET /health returns {status: ok}. CSV values are strings, owed and report     
+  values are numbers. Status 200 or 404 with {error: not found}.",              
+      "rules": [],                                                              
+      "outputs": ["http"],                                                      
+      "files": [],                                                              
+      "depends_on": ["T12", "T13"]                                              
+    }                                                                           
+  ]                                                                             
+                                                                                
+  # Verify all outputs are in exactly one ticket                                
+  all_outputs = []                                                              
+  for t in backlog:                                                             
+      for o in t.get("outputs", []):                                            
+          all_outputs.append(o)                                                 
+                                                                                
+  counts = Counter(all_outputs)                                                 
+  duplicates = {k: v for k, v in counts.items() if v > 1}                       
+  if duplicates:                                                                
+      print(f"ERROR: outputs in multiple tickets: {duplicates}")                
+  else:                                                                         
+      print("OK: each output appears in exactly one ticket")                    
+                                                                                
+  # Verify all rules are covered                                                
+  all_rules = set()                                                             
+  for t in backlog:                                                             
+      for r in t.get("rules", []):                                              
+          all_rules.add(r)                                                      
+                                                                                
+  expected_rules = set()                                                        
+  for i in range(1, 5):                                                         
+      expected_rules.add(f"R-{i:02d}")                                          
+  for i in range(10, 14):                                                       
+      expected_rules.add(f"R-{i:02d}")                                          
+  for i in range(20, 24):                                                       
+      expected_rules.add(f"R-{i:02d}")                                          
+  for i in range(30, 31):                                                       
+      expected_rules.add(f"R-{i:02d}")                                          
+  for i in range(40, 49):                                                       
+      expected_rules.add(f"R-{i:02d}")                                          
+  for i in range(50, 52):                                                       
+      expected_rules.add(f"R-{i:02d}")                                          
+  for i in range(60, 64):                                                       
+      expected_rules.add(f"R-{i:02d}")                                          
+  for i in range(70, 73):                                                       
+      expected_rules.add(f"R-{i:02d}")                                          
+  for i in range(80, 83):                                                       
+      expected_rules.add(f"R-{i:02d}")                                          
+  for i in range(90, 92):                                                       
+      expected_rules.add(f"R-{i:02d}")                                          
+                                                                                
+  missing_rules = expected_rules - all_rules                                    
+  if missing_rules:                                                             
+      print(f"ERROR: rules not covered: {missing_rules}")                       
+  else:                                                                         
+      print("OK: all rules are covered")                                        
+                                                                                
+  print(f"Total tickets: {len(backlog)}")                                       
+  print(f"Total outputs: {len(all_outputs)}")                                   
+ ────────────────────────────────────────────────────────────────────────────── 
+Execution logs:
+OK: each output appears in exactly one ticket
+ERROR: rules not covered: {'R-04'}
+Total tickets: 14
+Total outputs: 23
+
+Out: None
+[Step 11: Duration 55.40 seconds| Input tokens: 157,983 | Output tokens: 8,731]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 12 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  run(command="grep -oE 'R-[0-9]+' CLIENT_SPEC.md | sort -u", timeout=5)        
+ ────────────────────────────────────────────────────────────────────────────── 
+Out: exit code 0
+--- stdout
+R-01
+R-02
+R-03
+R-10
+R-11
+R-12
+R-13
+R-20
+R-21
+R-22
+R-23
+R-30
+R-40
+R-41
+R-42
+R-43
+R-44
+R-45
+R-46
+R-47
+R-48
+R-50
+R-51
+R-60
+R-61
+R-62
+R-63
+R-70
+R-71
+R-72
+R-80
+R-81
+R-82
+R-90
+R-91
+
+--- stderr
+
+[Step 12: Duration 2.60 seconds| Input tokens: 194,969 | Output tokens: 8,839]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 13 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  run(command="python3 -c \"\nimport json\nwith open('backlog.json') as f:\n    
+  backlog = json.load(f)\n\nall_rules = set()\nfor t in backlog:\n    for r in  
+  t.get('rules', []):\n        all_rules.add(r)\n\nexpected =                   
+  {'R-01','R-02','R-03','R-10','R-11','R-12','R-13','R-20','R-21','R-22','R-23  
+  ','R-30','R-40','R-41','R-42','R-43','R-44','R-45','R-46','R-47','R-48','R-5  
+  0','R-51','R-60','R-61','R-62','R-63','R-70','R-71','R-72','R-80','R-81','R-  
+  82','R-90','R-91'}\nmissing = expected - all_rules\nprint(f'Rules in          
+  backlog: {len(all_rules)}')\nprint(f'Expected rules: {len(expected)}')\nif    
+  missing:\n    print(f'Missing: {missing}')\nelse:\n    print('All rules       
+  covered!')\n\n# Check outputs\nfrom collections import Counter\nall_out =     
+  []\nfor t in backlog:\n    for o in t.get('outputs', []):\n                   
+  all_out.append(o)\ncounts = Counter(all_out)\ndupes = {k:v for k,v in         
+  counts.items() if v > 1}\nif dupes:\n    print(f'Duplicate outputs:           
+  {dupes}')\nelse:\n    print('No duplicate outputs!')\n\"\n", timeout=5)       
+ ────────────────────────────────────────────────────────────────────────────── 
+Out: exit code 0
+--- stdout
+Rules in backlog: 35
+Expected rules: 35
+All rules covered!
+Duplicate outputs: {'allocations.csv': 2, 'unmatched.csv': 2}
+
+--- stderr
+
+[Step 13: Duration 8.57 seconds| Input tokens: 232,338 | Output tokens: 9,381]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 14 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  write_file(path="backlog.json", content="[\n  {\n    \"id\": \"T01\",\n       
+  \"title\": \"Project skeleton and infrastructure\",\n    \"description\":     
+  \"Create the project skeleton: run.sh entry point, package layout             
+  (club_admin/), shared data types (pydantic/dataclass models for all           
+  input/output schemas), input reading utilities (CSV, JSON, XML/CAMT           
+  parsing), and the test runner (tests/run_all.py) plus contract tests. Define  
+  the main() entry point that dispatches batch vs serve mode. Set up logging,   
+  error handling (exit code 2 for missing required files), and the              
+  configuration loading from config.json.\",\n    \"rules\": [\"R-01\",         
+  \"R-02\", \"R-03\"],\n    \"outputs\": [],\n    \"files\": [\"run.sh\",       
+  \"club_admin/__init__.py\", \"club_admin/models.py\", \"club_admin/io.py\",   
+  \"tests/run_all.py\"],\n    \"depends_on\": []\n  },\n  {\n    \"id\":        
+  \"T02\",\n    \"title\": \"Member changes and current member list\",\n        
+  \"description\": \"Implement section 3: read members.csv and                  
+  member_changes.csv, apply changes per R-10 (date ordering, field validation,  
+  unknown member/field handling), produce members_current.csv (F-01) with all   
+  members including former ones. Handle field=status specially (status changes  
+  from date on, old status until day before). For other fields, only the final  
+  value after all changes counts. Produce rejected_changes.csv (F-03) with      
+  reasons (unknown_member, unknown_field).\",\n    \"rules\": [\"R-10\",        
+  \"R-11\", \"R-13\"],\n    \"outputs\": [\"members_current.csv\",              
+  \"rejected_changes.csv\"],\n    \"files\": [\"members.csv\",                  
+  \"member_changes.csv\"],\n    \"depends_on\": [\"T01\"]\n  },\n  {\n          
+  \"id\": \"T03\",\n    \"title\": \"Duplicate detection\",\n                   
+  \"description\": \"Implement R-11 (normalised names: lower case,              
+  ae/oe/ue/ss, accents removed, non a-z replaced by space, spaces collapsed)    
+  and R-12 (duplicate detection). Two members are duplicates if: (a) same       
+  non-empty email (case-insensitive), or (b) same birth date AND Levenshtein    
+  distance between normalised first_name last_name <= 2. Email wins if both     
+  apply. Produce duplicates.csv (F-02) with member_id_a < member_id_b, sorted   
+  by member_id_a then member_id_b.\",\n    \"rules\": [\"R-11\", \"R-12\"],\n   
+  \"outputs\": [\"duplicates.csv\"],\n    \"files\": [\"members.csv\"],\n       
+  \"depends_on\": [\"T02\"]\n  },\n  {\n    \"id\": \"T04\",\n    \"title\":    
+  \"Audit log\",\n    \"description\": \"Implement R-13: every applied change   
+  produces one audit line in audit.csv (F-04). For deletions (R-91), produce    
+  one line per deleted member with date=request date, change_id=request_id,     
+  field=*, old_value=empty, new_value=deleted. Order: applied changes first     
+  (in order applied), then deletions (in request order).\",\n    \"rules\":     
+  [\"R-13\", \"R-91\"],\n    \"outputs\": [\"audit.csv\"],\n    \"files\":      
+  [\"member_changes.csv\", \"privacy_requests.csv\"],\n    \"depends_on\":      
+  [\"T02\"]\n  },\n  {\n    \"id\": \"T05\",\n    \"title\": \"Fee              
+  computation\",\n    \"description\": \"Implement section 4: compute fees per  
+  R-20 (fee class based on status and age on a given day), R-21 (half-year      
+  rules with fee based on first day of half where member is active), R-22       
+  (discounts from discounts.csv), R-23 (family cap: members with same           
+  family_id pay at most family_cap, reductions applied starting with youngest   
+  member). Produce fees.csv (F-10) with columns: member_id, year, class_h1,     
+  class_h2, fee_h1, fee_h2, discount, family_reduction, fee. Only members who   
+  owe at least one half (honorary members with 0.00 too).\",\n    \"rules\":    
+  [\"R-01\", \"R-20\", \"R-21\", \"R-22\", \"R-23\"],\n    \"outputs\":         
+  [\"fees.csv\"],\n    \"files\": [\"members.csv\", \"member_changes.csv\",     
+  \"discounts.csv\", \"config.json\"],\n    \"depends_on\": [\"T02\"]\n  },\n   
+  {\n    \"id\": \"T06\",\n    \"title\": \"Events management\",\n              
+  \"description\": \"Implement section 10: R-70 (registration processing with   
+  capacity, waiting list, cancellations - at same time registrations before     
+  cancellations then by reg_id; cancellation on/before deadline=cancelled,      
+  after=cancelled_late), R-71 (pricing: members pay fee_member, guests          
+  fee_guest, children under 12 pay 0, honorary pay fee_member), R-72            
+  (charging: only events with date<=today, event items for members with         
+  place/cancelled_late, guests paid in cash). Produce event_participants.csv    
+  (F-60) and events_summary.csv (F-61). Event fees create open items (added     
+  later in open items processing).\",\n    \"rules\": [\"R-70\", \"R-71\",      
+  \"R-72\"],\n    \"outputs\": [\"event_participants.csv\",                     
+  \"events_summary.csv\"],\n    \"files\": [\"events.csv\",                     
+  \"registrations.csv\"],\n    \"depends_on\": [\"T02\"]\n  },\n  {\n           
+  \"id\": \"T07\",\n    \"title\": \"Open items and credit management\",\n      
+  \"description\": \"Implement section 5: create open items. Items from         
+  open_items_prev.csv (dated 01-01 of their year). Year fee items from F-10     
+  (kind=fee, dated 01-01 of year or join date if later). Event fee items from   
+  T06 (kind=event, dated event date). Order items per R-30: older year first,   
+  within year fee/event/return_fee/reminder_fee, then by date, then event_id.   
+  Also handle previous credits from credits_prev.csv (R-47): apply credits to   
+  reduce open items. Produce open_items.csv (F-24) with all items with          
+  amount_open > 0, credits.csv (F-22) with remaining credits, and owed.csv      
+  (F-23) showing total open amount per member.\",\n    \"rules\": [\"R-30\",    
+  \"R-47\"],\n    \"outputs\": [\"open_items.csv\", \"credits.csv\",            
+  \"owed.csv\"],\n    \"files\": [\"open_items_prev.csv\",                      
+  \"credits_prev.csv\", \"fees.csv\", \"events.csv\",                           
+  \"registrations.csv\"],\n    \"depends_on\": [\"T05\", \"T06\"]\n  },\n  {\n  
+  \"id\": \"T08\",\n    \"title\": \"Bank payment processing: CSV, CAMT,        
+  matching, and returns\",\n    \"description\": \"Implement section 6: read    
+  all bank_*.csv files and camt_*.xml files. For CSV: deduplicate by            
+  booking_id (first in file name order). For CAMT: parse XML namespace          
+  camt.053.001.08 or .04, extract booking_id, date, amount, sender,             
+  sender_iban, reference; RvslInd=true marks a return (R-48). CAMT wins over    
+  CSV for duplicate booking_ids. Process all bank lines in date then            
+  booking_id order. Apply matching rules R-40 (member number in reference),     
+  R-41 (family payment), R-42 (reference with member number), R-43              
+  (sender_iban match), R-44 (sender name match), R-45 (unmatched). R-46:        
+  partial payments (each item paid at most once, remaining goes to next).       
+  R-48: returns reverse allocations and free up credit. Produce                 
+  allocations.csv (F-20) mapping payments to open items, and unmatched.csv      
+  (F-21) for unmatched payments.\",\n    \"rules\": [\"R-40\", \"R-41\",        
+  \"R-42\", \"R-43\", \"R-44\", \"R-45\", \"R-46\", \"R-48\"],\n                
+  \"outputs\": [\"allocations.csv\", \"unmatched.csv\"],\n    \"files\":        
+  [\"bank_*.csv\", \"camt_*.xml\", \"members.csv\", \"open_items.csv\"],\n      
+  \"depends_on\": [\"T07\"]\n  },\n  {\n    \"id\": \"T09\",\n    \"title\":    
+  \"Reminder letters\",\n    \"description\": \"Implement section 8: R-60 (due  
+  date calculation: today - due_date, or today - (join_date + 30) if joined     
+  after due_date), R-61 (level: >14 days=level1, >44=level2, >74=level3; new    
+  level at most one higher than previous level in reminders_prev.csv), R-62     
+  (skip if in reminder_blocks, has active mandate R-80, or open amount <        
+  5.00), R-63 (add reminder_fee item from config). Produce reminders.csv        
+  (F-40) and letters/<member_id>.txt (F-41) for each reminder. Reminder fees    
+  create new open items that must be reflected in F-24.\",\n    \"rules\":      
+  [\"R-60\", \"R-61\", \"R-62\", \"R-63\"],\n    \"outputs\":                   
+  [\"reminders.csv\", \"letters\"],\n    \"files\": [\"reminders_prev.csv\",    
+  \"reminder_blocks.csv\", \"mandates.csv\", \"open_items.csv\",                
+  \"config.json\"],\n    \"depends_on\": [\"T08\"]\n  },\n  {\n    \"id\":      
+  \"T10\",\n    \"title\": \"Direct debit (SEPA pain.008)\",\n                  
+  \"description\": \"Implement section 9: R-80 (active mandate: status=active,  
+  signed<=today, member not left before collection_date, latest signed then     
+  highest mandate_id), R-81 (collect exactly the owed amount unless member was  
+  in a returned payment), R-82 (FRST if no previous collection in               
+  collections_prev.csv, RCUR otherwise). Produce pain008.xml (F-50) with        
+  proper SEPA pain.008.001.08 format and collections.csv (F-51). No file if     
+  nothing to collect.\",\n    \"rules\": [\"R-80\", \"R-81\", \"R-82\"],\n      
+  \"outputs\": [\"pain008.xml\", \"collections.csv\"],\n    \"files\":          
+  [\"mandates.csv\", \"collections_prev.csv\", \"owed.csv\"],\n                 
+  \"depends_on\": [\"T09\"]\n  },\n  {\n    \"id\": \"T11\",\n    \"title\":    
+  \"Bookkeeping (journal, trial balance, closing)\",\n    \"description\":      
+  \"Implement section 7: R-50 (chart of accounts), R-51 (journal entries).      
+  Create journal entries for: opening balances (#1), year fees (#2),            
+  reminder/return fees (#3), event fees (#4), payments (#5), credits (#6),      
+  credit used (#7), unmatched receipts (#8), returns (#9), expenses (#10),      
+  guest event fees (#11). Produce journal.csv (F-30) with entry_id,             
+  trial_balance.csv (F-31) with account debits/credits/balances, and            
+  closing.json (F-32) with year, income, expenses, result, and account          
+  balances.\",\n    \"rules\": [\"R-50\", \"R-51\"],\n    \"outputs\":          
+  [\"journal.csv\", \"trial_balance.csv\", \"closing.json\"],\n    \"files\":   
+  [\"expenses.csv\", \"opening_balances.csv\", \"allocations.csv\",             
+  \"reminders.csv\", \"events.csv\", \"registrations.csv\", \"credits.csv\",    
+  \"unmatched.csv\"],\n    \"depends_on\": [\"T08\", \"T09\", \"T10\",          
+  \"T06\"]\n  },\n  {\n    \"id\": \"T12\",\n    \"title\": \"Reports\",\n      
+  \"description\": \"Implement section 11: F-70 report.json as of today. Count  
+  members_total and members_by_class (members active on today, class per R-20   
+  on today). Count joined_in_year/left_in_year. Sum fees_billed (from F-10),    
+  fees_collected (payments for fee items of billed year from F-20), open_total  
+  (from F-23), open_previous_years (items from earlier years), event_income     
+  (credit-debit of account 3200 from journal), unassigned_receipts              
+  (credit-debit of account 2100 from journal).\",\n    \"rules\":               
+  [\"R-02\"],\n    \"outputs\": [\"report.json\"],\n    \"files\":              
+  [\"members.csv\", \"fees.csv\", \"allocations.csv\", \"open_items.csv\",      
+  \"journal.csv\"],\n    \"depends_on\": [\"T11\"]\n  },\n  {\n    \"id\":      
+  \"T13\",\n    \"title\": \"Privacy requests\",\n    \"description\":          
+  \"Implement section 12: handle privacy_requests.csv in order of date,         
+  request_id, after all other processing. R-90 (access): create                 
+  privacy/<member_id>.json with member row (F-01), changes (F-04), fees         
+  (F-10), allocations (F-20), open_items (F-24), reminders (F-40), events       
+  (F-60) as objects with CSV column names as keys. R-91 (deletion): only if     
+  member has left (left<=request_date), no open items, no credits. Anonymize    
+  deleted members in all output files (first_name=deleted, others empty).       
+  Produce privacy_log.csv (F-80) with result: done, refused_member_active,      
+  refused_open_items, unknown_member, or deleted.\",\n    \"rules\":            
+  [\"R-90\", \"R-91\"],\n    \"outputs\": [\"privacy_log.csv\",                 
+  \"privacy\"],\n    \"files\": [\"privacy_requests.csv\",                      
+  \"members_current.csv\", \"audit.csv\", \"fees.csv\", \"allocations.csv\",    
+  \"open_items.csv\", \"credits.csv\", \"reminders.csv\",                       
+  \"event_participants.csv\"],\n    \"depends_on\": [\"T12\"]\n  },\n  {\n      
+  \"id\": \"T14\",\n    \"title\": \"HTTP interface\",\n    \"description\":    
+  \"Implement section 13: serve mode. After batch processing, start HTTP        
+  server on <ip>:<port>. Endpoints: GET /members/<member_id> returns       
+  member row from F-01 with owed from F-23; GET /open_items returns list from   
+  F-24; GET /report returns report.json object; GET /health returns {status:    
+  ok}. CSV values are strings, owed and report values are numbers. Status 200   
+  or 404 with {error: not found}.\",\n    \"rules\": [],\n    \"outputs\":      
+  [\"http\"],\n    \"files\": [],\n    \"depends_on\": [\"T12\", \"T13\"]\n     
+  }\n]\n")                                                                      
+ ────────────────────────────────────────────────────────────────────────────── 
+Out: wrote backlog.json (11202 characters)
+[Step 14: Duration 46.88 seconds| Input tokens: 270,833 | Output tokens: 12,995]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 15 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  run(command="python3 -c \"\nimport json\nfrom collections import              
+  Counter\nwith open('backlog.json') as f:\n    backlog =                       
+  json.load(f)\n\nall_rules = set()\nfor t in backlog:\n    for r in            
+  t.get('rules', []):\n        all_rules.add(r)\n\nexpected =                   
+  {'R-01','R-02','R-03','R-10','R-11','R-12','R-13','R-20','R-21','R-22','R-23  
+  ','R-30','R-40','R-41','R-42','R-43','R-44','R-45','R-46','R-47','R-48','R-5  
+  0','R-51','R-60','R-61','R-62','R-63','R-70','R-71','R-72','R-80','R-81','R-  
+  82','R-90','R-91'}\nmissing = expected - all_rules\nprint(f'Rules in          
+  backlog: {len(all_rules)}')\nprint(f'Expected rules: {len(expected)}')\nif    
+  missing:\n    print(f'Missing: {missing}')\nelse:\n    print('All rules       
+  covered!')\n\n# Check outputs\nall_out = []\nfor t in backlog:\n    for o in  
+  t.get('outputs', []):\n        all_out.append(o)\ncounts =                    
+  Counter(all_out)\ndupes = {k:v for k,v in counts.items() if v > 1}\nif        
+  dupes:\n    print(f'Duplicate outputs: {dupes}')\nelse:\n    print('No        
+  duplicate outputs!')\n\n# Print all outputs and which ticket\nfor t in        
+  backlog:\n    if t['outputs']:\n        print(f\\\"{t['id']}:                 
+  {t['outputs']}\\\")\n\"\n", timeout=5)                                        
+ ────────────────────────────────────────────────────────────────────────────── 
+Out: exit code 0
+--- stdout
+Rules in backlog: 35
+Expected rules: 35
+All rules covered!
+No duplicate outputs!
+T02: ['members_current.csv', 'rejected_changes.csv']
+T03: ['duplicates.csv']
+T04: ['audit.csv']
+T05: ['fees.csv']
+T06: ['event_participants.csv', 'events_summary.csv']
+T07: ['open_items.csv', 'credits.csv', 'owed.csv']
+T08: ['allocations.csv', 'unmatched.csv']
+T09: ['reminders.csv', 'letters']
+T10: ['pain008.xml', 'collections.csv']
+T11: ['journal.csv', 'trial_balance.csv', 'closing.json']
+T12: ['report.json']
+T13: ['privacy_log.csv', 'privacy']
+T14: ['http']
+
+--- stderr
+
+[Step 15: Duration 8.11 seconds| Input tokens: 317,108 | Output tokens: 13,475]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 16 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  run(command="python3 -c \"\nimport json\nwith open('backlog.json') as f:\n    
+  backlog = json.load(f)\nprint(json.dumps(backlog, indent=2))\n\" | head       
+  -50\n", timeout=5)                                                            
+ ────────────────────────────────────────────────────────────────────────────── 
+Out: exit code 0
+--- stdout
+[
+  {
+    "id": "T01",
+    "title": "Project skeleton and infrastructure",
+    "description": "Create the project skeleton: run.sh entry point, package 
+layout (club_admin/), shared data types (pydantic/dataclass models for all 
+input/output schemas), input reading utilities (CSV, JSON, XML/CAMT parsing), 
+and the test runner (tests/run_all.py) plus contract tests. Define the main() 
+entry point that dispatches batch vs serve mode. Set up logging, error handling 
+(exit code 2 for missing required files), and the configuration loading from 
+config.json.",
+    "rules": [
+      "R-01",
+      "R-02",
+      "R-03"
+    ],
+    "outputs": [],
+    "files": [
+      "run.sh",
+      "club_admin/__init__.py",
+      "club_admin/models.py",
+      "club_admin/io.py",
+      "tests/run_all.py"
+    ],
+    "depends_on": []
+  },
+  {
+    "id": "T02",
+    "title": "Member changes and current member list",
+    "description": "Implement section 3: read members.csv and 
+member_changes.csv, apply changes per R-10 (date ordering, field validation, 
+unknown member/field handling), produce members_current.csv (F-01) with all 
+members including former ones. Handle field=status specially (status changes 
+from date on, old status until day before). For other fields, only the final 
+value after all changes counts. Produce rejected_changes.csv (F-03) with reasons
+(unknown_member, unknown_field).",
+    "rules": [
+      "R-10",
+      "R-11",
+      "R-13"
+    ],
+    "outputs": [
+      "members_current.csv",
+      "rejected_changes.csv"
+    ],
+    "files": [
+      "members.csv",
+      "member_changes.csv"
+    ],
+    "depends_on": [
+      "T01"
+    ]
+  },
+  {
+    "id": "T03",
+    "title": "Duplicate detection",
+    "description": "Implement R-11 (normalised names: lower case, ae/oe/ue/ss, 
+accents removed, non a-z replaced by space, spaces collapsed) and R-12 
+(duplicate detection). Two members are duplicates if: (a) same non-empty email 
+(case-insensitive), or (b) same birth date AND Levenshtein distance between 
+normalised first_name last_name <= 2. Email wins if both apply. Produce 
+duplicates.csv (F-02) with member_id_a < member_id_b, sorted by member_id_a then
+member_id_b.",
+    "rules": [
+      "R-11",
+      "R-12"
+    ],
+    "outputs": [
+
+--- stderr
+
+[Step 16: Duration 2.86 seconds| Input tokens: 364,654 | Output tokens: 13,600]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 17 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  final_answer("backlog.json written with 14 tickets (T01-T14). Key fixes       
+  applied:                                                                      
+  - allocations.csv (F-20) is only in T08 (bank payment processing)             
+  - unmatched.csv (F-21) is only in T08 (bank payment processing)               
+  - Previously these were split between T07 (CSV) and T08 (CAMT), now merged    
+  into T08 which handles both CSV and CAMT bank input together                  
+  - All 35 rules (R-01, R-02, R-03, R-10-R-13, R-20-R-23, R-30, R-40-R-48,      
+  R-50-R-51, R-60-R-63, R-70-R-72, R-80-R-82, R-90-R-91) are covered            
+  - All 23 outputs are assigned to exactly one ticket each                      
+  - T01 is the skeleton/architecture ticket with no outputs                     
+  - Dependencies form a valid DAG from T01 through T14")                        
+ ────────────────────────────────────────────────────────────────────────────── 
+Code parsing failed on line 1 due to: SyntaxError: unterminated string literal 
+(detected at line 1) (<unknown>, line 1)
+final_answer("backlog.json written with 14 tickets (T01-T14). Key fixes applied:
+^
+[Step 17: Duration 5.39 seconds| Input tokens: 413,095 | Output tokens: 13,874]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Step 18 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ─ Executing parsed code: ───────────────────────────────────────────────────── 
+  final_answer("backlog.json written with 14 tickets (T01-T14).                 
+  allocations.csv and unmatched.csv are each in exactly one ticket (T08). All   
+  35 rules covered. All 23 outputs assigned to exactly one ticket.")            
+ ────────────────────────────────────────────────────────────────────────────── 
+Final answer: backlog.json written with 14 tickets (T01-T14). allocations.csv 
+and unmatched.csv are each in exactly one ticket (T08). All 35 rules covered. 
+All 23 outputs assigned to exactly one ticket.
+[Step 18: Duration 1.46 seconds| Input tokens: 462,205 | Output tokens: 13,936]
+AGENT_DONE planner 18 462205 13936 None

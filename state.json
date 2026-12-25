@@ -1,0 +1,535 @@
+{
+ "tickets": {
+  "T01": {
+   "id": "T01",
+   "title": "Project skeleton and infrastructure",
+   "description": "Create the project skeleton: run.sh entry point, package layout (club_admin/), shared data types (pydantic/dataclass models for all input/output schemas), input reading utilities (CSV, JSON, XML/CAMT parsing), and the test runner (tests/run_all.py) plus contract tests. Define the main() entry point that dispatches batch vs serve mode. Set up logging, error handling (exit code 2 for missing required files), and the configuration loading from config.json.",
+   "rules": [
+    "R-01",
+    "R-02",
+    "R-03"
+   ],
+   "outputs": [],
+   "files": [
+    "run.sh",
+    "club_admin/__init__.py",
+    "club_admin/models.py",
+    "club_admin/io.py",
+    "tests/run_all.py"
+   ],
+   "depends_on": [],
+   "status": "merged",
+   "attempts": 1
+  },
+  "T02": {
+   "id": "T02",
+   "title": "Member changes and current member list",
+   "description": "Implement section 3: read members.csv and member_changes.csv, apply changes per R-10 (date ordering, field validation, unknown member/field handling), produce members_current.csv (F-01) with all members including former ones. Handle field=status specially (status changes from date on, old status until day before). For other fields, only the final value after all changes counts. Produce rejected_changes.csv (F-03) with reasons (unknown_member, unknown_field).",
+   "rules": [
+    "R-10",
+    "R-11",
+    "R-13"
+   ],
+   "outputs": [
+    "members_current.csv",
+    "rejected_changes.csv"
+   ],
+   "files": [
+    "members.csv",
+    "member_changes.csv"
+   ],
+   "depends_on": [
+    "T01"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T03": {
+   "id": "T03",
+   "title": "Duplicate detection",
+   "description": "Implement R-11 (normalised names: lower case, ae/oe/ue/ss, accents removed, non a-z replaced by space, spaces collapsed) and R-12 (duplicate detection). Two members are duplicates if: (a) same non-empty email (case-insensitive), or (b) same birth date AND Levenshtein distance between normalised first_name last_name <= 2. Email wins if both apply. Produce duplicates.csv (F-02) with member_id_a < member_id_b, sorted by member_id_a then member_id_b.",
+   "rules": [
+    "R-11",
+    "R-12"
+   ],
+   "outputs": [
+    "duplicates.csv"
+   ],
+   "files": [
+    "members.csv"
+   ],
+   "depends_on": [
+    "T02"
+   ],
+   "status": "merged",
+   "attempts": 17,
+   "cont": "4d6d3c67f7ccf9f7e0aaaee5cc8d6a5f613e0b5e",
+   "review_blocking": []
+  },
+  "T04": {
+   "id": "T04",
+   "title": "Audit log",
+   "description": "Implement R-13: every applied change produces one audit line in audit.csv (F-04). For deletions (R-91), produce one line per deleted member with date=request date, change_id=request_id, field=*, old_value=empty, new_value=deleted. Order: applied changes first (in order applied), then deletions (in request order).",
+   "rules": [
+    "R-13",
+    "R-91"
+   ],
+   "outputs": [
+    "audit.csv"
+   ],
+   "files": [
+    "member_changes.csv",
+    "privacy_requests.csv"
+   ],
+   "depends_on": [
+    "T02"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T05": {
+   "id": "T05",
+   "title": "Fee computation",
+   "description": "Implement section 4: compute fees per R-20 (fee class based on status and age on a given day), R-21 (half-year rules with fee based on first day of half where member is active), R-22 (discounts from discounts.csv), R-23 (family cap: members with same family_id pay at most family_cap, reductions applied starting with youngest member). Produce fees.csv (F-10) with columns: member_id, year, class_h1, class_h2, fee_h1, fee_h2, discount, family_reduction, fee. Only members who owe at least one half (honorary members with 0.00 too).",
+   "rules": [
+    "R-01",
+    "R-20",
+    "R-21",
+    "R-22",
+    "R-23"
+   ],
+   "outputs": [
+    "fees.csv"
+   ],
+   "files": [
+    "members.csv",
+    "member_changes.csv",
+    "discounts.csv",
+    "config.json"
+   ],
+   "depends_on": [
+    "T02"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "cont": "20129e322fde36ba303dd05379b748d11c91506d",
+   "review_blocking": []
+  },
+  "T06": {
+   "id": "T06",
+   "title": "Events management",
+   "description": "Implement section 10: R-70 (registration processing with capacity, waiting list, cancellations - at same time registrations before cancellations then by reg_id; cancellation on/before deadline=cancelled, after=cancelled_late), R-71 (pricing: members pay fee_member, guests fee_guest, children under 12 pay 0, honorary pay fee_member), R-72 (charging: only events with date<=today, event items for members with place/cancelled_late, guests paid in cash). Produce event_participants.csv (F-60) and events_summary.csv (F-61). Event fees create open items (added later in open items processing).",
+   "rules": [
+    "R-70",
+    "R-71",
+    "R-72"
+   ],
+   "outputs": [
+    "event_participants.csv",
+    "events_summary.csv"
+   ],
+   "files": [
+    "events.csv",
+    "registrations.csv"
+   ],
+   "depends_on": [
+    "T02"
+   ],
+   "status": "merged",
+   "attempts": 7,
+   "review_blocking": [],
+   "cont": "f299a8008a19d4028b1c2d358213e507fe9746a0"
+  },
+  "T07": {
+   "id": "T07",
+   "title": "Open items and credit management",
+   "description": "Implement section 5: create open items. Items from open_items_prev.csv (dated 01-01 of their year). Year fee items from F-10 (kind=fee, dated 01-01 of year or join date if later). Event fee items from T06 (kind=event, dated event date). Order items per R-30: older year first, within year fee/event/return_fee/reminder_fee, then by date, then event_id. Also handle previous credits from credits_prev.csv (R-47): apply credits to reduce open items. Produce open_items.csv (F-24) with all items with amount_open > 0, credits.csv (F-22) with remaining credits, and owed.csv (F-23) showing total open amount per member.",
+   "rules": [
+    "R-30",
+    "R-47"
+   ],
+   "outputs": [
+    "open_items.csv",
+    "credits.csv",
+    "owed.csv"
+   ],
+   "files": [
+    "open_items_prev.csv",
+    "credits_prev.csv",
+    "fees.csv",
+    "events.csv",
+    "registrations.csv"
+   ],
+   "depends_on": [
+    "T05",
+    "T06"
+   ],
+   "status": "merged",
+   "attempts": 9,
+   "cont": "af81fd9366ae1078b86e41e3e698af6e161d292d",
+   "review_blocking": []
+  },
+  "T08": {
+   "id": "T08",
+   "title": "Bank payment processing: CSV, CAMT, matching, and returns",
+   "description": "Implement section 6: read all bank_*.csv files and camt_*.xml files. For CSV: deduplicate by booking_id (first in file name order). For CAMT: parse XML namespace camt.053.001.08 or .04, extract booking_id, date, amount, sender, sender_iban, reference; RvslInd=true marks a return (R-48). CAMT wins over CSV for duplicate booking_ids. Process all bank lines in date then booking_id order. Apply matching rules R-40 (member number in reference), R-41 (family payment), R-42 (reference with member number), R-43 (sender_iban match), R-44 (sender name match), R-45 (unmatched). R-46: partial payments (each item paid at most once, remaining goes to next). R-48: returns reverse allocations and free up credit. Produce allocations.csv (F-20) mapping payments to open items, and unmatched.csv (F-21) for unmatched payments.",
+   "rules": [
+    "R-40",
+    "R-41",
+    "R-42",
+    "R-43",
+    "R-44",
+    "R-45",
+    "R-46",
+    "R-48"
+   ],
+   "outputs": [
+    "allocations.csv",
+    "unmatched.csv"
+   ],
+   "files": [
+    "bank_*.csv",
+    "camt_*.xml",
+    "members.csv",
+    "open_items.csv"
+   ],
+   "depends_on": [
+    "T07"
+   ],
+   "status": "merged",
+   "attempts": 4,
+   "cont": null,
+   "review_blocking": []
+  },
+  "T09": {
+   "id": "T09",
+   "title": "Reminder letters",
+   "description": "Implement section 8: R-60 (due date calculation: today - due_date, or today - (join_date + 30) if joined after due_date), R-61 (level: >14 days=level1, >44=level2, >74=level3; new level at most one higher than previous level in reminders_prev.csv), R-62 (skip if in reminder_blocks, has active mandate R-80, or open amount < 5.00), R-63 (add reminder_fee item from config). Produce reminders.csv (F-40) and letters/<member_id>.txt (F-41) for each reminder. Reminder fees create new open items that must be reflected in F-24.",
+   "rules": [
+    "R-60",
+    "R-61",
+    "R-62",
+    "R-63"
+   ],
+   "outputs": [
+    "reminders.csv",
+    "letters"
+   ],
+   "files": [
+    "reminders_prev.csv",
+    "reminder_blocks.csv",
+    "mandates.csv",
+    "open_items.csv",
+    "config.json"
+   ],
+   "depends_on": [
+    "T08"
+   ],
+   "status": "working",
+   "attempts": 1
+  },
+  "T10": {
+   "id": "T10",
+   "title": "Direct debit (SEPA pain.008)",
+   "description": "Implement section 9: R-80 (active mandate: status=active, signed<=today, member not left before collection_date, latest signed then highest mandate_id), R-81 (collect exactly the owed amount unless member was in a returned payment), R-82 (FRST if no previous collection in collections_prev.csv, RCUR otherwise). Produce pain008.xml (F-50) with proper SEPA pain.008.001.08 format and collections.csv (F-51). No file if nothing to collect.",
+   "rules": [
+    "R-80",
+    "R-81",
+    "R-82"
+   ],
+   "outputs": [
+    "pain008.xml",
+    "collections.csv"
+   ],
+   "files": [
+    "mandates.csv",
+    "collections_prev.csv",
+    "owed.csv"
+   ],
+   "depends_on": [
+    "T09"
+   ],
+   "status": "open",
+   "attempts": 0
+  },
+  "T11": {
+   "id": "T11",
+   "title": "Bookkeeping (journal, trial balance, closing)",
+   "description": "Implement section 7: R-50 (chart of accounts), R-51 (journal entries). Create journal entries for: opening balances (#1), year fees (#2), reminder/return fees (#3), event fees (#4), payments (#5), credits (#6), credit used (#7), unmatched receipts (#8), returns (#9), expenses (#10), guest event fees (#11). Produce journal.csv (F-30) with entry_id, trial_balance.csv (F-31) with account debits/credits/balances, and closing.json (F-32) with year, income, expenses, result, and account balances.",
+   "rules": [
+    "R-50",
+    "R-51"
+   ],
+   "outputs": [
+    "journal.csv",
+    "trial_balance.csv",
+    "closing.json"
+   ],
+   "files": [
+    "expenses.csv",
+    "opening_balances.csv",
+    "allocations.csv",
+    "reminders.csv",
+    "events.csv",
+    "registrations.csv",
+    "credits.csv",
+    "unmatched.csv"
+   ],
+   "depends_on": [
+    "T08",
+    "T09",
+    "T10",
+    "T06"
+   ],
+   "status": "open",
+   "attempts": 0
+  },
+  "T12": {
+   "id": "T12",
+   "title": "Reports",
+   "description": "Implement section 11: F-70 report.json as of today. Count members_total and members_by_class (members active on today, class per R-20 on today). Count joined_in_year/left_in_year. Sum fees_billed (from F-10), fees_collected (payments for fee items of billed year from F-20), open_total (from F-23), open_previous_years (items from earlier years), event_income (credit-debit of account 3200 from journal), unassigned_receipts (credit-debit of account 2100 from journal).",
+   "rules": [
+    "R-02"
+   ],
+   "outputs": [
+    "report.json"
+   ],
+   "files": [
+    "members.csv",
+    "fees.csv",
+    "allocations.csv",
+    "open_items.csv",
+    "journal.csv"
+   ],
+   "depends_on": [
+    "T11"
+   ],
+   "status": "open",
+   "attempts": 0
+  },
+  "T13": {
+   "id": "T13",
+   "title": "Privacy requests",
+   "description": "Implement section 12: handle privacy_requests.csv in order of date, request_id, after all other processing. R-90 (access): create privacy/<member_id>.json with member row (F-01), changes (F-04), fees (F-10), allocations (F-20), open_items (F-24), reminders (F-40), events (F-60) as objects with CSV column names as keys. R-91 (deletion): only if member has left (left<=request_date), no open items, no credits. Anonymize deleted members in all output files (first_name=deleted, others empty). Produce privacy_log.csv (F-80) with result: done, refused_member_active, refused_open_items, unknown_member, or deleted.",
+   "rules": [
+    "R-90",
+    "R-91"
+   ],
+   "outputs": [
+    "privacy_log.csv",
+    "privacy"
+   ],
+   "files": [
+    "privacy_requests.csv",
+    "members_current.csv",
+    "audit.csv",
+    "fees.csv",
+    "allocations.csv",
+    "open_items.csv",
+    "credits.csv",
+    "reminders.csv",
+    "event_participants.csv"
+   ],
+   "depends_on": [
+    "T12"
+   ],
+   "status": "open",
+   "attempts": 0
+  },
+  "T14": {
+   "id": "T14",
+   "title": "HTTP interface",
+   "description": "Implement section 13: serve mode. After batch processing, start HTTP server on 127.0.0.1:<port>. Endpoints: GET /members/<member_id> returns member row from F-01 with owed from F-23; GET /open_items returns list from F-24; GET /report returns report.json object; GET /health returns {status: ok}. CSV values are strings, owed and report values are numbers. Status 200 or 404 with {error: not found}.",
+   "rules": [],
+   "outputs": [
+    "http"
+   ],
+   "files": [],
+   "depends_on": [
+    "T12",
+    "T13"
+   ],
+   "status": "open",
+   "attempts": 0
+  },
+  "C11": {
+   "id": "C11",
+   "title": "Add passive status as valid status in member changes",
+   "description": "Update the valid_fields set in apply_member_changes (members.py) to include 'passive' as a valid status value. The status column already accepts any string, but we need to ensure that 'passive' is handled consistently. No new code needed as status already accepts any value; verify that passive status changes are applied correctly per R-10 and R-21.",
+   "rules": [
+    "R-10",
+    "R-21",
+    "R-24"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/members.py"
+   ],
+   "depends_on": [
+    "T02"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "C12": {
+   "id": "C12",
+   "title": "Add passive fee class in fee computation",
+   "description": "Update _get_fee_class in fees.py to handle passive members per R-24: after checking for honorary, if the status on the given day is 'passive', return 'passive' regardless of age. The fee for passive is read from config.json fees dict. This affects class_h1/class_h2 and fee_h1/fee_h2 in F-10.",
+   "rules": [
+    "R-20",
+    "R-21",
+    "R-24"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/fees.py"
+   ],
+   "depends_on": [
+    "T05"
+   ],
+   "status": "merged",
+   "attempts": 5,
+   "cont": "62807ba95d525e80c291436e6eb1c048fd7bd83e",
+   "review_blocking": []
+  },
+  "C13": {
+   "id": "C13",
+   "title": "Add passive to members_by_class in report",
+   "description": "Update the report generation (report.py) to include 'passive' in members_by_class counts. The report counts members active on today, grouped by their fee class per R-20. Passive members should be counted under the 'passive' key in addition to the existing classes (adult, youth, student, pensioner, honorary).",
+   "rules": [
+    "R-02",
+    "R-24"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/report.py"
+   ],
+   "depends_on": [
+    "T12"
+   ],
+   "status": "open",
+   "attempts": 0
+  },
+  "C21": {
+   "id": "C21",
+   "title": "Detect donations in payment matching (R-39)",
+   "description": "Implement R-39: Before R-40 is applied, a received payment whose normalised reference or normalised sender (R-11) contains the word 'spende' or 'donation' is a donation, even if it contains a member id or a member's name. It pays no items and creates no credit. Modify process_payments in payments.py to check for donation keywords before matching rules. Donations are tracked separately and not added to allocations or unmatched.",
+   "rules": [
+    "R-39"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/payments.py"
+   ],
+   "depends_on": [
+    "T08"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "C22": {
+   "id": "C22",
+   "title": "Add Donation model and donations.csv output (F-25)",
+   "description": "Add a Donation dataclass to models.py with fields: booking_id, date, amount, sender. In process_payments, collect all donation bank lines. In main.py, write donations.csv (F-25) with columns: booking_id, date, amount, sender, in processing order. Donations are positive received payments identified by R-39.",
+   "rules": [
+    "R-39"
+   ],
+   "outputs": [
+    "donations.csv"
+   ],
+   "files": [
+    "club_admin/models.py",
+    "club_admin/payments.py",
+    "club_admin/main.py"
+   ],
+   "depends_on": [
+    "C21"
+   ],
+   "status": "working",
+   "attempts": 1
+  },
+  "C23": {
+   "id": "C23",
+   "title": "Add journal entry for donations (account 3300)",
+   "description": "Implement the new account 3300 Donations. In bookkeeping (R-51, entry #8 position), for each donation: debit 1020, credit 3300, payment date, text 'Donation <booking_id>'. This is at the same position as unmatched receipts (#8 in the table). Modify create_bookkeeping in bookkeeping.py to accept a donations parameter and create these journal entries.",
+   "rules": [
+    "R-39",
+    "R-51"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/bookkeeping.py"
+   ],
+   "depends_on": [
+    "C22"
+   ],
+   "status": "open",
+   "attempts": 0
+  },
+  "C24": {
+   "id": "C24",
+   "title": "Handle returns of donations (R-48)",
+   "description": "A return (R-48) of a donation reverses the journal entry from C23 (#9, text 'Return <booking_id of the return line>'), with debit and credit swapped, no return fee, and removes the donation from F-25 donations.csv. In payments.py, returns that correspond to donations (is_return=True and the original was a donation) should be tracked. In bookkeeping.py, add journal entry #9 for donation returns. In main.py, filter out returned donations from the donations.csv output.",
+   "rules": [
+    "R-48",
+    "R-39"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/payments.py",
+    "club_admin/bookkeeping.py",
+    "club_admin/main.py"
+   ],
+   "depends_on": [
+    "C23"
+   ],
+   "status": "open",
+   "attempts": 0
+  },
+  "C25": {
+   "id": "C25",
+   "title": "Add donations to report.json (F-70)",
+   "description": "F-70 report.json gets the key 'donations' = credit - debit of account 3300. Modify create_report in report.py to calculate the donations total from the journal entries (or from the donations list). The value should be a float with 2 decimal places.",
+   "rules": [
+    "R-39"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/report.py"
+   ],
+   "depends_on": [
+    "C23"
+   ],
+   "status": "open",
+   "attempts": 0
+  },
+  "C26": {
+   "id": "C26",
+   "title": "Wire donations into main.py processing flow",
+   "description": "Update the main.py batch processing flow to: 1) Pass donations from process_payments to create_bookkeeping. 2) Pass returned donation info to filter donations.csv. 3) Pass donations to create_report for the donations key. 4) Write donations.csv output. 5) Pass returned bank lines for donation returns to create_bookkeeping.",
+   "rules": [
+    "R-39",
+    "R-48"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/main.py"
+   ],
+   "depends_on": [
+    "C24",
+    "C25"
+   ],
+   "status": "open",
+   "attempts": 0
+  }
+ },
+ "merged": 10,
+ "known_failing": [],
+ "events": [],
+ "main_fails": [],
+ "review_failures": 1
+}
