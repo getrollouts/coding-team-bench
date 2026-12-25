@@ -361,6 +361,7 @@ def compute_open_items(
     events: list[Event],
     participants: list[EventParticipant],
     year: int,
+    members: list | None = None,
 ) -> tuple[list[OpenItem], list[Credit]]:
     """Section 5: Create open items and apply previous credits."""
     raise NotImplementedError("T07")

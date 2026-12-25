@@ -23,7 +23,8 @@ def compute_open_items(
     events: list[Event],
     participants: list[EventParticipant],
     year: int,
-) -> tuple[list[OpenItem], list[Credit]]:
+    members: list | None = None,
+) -> tuple[list[OpenItem], list[Credit], list]:
     """Create open items and apply previous credits."""
     all_items: list[dict] = []
     
@@ -38,13 +39,26 @@ def compute_open_items(
             'event_id': '',
         })
     
+    # Build a lookup of join dates from members
+    join_dates = {}
+    if members:
+        for m in members:
+            if m.member_id and m.joined:
+                join_dates[m.member_id] = m.joined
+    
     for fee in fees:
         if fee.fee > 0:
+            # Use join date if later than 01-01 of the year
+            join_date = join_dates.get(fee.member_id, '')
+            if join_date and join_date > f"{year}-01-01":
+                item_date = join_date
+            else:
+                item_date = f"{year}-01-01"
             all_items.append({
                 'member_id': fee.member_id,
                 'year': year,
                 'kind': 'fee',
-                'date': f"{year}-01-01",
+                'date': item_date,
                 'amount_original': fee.fee,
                 'amount_open': fee.fee,
                 'event_id': '',
@@ -82,12 +96,19 @@ def compute_open_items(
         elif isinstance(c, dict) and 'member_id' in c:
             credit_by_member[c['member_id']] += c.get('amount', 0)
     
+    r47_allocations = []
     for item in all_items:
         member_id = item['member_id']
         if member_id in credit_by_member and credit_by_member[member_id] > 0 and item['amount_open'] > 0:
             credit_amount = min(credit_by_member[member_id], item['amount_open'])
             item['amount_open'] = round_amount(item['amount_open'] - credit_amount)
             credit_by_member[member_id] = round_amount(credit_by_member[member_id] - credit_amount)
+            r47_allocations.append({
+                'member_id': member_id,
+                'item_year': item['year'],
+                'item_kind': item['kind'],
+                'amount': credit_amount,
+            })
     
     open_items: list[OpenItem] = []
     for item in all_items:
@@ -109,4 +130,4 @@ def compute_open_items(
                 amount=round_amount(credit_amount),
             ))
     
-    return open_items, remaining_credits
+    return open_items, remaining_credits, r47_allocations

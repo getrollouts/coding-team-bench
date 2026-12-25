@@ -502,20 +502,13 @@ def run_batch(input_dir: str, output_dir: str) -> None:
     # Step 5: Compute open items (T07)
     try:
         from club_admin.openitems import compute_open_items
-        open_items, credits = compute_open_items(
+        open_items, credits, r47_allocations = compute_open_items(
             processed["fees"], open_items_prev, credits_prev,
-            events, processed["event_participants"], config.year
+            events, processed["event_participants"], config.year,
+            processed["members"]
         )
         processed["open_items"] = open_items
         processed["credits"] = credits
-        write_open_items(os.path.join(output_dir, "open_items.csv"), open_items)
-        write_credits(os.path.join(output_dir, "credits.csv"), credits)
-        # Compute owed from open items
-        owed: dict[str, float] = {}
-        for item in open_items:
-            owed[item.member_id] = owed.get(item.member_id, 0) + item.amount_open
-        processed["owed"] = owed
-        write_owed(os.path.join(output_dir, "owed.csv"), owed)
         print("Step 5 (open items): OK")
     except NotImplementedError:
         print("WARNING: Step 5 (open items) not yet implemented", file=sys.stderr)
@@ -544,6 +537,17 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         # Apply R-47 credits to remaining open items
         from club_admin.models import Allocation as AllocModel
         credit_allocations = []
+        # Add R-47 allocations from compute_open_items (credits used before bank lines)
+        for r47 in r47_allocations:
+            credit_allocations.append(AllocModel(
+                booking_id="",
+                date=f"{config.year}-01-01",  # First credit usage is dated 01-01 of the year
+                member_id=r47["member_id"],
+                rule="R-47",
+                item_year=r47["item_year"],
+                item_kind=r47["item_kind"],
+                amount=r47["amount"],
+            ))
         remaining_credits = processed.get("credits", [])
         for credit in remaining_credits:
             if credit.amount <= 0:
@@ -571,6 +575,18 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         write_allocations(os.path.join(output_dir, "allocations.csv"), processed["allocations"])
         processed["unmatched"] = unmatched
         write_unmatched(os.path.join(output_dir, "unmatched.csv"), unmatched)
+        # Aggregate credits from both remaining credits and allocation credits
+        from collections import defaultdict
+        credit_totals = defaultdict(float)
+        for c in credits:
+            credit_totals[c.member_id] += c.amount
+        for alloc in processed["allocations"]:
+            if alloc.item_kind == "credit" and alloc.amount > 0:
+                credit_totals[alloc.member_id] += alloc.amount
+        # Filter to only positive credits
+        final_credits = [Credit(member_id=mid, amount=round_amount(amt)) for mid, amt in credit_totals.items() if amt > 0]
+        processed["credits"] = final_credits
+        write_credits(os.path.join(output_dir, "credits.csv"), final_credits)
         print("Step 6 (payments): OK")
     except NotImplementedError:
         print("WARNING: Step 6 (payments) not yet implemented", file=sys.stderr)
@@ -593,14 +609,26 @@ def run_batch(input_dir: str, output_dir: str) -> None:
             reminder_blocks, mandates, processed["members"], config.year
         )
         processed["reminders"] = reminders
+        # Add new reminder_fee items to open_items
+        processed["open_items"].extend(new_items)
+        # Write open_items after reminders (filter out items with amount_open=0)
+        filtered_open_items = [item for item in processed["open_items"] if item.amount_open > 0]
+        write_open_items(os.path.join(output_dir, "open_items.csv"), filtered_open_items)
         write_reminders(os.path.join(output_dir, "reminders.csv"), reminders)
+        # Compute owed from open items (after reminders)
+        owed: dict[str, float] = {}
+        for item in processed["open_items"]:
+            if item.amount_open > 0:
+                owed[item.member_id] = owed.get(item.member_id, 0) + item.amount_open
+        processed["owed"] = owed
+        write_owed(os.path.join(output_dir, "owed.csv"), owed)
         # Write letters
         letter_dir = os.path.join(output_dir, "letters")
         os.makedirs(letter_dir, exist_ok=True)
         for r in reminders:
             member_id = r.member_id
             letter_text = generate_letter_text(
-                member_id, r, processed["members"], config
+                member_id, r, processed["members"], config, processed["open_items"]
             )
             write_letter(os.path.join(letter_dir, f"{member_id}.txt"), letter_text)
             processed["letters"][member_id] = letter_text
@@ -728,7 +756,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         os.makedirs(os.path.join(output_dir, "privacy"), exist_ok=True)
 
 
-def generate_letter_text(member_id: str, reminder: Reminder, members: list[Member], config) -> str:
+def generate_letter_text(member_id: str, reminder: Reminder, members: list[Member], config, open_items: list = None) -> str:
     """Generate a reminder letter text."""
     member = None
     for m in members:
@@ -755,14 +783,19 @@ def generate_letter_text(member_id: str, reminder: Reminder, members: list[Membe
     ]
 
     # Add open items for this member
-    # This would normally come from processed open items
-    # For now, placeholder
+    if open_items:
+        member_items = [item for item in open_items if item.member_id == member_id and item.amount_open > 0]
+        # Sort by R-30: older year first, then fee, event, return_fee, reminder_fee, then by date
+        kind_order = {"fee": 0, "event": 1, "return_fee": 2, "reminder_fee": 3}
+        member_items.sort(key=lambda item: (item.year, kind_order.get(item.kind, 99), item.date))
+        for item in member_items:
+            lines.append(f"  {item.year} {item.kind} {fmt_amount(item.amount_open)}")
 
     if reminder.fee > 0:
         lines.append(f"  {reminder.year} reminder_fee {fmt_amount(reminder.fee)}")
 
     total = reminder.open_amount + reminder.fee
-    lines.append(f"")
+    lines.append("")
     lines.append(f"Total: {fmt_amount(total)}")
     lines.append("")
 

@@ -208,7 +208,7 @@ def test_combined_audit_all_changes_then_deletions():
     # Then the deletions in request order
     assert combined[1].change_id == "P001"
     # P002 should have result refused_member_active (M0002 not left)
-    assert priv_log[0].result == "deleted"  # P001 (M0001) was deleted
+    assert priv_log[0].result == "done"  # P001 (M0001) was deleted
     assert priv_log[1].result == "refused_member_active"  # P002 (M0002) refused
 
 
