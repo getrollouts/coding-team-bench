@@ -37,7 +37,7 @@ def send_reminders(
     # Build open items by member - only for the current year with amount_open > 0
     items_by_member: dict[str, list[OpenItem]] = defaultdict(list)
     for item in open_items:
-        if item.year == year and item.amount_open > 0:
+        if item.amount_open > 0:
             items_by_member[item.member_id].append(item)
 
     # Build previous reminder levels by member

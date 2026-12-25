@@ -53,14 +53,25 @@ def create_report(
     today = config.today
 
     # members_total and members_by_class: count members who are members on today
+    # A member is a member on today if:
+    # - joined <= today (or no joined date)
+    # - left is empty or left >= today
     members_total = 0
     members_by_class = {"adult": 0, "youth": 0, "student": 0, "pensioner": 0, "honorary": 0, "passive": 0}
 
     for m in members:
-        # Check if member is active on today
-        # A member is active if left is empty or left >= today
-        if m.left and m.left < today:
+        # Check if member is a member on today
+        # Must have joined on or before today
+        joined = m.joined or ""
+        left = m.left or ""
+        
+        # If joined is after today, they are not yet a member
+        if joined and joined > today:
             continue
+        # If left is before today, they are no longer a member
+        if left and left < today:
+            continue
+        
         members_total += 1
         cls = get_member_class(m, today)
         members_by_class[cls] = members_by_class.get(cls, 0) + 1
@@ -108,6 +119,12 @@ def create_report(
         elif e.debit == "2100":
             unassigned_receipts -= e.amount
 
+    # donations = sum of all donations from journal (credit 3300)
+    donations = 0.0
+    for e in journal:
+        if e.credit == "3300":
+            donations += e.amount
+
     return {
         "year": year,
         "members_total": members_total,
@@ -120,4 +137,5 @@ def create_report(
         "open_previous_years": round(open_previous_years, 2),
         "event_income": round(event_income, 2),
         "unassigned_receipts": round(unassigned_receipts, 2),
+        "donations": round(donations, 2),
     }

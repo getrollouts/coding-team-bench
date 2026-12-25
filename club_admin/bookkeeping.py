@@ -77,15 +77,18 @@ def create_bookkeeping(
             add_entry(today[:10], "1100", "3100", rem.fee, f"Reminder fee {rem.member_id}")
 
     # 4. Event fee (member) -> 1100 / 3200
-    for p in participants:
+    # Sort participants by reg_id for consistent ordering
+    sorted_participants = sorted(participants, key=lambda p: (p.event_id, p.reg_id))
+    for p in sorted_participants:
         if p.status in ("place", "cancelled_late") and p.fee > 0 and p.member_id:
             add_entry(p.event_date, "1100", "3200", p.fee, f"Event {p.event_id} {p.member_id}")
 
     # 5. Part of a payment that paid items -> 1020 / 1100
     # Combine allocations with same booking_id into single entry, using first allocation date
+    # Exclude credit allocations (item_kind == "credit") - those go to step 6
     payment_data: dict[str, tuple] = {}  # booking_id -> (date, total)
     for alloc in allocations:
-        if alloc.amount > 0 and alloc.rule != "R-47":
+        if alloc.amount > 0 and alloc.rule != "R-47" and alloc.item_kind != "credit":
             if alloc.booking_id:
                 if alloc.booking_id not in payment_data:
                     payment_data[alloc.booking_id] = (alloc.date, 0)
@@ -125,18 +128,18 @@ def create_bookkeeping(
             orig_amount = abs(ret.amount)
             add_entry(ret.date, "1100", "1020", orig_amount, f"Return {ret.booking_id}")
 
-    # 9. Expense -> expense account / 1000 or 1020
+    # 10. Expense -> expense account / 1000 or 1020
     for exp in expenses:
         paid_from = exp.paid_from
         credit_account = "1000" if paid_from == "cash" else "1020"
         add_entry(exp.date, exp.account, credit_account, exp.amount, f"Receipt {exp.receipt_id} {exp.text}")
 
-    # 10. Guest event fee (paid in cash) -> 1000 / 3200
-    for p in participants:
+    # 11. Guest event fee (paid in cash) -> 1000 / 3200
+    for p in sorted_participants:
         if p.status in ("place", "cancelled_late") and p.fee > 0 and not p.member_id:
             add_entry(p.event_date, "1000", "3200", p.fee, f"Event {p.event_id} guest {p.reg_id}")
 
-    # Sort journal entries by date, then by the order they were added (entry_id)
+    # Sort journal entries by date, then by entry_id (which preserves insertion order within same date)
     journal_entries.sort(key=lambda e: (e.date or "9999", e.entry_id))
 
     # Re-number entry_id after sorting

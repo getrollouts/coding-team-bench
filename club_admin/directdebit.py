@@ -34,8 +34,6 @@ def collect_direct_debit(
         prev_collections.add(c.mandate_id)
 
     # Find active mandates (R-80)
-    # A mandate with status=active and signed <= today,
-    # whose member has not left before collection_date
     active_mandates: list[Mandate] = []
     for m in mandates:
         if m.status != "active":
@@ -151,9 +149,9 @@ def generate_pain008(collections, member_lookup, config, member_best_mandate):
         xml_parts.append('      <CdtrSchmeId>')
         xml_parts.append('        <Id>')
         xml_parts.append('          <PrvtId>')
-        xml_parts.append('            <Other>')
+        xml_parts.append('            <Othr>')
         xml_parts.append(f'              <Id>{creditor.get("creditor_id", "")}</Id>')
-        xml_parts.append('            </Other>')
+        xml_parts.append('            </Othr>')
         xml_parts.append('          </PrvtId>')
         xml_parts.append('        </Id>')
         xml_parts.append('      </CdtrSchmeId>')
@@ -178,28 +176,6 @@ def generate_pain008(collections, member_lookup, config, member_best_mandate):
             xml_parts.append(f'            <DtOfSgntr>{signed}</DtOfSgntr>')
             xml_parts.append('          </MndtRltdInf>')
             xml_parts.append('        </DrctDbtTx>')
-            xml_parts.append('        <CdtrAgt>')
-            xml_parts.append('          <FinInstnId>')
-            xml_parts.append('            <BIC>FIXME</BIC>')
-            xml_parts.append('          </FinInstnId>')
-            xml_parts.append('        </CdtrAgt>')
-            xml_parts.append('        <Cdtr>')
-            xml_parts.append(f'          <Nm>{creditor.get("name", "")}</Nm>')
-            xml_parts.append('        </Cdtr>')
-            xml_parts.append('        <CdtrAcct>')
-            xml_parts.append('          <Id>')
-            xml_parts.append(f'            <IBAN>{creditor.get("iban", "")}</IBAN>')
-            xml_parts.append('          </Id>')
-            xml_parts.append('        </CdtrAcct>')
-            xml_parts.append('        <CdtrSchmeId>')
-            xml_parts.append('          <Id>')
-            xml_parts.append('            <PrvtId>')
-            xml_parts.append('              <Othr>')
-            xml_parts.append(f'                <Id>{creditor.get("creditor_id", "")}</Id>')
-            xml_parts.append('              </Othr>')
-            xml_parts.append('            </PrvtId>')
-            xml_parts.append('          </Id>')
-            xml_parts.append('        </CdtrSchmeId>')
             xml_parts.append('        <Dbtr>')
             xml_parts.append(f'          <Nm>{name}</Nm>')
             xml_parts.append('        </Dbtr>')
@@ -208,11 +184,6 @@ def generate_pain008(collections, member_lookup, config, member_best_mandate):
             xml_parts.append(f'            <IBAN>{iban}</IBAN>')
             xml_parts.append('          </Id>')
             xml_parts.append('        </DbtrAcct>')
-            xml_parts.append('        <DbtrAgt>')
-            xml_parts.append('          <FinInstnId>')
-            xml_parts.append('            <BIC>FIXME</BIC>')
-            xml_parts.append('          </FinInstnId>')
-            xml_parts.append('        </DbtrAgt>')
             xml_parts.append('      </DrctDbtTxInf>')
 
         xml_parts.append('    </PmtInf>')
@@ -220,4 +191,4 @@ def generate_pain008(collections, member_lookup, config, member_best_mandate):
     xml_parts.append('  </CstmrDrctDbtInitn>')
     xml_parts.append('</Document>')
 
-    return "\n".join(xml_parts)
+    return '\n'.join(xml_parts)
