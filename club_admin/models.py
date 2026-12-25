@@ -438,6 +438,8 @@ def create_report(
     raise NotImplementedError("T12")
 
 
+
+
 def handle_privacy_requests(
     requests: list[PrivacyRequest],
     members: list[Member],
@@ -448,10 +450,15 @@ def handle_privacy_requests(
     credits: list[Credit],
     reminders: list[Reminder],
     participants: list[EventParticipant],
-) -> tuple[list[PrivacyLogEntry], list[Member]]:
-    """Section 12: Handle privacy requests (access and deletion)."""
+) -> tuple[list[PrivacyLogEntry], list[Member], list[AuditEntry]]:
+    """Section 12: Handle privacy requests (access and deletion).
+    
+    Returns:
+        - Privacy log entries (F-80)
+        - Updated members (with deletions applied)
+        - Deletion audit entries (R-91)
+    """
     raise NotImplementedError("T13")
-
 
 def serve_http(
     input_dir: str,

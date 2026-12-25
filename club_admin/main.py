@@ -665,12 +665,15 @@ def run_batch(input_dir: str, output_dir: str) -> None:
     # Step 11: Privacy requests (T13)
     try:
         from club_admin.privacy import handle_privacy_requests
-        priv_log, updated_members = handle_privacy_requests(
+        priv_log, updated_members, deletion_audit = handle_privacy_requests(
             privacy_requests, processed["members"], processed["audit"],
             processed["fees"], processed["allocations"],
             processed["open_items"], processed["credits"],
             processed["reminders"], processed["event_participants"]
         )
+        # Combine audit: applied changes first, then deletions
+        combined_audit = processed["audit"] + deletion_audit
+        write_audit(os.path.join(output_dir, "audit.csv"), combined_audit)
         processed["privacy_log"] = priv_log
         write_privacy_log(os.path.join(output_dir, "privacy_log.csv"), priv_log)
         # Re-write members with privacy updates
@@ -680,10 +683,13 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         print("WARNING: Step 11 (privacy) not yet implemented", file=sys.stderr)
         processed["privacy_log"] = []
         write_privacy_log(os.path.join(output_dir, "privacy_log.csv"), [])
+        write_audit(os.path.join(output_dir, "audit.csv"), processed["audit"])
     except Exception as e:
         print(f"WARNING: Step 11 (privacy) failed: {e}", file=sys.stderr)
         processed["privacy_log"] = []
         write_privacy_log(os.path.join(output_dir, "privacy_log.csv"), [])
+        write_audit(os.path.join(output_dir, "audit.csv"), processed["audit"])
+
 
 
 def generate_letter_text(member_id: str, reminder: Reminder, members: list[Member], config: dict) -> str:
