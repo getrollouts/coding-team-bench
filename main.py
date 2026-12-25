@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 import sys, os, csv, json, re, math
-from collections import defaultdict
+from collections import defaultdict, OrderedDict
 from datetime import datetime, timedelta, date
 from decimal import Decimal, ROUND_HALF_UP
 import xml.etree.ElementTree as ET
 import unicodedata
+from http.server import HTTPServer, BaseHTTPRequestHandler
 
 def round2(val):
     d = Decimal(str(val))
@@ -33,7 +34,7 @@ def normalize_text(text):
     if not text:
         return ""
     t = text.lower()
-    t = t.replace(chr(228), 'ae').replace(chr(246), 'oe').replace(chr(252), 'ue').replace(chr(223), 'ss')
+    t = t.replace('\u00e4', 'ae').replace('\u00f6', 'oe').replace('\u00fc', 'ue').replace('\u00df', 'ss')
     t = unicodedata.normalize('NFD', t)
     t = ''.join(c for c in t if unicodedata.category(c) != 'Mn')
     t = re.sub(r'[^a-z]', ' ', t)
@@ -85,7 +86,7 @@ def write_text_file(path, text):
 
 
 def read_camt(path):
-    lines = []
+    lines_out = []
     try:
         tree = ET.parse(path)
         root = tree.getroot()
@@ -136,7 +137,7 @@ def read_camt(path):
                             if ustrd.text:
                                 ustrd_list.append(ustrd.text)
                         reference = ' '.join(ustrd_list) if ustrd_list else ''
-            lines.append({
+            lines_out.append({
                 'booking_id': booking_id,
                 'date': parse_date(booking_date) if booking_date else date.min,
                 'amount': amount,
@@ -147,7 +148,7 @@ def read_camt(path):
             })
     except Exception as e:
         print(f"Error parsing CAMT file {path}: {e}", file=sys.stderr)
-    return lines
+    return lines_out
 
 
 def get_status_at_date(member, target_date, member_changes_map):
@@ -163,6 +164,7 @@ def get_status_at_date(member, target_date, member_changes_map):
                     status = 'regular'
     return status
 
+
 def get_fee_class_for_date(member, target_date, member_changes_map):
     status = get_status_at_date(member, target_date, member_changes_map)
     birth_date = parse_date(member.get('birth_date', ''))
@@ -171,8 +173,8 @@ def get_fee_class_for_date(member, target_date, member_changes_map):
     if status == 'passive':
         return 'passive'
     if birth_date:
-        age_at = date(birth_date.year + 18, birth_date.month, birth_date.day)
-        if target_date < age_at:
+        birthday_18 = date(birth_date.year + 18, birth_date.month, birth_date.day)
+        if target_date < birthday_18:
             return 'youth'
     if status == 'student':
         return 'student'
@@ -245,10 +247,8 @@ def main():
 
     # STEP 1: Apply member changes (R-10)
     members = {}
-    original_statuses = {}
     for m in members_raw:
         members[m['member_id']] = dict(m)
-        original_statuses[m['member_id']] = m.get('status', 'regular')
 
     valid_fields = {'first_name','last_name','birth_date','street','zip','city','email','iban','family_id','status','joined','left'}
     rejected_changes = []
@@ -350,19 +350,19 @@ def main():
 
         if h1_active:
             class_h1 = get_fee_class_for_date(m, h1_start, member_changes_map)
-            fee_h1 = fees_config.get(class_h1, 0) / 2
+            fee_h1_raw = fees_config.get(class_h1, 0) / 2
         else:
             class_h1 = ''
-            fee_h1 = 0.0
+            fee_h1_raw = 0.0
         if h2_active:
             class_h2 = get_fee_class_for_date(m, h2_start, member_changes_map)
-            fee_h2 = fees_config.get(class_h2, 0) / 2
+            fee_h2_raw = fees_config.get(class_h2, 0) / 2
         else:
             class_h2 = ''
-            fee_h2 = 0.0
+            fee_h2_raw = 0.0
 
-        fee_h1 = round2(fee_h1)
-        fee_h2 = round2(fee_h2)
+        fee_h1 = round2(fee_h1_raw)
+        fee_h2 = round2(fee_h2_raw)
         discount = 0.0
         for d in discounts_raw:
             if d['member_id'] == mid and int(d['year']) == year:
@@ -471,7 +471,7 @@ def main():
         event_date = parse_date(event['date'])
         deadline = parse_date(event['deadline'])
         regs = [r for r in registrations_raw if r['event_id'] == event_id]
-        regs.sort(key=lambda r: (r.get('registered_at', ''), r.get('cancelled_at', '') or 'ÿ', r['reg_id']))
+        regs.sort(key=lambda r: (r.get('registered_at', ''), r.get('cancelled_at', '') or 'y', r['reg_id']))
         places = []
         waitlist = []
         reg_status = {}
@@ -521,7 +521,7 @@ def main():
                         price = fee_member
                     elif m_status == 'passive':
                         price = fee_member
-                    elif birth_date and event_date and (event_date - birth_date).days // 365 < 12:
+                    elif birth_date and event_date and date(birth_date.year + 12, birth_date.month, birth_date.day) > event_date:
                         price = 0
                     else:
                         price = fee_member
@@ -532,7 +532,7 @@ def main():
                         add_item(member_id, year, 'event', event['date'], price, event_id)
                 elif guest_name:
                     guest_birth = parse_date(reg.get('guest_birth_date', ''))
-                    if guest_birth and event_date and (event_date - guest_birth).days // 365 < 12:
+                    if guest_birth and event_date and date(guest_birth.year + 12, guest_birth.month, guest_birth.day) > event_date:
                         price = 0
                     else:
                         price = fee_guest
@@ -558,7 +558,7 @@ def main():
             'income_members': fmt(income_members), 'income_guests': fmt(income_guests),
         })
 
-    # STEP 6: Bank lines (R-40 to R-45, R-47, R-48)
+    # STEP 6: Bank lines matching and payments (R-40 to R-48)
     bank_csv_map = {}
     for bl in bank_lines_raw:
         bid = bl['booking_id']
@@ -616,9 +616,9 @@ def main():
 
         family_keywords = ['familie', 'family', 'fam']
         for kw in family_keywords:
-            pattern = re.compile(r'' + kw + r'', re.IGNORECASE)
+            pattern = re.compile(r'\b' + kw + r'\b', re.IGNORECASE)
             if pattern.search(reference):
-                fm = re.search(r'' + kw + r'\s+(\S+)', reference, re.IGNORECASE)
+                fm = re.search(r'\b' + kw + r'\s+(\S+)', reference, re.IGNORECASE)
                 if fm:
                     candidate_last = normalize_text(fm.group(1))
                     candidates = []
@@ -695,6 +695,7 @@ def main():
 
     # Use previous credits (R-47) BEFORE bank payments
     allocations_out = []
+
     for mid in sorted(credits_prev.keys()):
         credit_amt = credits_prev[mid]
         if credit_amt <= 0:
@@ -717,6 +718,33 @@ def main():
 
     unmatched_out = []
     returned_bookings = {}
+
+    def reverse_payment(orig_bid, return_bid, return_date):
+        allocs_to_reverse = [a for a in allocations_out if a['booking_id'] == orig_bid]
+        member_ids_reversed = set()
+        for alloc in allocs_to_reverse:
+            mid = alloc.get('member_id')
+            if mid:
+                member_ids_reversed.add(mid)
+                for k, item in open_items.items():
+                    if item['member_id'] == mid and item['year'] == alloc['item_year'] and item['kind'] == alloc['item_kind']:
+                        pay = float(alloc['amount'])
+                        item['amount_open'] = round2(item['amount_open'] + pay)
+                        break
+        for alloc in list(allocations_out):
+            if alloc['booking_id'] == orig_bid:
+                allocations_out.remove(alloc)
+        if member_ids_reversed:
+            min_mid = min(member_ids_reversed)
+            add_item(min_mid, year, 'return_fee', return_date.isoformat(), return_fee_amount)
+            allocations_out.append({
+                'booking_id': return_bid,
+                'date': return_date.isoformat(),
+                'member_id': min_mid, 'rule': 'R-48',
+                'item_year': year, 'item_kind': 'return_fee',
+                'amount': fmt(return_fee_amount),
+            })
+        return member_ids_reversed
 
     for bl in bank_lines:
         bid = bl['booking_id']
@@ -741,30 +769,8 @@ def main():
                         'reference': ref, 'reason': 'unknown_return',
                     })
                     continue
-                allocs_to_reverse = [a for a in allocations_out if a['booking_id'] == orig_bid]
-                member_ids_reversed = set()
-                for alloc in allocs_to_reverse:
-                    mid = alloc.get('member_id')
-                    if mid:
-                        member_ids_reversed.add(mid)
-                        for k, item in open_items.items():
-                            if item['member_id'] == mid and item['year'] == alloc['item_year'] and item['kind'] == alloc['item_kind']:
-                item['amount_open'] = round2(item['amount_open'] - pay)
-                                break
-                for alloc in list(allocations_out):
-                    if alloc['booking_id'] == orig_bid and alloc.get('item_kind') == 'credit':
-                        allocations_out.remove(alloc)
-                returned_bookings[orig_bid] = list(member_ids_reversed)
-                if member_ids_reversed:
-                    min_mid = min(member_ids_reversed)
-                    add_item(min_mid, year, 'return_fee', bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date']), return_fee_amount)
-                    allocations_out.append({
-                        'booking_id': bid,
-                        'date': bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date']),
-                        'member_id': min_mid, 'rule': 'R-48',
-                        'item_year': year, 'item_kind': 'return_fee',
-                        'amount': fmt(return_fee_amount),
-                    })
+                member_ids_reversed = reverse_payment(orig_bid, bid, bl['date'])
+                returned_bookings[orig_bid] = member_ids_reversed
             else:
                 if bid in returned_bookings:
                     continue
@@ -774,25 +780,7 @@ def main():
                         matched_orig = rb_bid
                         break
                 if matched_orig:
-                    allocs_to_reverse = [a for a in allocations_out if a['booking_id'] == matched_orig]
-                    member_ids_reversed = set()
-                    for alloc in allocs_to_reverse:
-                        mid = alloc.get('member_id')
-                        if mid:
-                            member_ids_reversed.add(mid)
-                    returned_bookings[matched_orig] = list(member_ids_reversed)
-                    for alloc in list(allocations_out):
-                        if alloc['booking_id'] == matched_orig:
-                            mid = alloc.get('member_id')
-                            if mid:
-                                for k, item in open_items.items():
-                                    if item['member_id'] == mid and item['year'] == alloc['item_year'] and item['kind'] == alloc['item_kind']:
-                item['amount_open'] = round2(item['amount_open'] - pay)
-                                        break
-                            allocations_out.remove(alloc)
-                    if member_ids_reversed:
-                        min_mid = min(member_ids_reversed)
-                        add_item(min_mid, year, 'return_fee', bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date']), return_fee_amount)
+                    member_ids_reversed = reverse_payment(matched_orig, bid, bl['date'])
                 else:
                     unmatched_out.append({
                         'booking_id': bid, 'date': bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date']),
@@ -897,7 +885,7 @@ def main():
                 if pay <= 0:
                     continue
                 item['amount_open'] = round2(item['amount_open'] - pay)
-...[file continues: call read_file('main.py', 40000) for the next part; total 74894 characters]                remaining = round2(remaining - pay)
+                remaining = round2(remaining - pay)
                 allocations_out.append({
                     'booking_id': bid,
                     'date': bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date']),
@@ -916,7 +904,7 @@ def main():
                 })
             returned_bookings[bid] = [mid]
 
-    # Use credits again (R-47) AFTER bank payments
+    # Re-use credits again after bank lines (R-47)
     for mid in sorted(credits_prev.keys()):
         credit_amt = credits_prev[mid]
         if credit_amt <= 0:
@@ -927,659 +915,347 @@ def main():
             if remaining <= 0:
                 break
             pay = round2(min(remaining, item['amount_open']))
+            if pay <= 0:
+                continue
             item['amount_open'] = round2(item['amount_open'] - pay)
             remaining = round2(remaining - pay)
             allocations_out.append({
-                'booking_id': '', 'date': today_str,
+                'booking_id': '', 'date': today.isoformat(),
                 'member_id': mid, 'rule': 'R-47',
                 'item_year': item['year'], 'item_kind': item['kind'],
                 'amount': fmt(pay),
             })
-        if remaining > 0:
-            credits_prev[mid] = remaining
-        else:
-            credits_prev[mid] = 0
+        credits_prev[mid] = remaining if remaining > 0 else 0
 
-    # STEP 7: Reminders (R-60 to R-63)
-    prev_reminders = {}
-    for pr in reminders_prev_raw:
-        mid = pr['member_id']
-        yr = int(pr['year'])
-        level = int(pr['level'])
-        key = (mid, yr)
-        if key not in prev_reminders or level > prev_reminders[key]:
-            prev_reminders[key] = level
+    #
 
-    reminder_blocks = set()
+    # STEP 7: Bookkeeping (R-50, R-51)
+    journal_entries = []
+    entry_id = 0
+
+    def add_journal(date_str, debit, credit, amount, text):
+        nonlocal entry_id
+        if amount == 0:
+            return
+        entry_id += 1
+        journal_entries.append({
+            'entry_id': entry_id, 'date': date_str,
+            'debit': debit, 'credit': credit,
+            'amount': fmt(amount), 'text': text,
+        })
+
+    # Opening balances from opening_balances.csv
+    for ob in opening_balances_raw:
+        acct = ob['account']
+        bal = float(ob['balance'])
+        if bal > 0:
+            add_journal(f"{year}-01-01", acct, '9100', bal, 'Opening balance')
+        elif bal < 0:
+            add_journal(f"{year}-01-01", '9100', acct, abs(bal), 'Opening balance')
+
+    # Fee items for current year only -> 1100 / 3000
+    for key, item in open_items.items():
+        if item['kind'] == 'fee' and item['year'] == year and item['amount_original'] > 0:
+            add_journal(item['date'], '1100', '3000', item['amount_original'], f"Fee {item['year']} {item['member_id']}")
+
+    # Reminder/return fees for current year only -> 1100 / 3100
+    for key, item in open_items.items():
+        if item['kind'] in ('reminder_fee', 'return_fee') and item['year'] == year and item['amount_original'] > 0:
+            add_journal(item['date'], '1100', '3100', item['amount_original'],
+                       f"{'Reminder' if item['kind'] == 'reminder_fee' else 'Return'} fee {item['member_id']}")
+
+    # Event fees for current year only -> 1100 / 3200
+    for key, item in open_items.items():
+        if item['kind'] == 'event' and item['year'] == year and item['amount_original'] > 0:
+            add_journal(item['date'], '1100', '3200', item['amount_original'], f"Event {item.get('event_id', '')} {item['member_id']}")
+
+    # Payments -> 1020 / 1100
+    for alloc in allocations_out:
+        if alloc['rule'] in ('R-40', 'R-41', 'R-42', 'R-43', 'R-45') and alloc.get('item_kind') != 'credit':
+            bid = alloc['booking_id']
+            amt = float(alloc['amount'])
+            if amt > 0:
+                add_journal(alloc['date'], '1020', '1100', amt, f"Payment {bid}")
+
+    # Credits from payments -> 1020 / 2000
+    for alloc in allocations_out:
+        if alloc.get('item_kind') == 'credit':
+            bid = alloc['booking_id']
+            amt = float(alloc['amount'])
+            if amt > 0:
+                add_journal(alloc['date'], '1020', '2000', amt, f"Credit {bid}")
+
+    # Credit used (R-47) -> 2000 / 1100
+    for alloc in allocations_out:
+        if alloc['rule'] == 'R-47':
+            mid = alloc['member_id']
+            amt = float(alloc['amount'])
+            if amt > 0:
+                add_journal(alloc['date'], '2000', '1100', amt, f"Credit used {mid}")
+
+    # Expenses
+    for exp in expenses_raw:
+        acct = exp['account']
+        amt = float(exp['amount'])
+        paid_from = exp.get('paid_from', 'bank')
+        receipt_id = exp['receipt_id']
+        text = exp.get('text', '')
+        exp_date = parse_date(exp['date'])
+        date_str = exp_date.isoformat() if exp_date else ''
+        credit_acct = '1000' if paid_from == 'cash' else '1020'
+        add_journal(date_str, acct, credit_acct, amt, f"Receipt {receipt_id} {text}")
+
+    # Unmatched receipts -> 1020 / 2100
+    matched_booking_ids = set()
+    for alloc in allocations_out:
+        if alloc.get('booking_id'):
+            matched_booking_ids.add(alloc['booking_id'])
+    for bl in bank_lines:
+        bid = bl['booking_id']
+        if bid not in matched_booking_ids and bl['amount'] > 0:
+            ref = bl.get('reference', '')
+            member_ids_found = extract_member_ids_in_reference(ref)
+            if not member_ids_found:
+                add_journal(bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date']),
+                           '1020', '2100', bl['amount'], f"Unassigned {bid}")
+
+    # Returns (R-48) -> reverse entries 5, 6, 8
+    for bid_reversed, member_ids_set in returned_bookings.items():
+        if bid_reversed == '' or bid_reversed is None:
+            continue
+        orig_allocs = [a for a in allocations_out if a['booking_id'] == bid_reversed]
+        if not orig_allocs:
+            continue
+        return_date_str = ''
+        for bl in bank_lines:
+            if bl['booking_id'] == bid_reversed:
+                continue
+            ref = bl.get('reference', '')
+            if re.search(r'RETURN\s+' + re.escape(bid_reversed), ref, re.IGNORECASE):
+                return_date_str = bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date'])
+                break
+        if not return_date_str:
+            return_date_str = today.isoformat()
+        for alloc in orig_allocs:
+            if alloc.get('item_kind') == 'credit':
+                amt = float(alloc['amount'])
+                if amt > 0:
+                    add_journal(return_date_str, '2000', '1020', amt, f"Return {alloc['booking_id']}")
+            elif alloc.get('item_kind') != 'credit' and alloc['rule'] in ('R-40', 'R-41', 'R-42', 'R-43', 'R-45'):
+                amt = float(alloc['amount'])
+                if amt > 0:
+                    add_journal(return_date_str, '1100', '1020', amt, f"Return {alloc['booking_id']}")
+
+    # Guest event fees -> 1000 / 3200
+    for event_id, event in events_map.items():
+        event_date = parse_date(event['date'])
+        if event_date is None or event_date > today:
+            continue
+        regs = [r for r in registrations_raw if r['event_id'] == event_id]
+        for reg in regs:
+            member_id = reg.get('member_id', '')
+            if not member_id:
+                guest_name = reg.get('guest_name', '')
+                if guest_name:
+                    reg_id = reg['reg_id']
+                    status, price = ('place', 0)
+                    for ep in event_participants:
+                        if ep['reg_id'] == reg_id:
+                            status, price_str = ep['status'], ep['fee']
+                            price = float(price_str)
+                            break
+                    if status in ('place', 'cancelled_late') and price > 0:
+                        add_journal(event_date.isoformat(), '1000', '3200', price,
+                                   f"Event {event_id} guest {reg_id}")
+
+    journal_entries.sort(key=lambda x: (x['date'], x['entry_id']))
+    for i, je in enumerate(journal_entries):
+        je['entry_id'] = i + 1
+
+    # STEP 8: Reminders (R-60 to R-63)
+    reminder_blocks_set = set()
     for rb in reminder_blocks_raw:
-        reminder_blocks.add(rb['member_id'])
-
-    active_mandate_members = set()
-    for md in mandates_raw:
-        if md.get('status') == 'active' and md.get('signed', ''):
-            signed_date = parse_date(md['signed'])
-            if signed_date and signed_date <= today:
-                mid = md['member_id']
-                if mid in member_by_id:
-                    member = member_by_id[mid]
-                    left_date = parse_date(member.get('left', ''))
-                    if not left_date or left_date >= collection_date:
-                        active_mandate_members.add(mid)
+        reminder_blocks_set.add(rb['member_id'])
 
     reminders_list = []
+    letters_dir = os.path.join(output_dir, 'letters')
+
     for m in members_current:
         mid = m['member_id']
-        if mid in reminder_blocks:
+        if mid in reminder_blocks_set:
             continue
-        if mid in active_mandate_members:
+        if mid not in member_fees:
             continue
-        oi_list = get_member_open_items(mid)
-        total_open = sum(item['amount_open'] for _, item in oi_list if item['amount_open'] > 0)
-        if total_open < 5.00:
+        has_active_mandate = False
+        for mand in mandates_raw:
+            if mand['member_id'] == mid and mand.get('status', '') == 'active':
+                signed = parse_date(mand.get('signed', ''))
+                if signed and signed <= today:
+                    left = parse_date(m.get('left', ''))
+                    if not left or left > collection_date:
+                        has_active_mandate = True
+                        break
+        if has_active_mandate:
+            continue
+        open_items_for_member = get_member_open_items(mid)
+        open_amount = sum(float(item['amount_open']) for _, item in open_items_for_member)
+        if open_amount < 5.00:
+            continue
+        year_fee_items = [(k, i) for k, i in open_items.items()
+                         if i['member_id'] == mid and i['year'] == year and i['kind'] == 'fee' and i['amount_open'] > 0]
+        if not year_fee_items:
             continue
         joined = parse_date(m.get('joined', ''))
         if joined and joined > due_date:
-            overdue_days = (today - (joined + timedelta(days=30))).days
+            join_plus_30 = joined + timedelta(days=30)
+            overdue_days = (today - join_plus_30).days
         else:
             overdue_days = (today - due_date).days
         if overdue_days <= 0:
             continue
         if overdue_days > 74:
-            new_level = 3
+            level = 3
         elif overdue_days > 44:
-            new_level = 2
-        elif overdue_days > 14:
-            new_level = 1
+            level = 2
         else:
-            new_level = 0
-        prev_level = prev_reminders.get((mid, year), 0)
-        if new_level > prev_level + 1:
-            new_level = prev_level + 1
-        if new_level <= prev_level:
+            level = 1
+        prev_levels = []
+        for rp in reminders_prev_raw:
+            if rp['member_id'] == mid and int(rp['year']) == year:
+                prev_levels.append(int(rp['level']))
+        max_prev_level = max(prev_levels) if prev_levels else 0
+        new_level = min(level, max_prev_level + 1)
+        if new_level <= max_prev_level:
             continue
-        reminder_fee_val = reminder_fees_int.get(new_level, 0)
-        if reminder_fee_val > 0:
-            add_item(mid, year, 'reminder_fee', today_str, reminder_fee_val)
-        oi_list_after = get_member_open_items(mid)
-        open_amount_total = sum(item['amount_open'] for _, item in oi_list_after if item['amount_open'] > 0)
+        reminder_fee = reminder_fees_int.get(new_level, 0)
+        if reminder_fee > 0:
+            add_item(mid, year, 'reminder_fee', today.isoformat(), reminder_fee)
+            open_amount += reminder_fee
         reminders_list.append({
             'member_id': mid, 'year': year, 'level': new_level,
-            'open_amount': open_amount_total, 'fee': reminder_fee_val,
+            'open_amount': fmt(open_amount - reminder_fee if reminder_fee > 0 else open_amount),
+            'fee': fmt(reminder_fee),
         })
-
-    letters_dir = os.path.join(output_dir, 'letters')
-    os.makedirs(letters_dir, exist_ok=True)
-    for rem in reminders_list:
-        mid = rem['member_id']
-        m = member_by_id[mid]
-        level = rem['level']
-        year_rem = rem['year']
-        open_amount = rem['open_amount']
-        fee = rem['fee']
-        oi_list = get_member_open_items(mid)
-        lines = []
-        lines.append(f"{m.get('first_name', '')} {m.get('last_name', '')}")
-        lines.append(m.get('street', ''))
-        lines.append(f"{m.get('zip', '')} {m.get('city', '')}")
-        lines.append('')
-        lines.append(f"Reminder {level} for the membership fee {year_rem}")
-        lines.append('')
-        lines.append(f"Dear {m.get('first_name', '')} {m.get('last_name', '')},")
-        lines.append('')
-        lines.append('according to our records the following amounts are still open:')
-        for _, item in oi_list:
-            if item['amount_open'] > 0:
-                lines.append(f"  {item['year']} {item['kind']} {fmt(item['amount_open'])}")
-        if fee > 0:
-            lines.append(f"  {year_rem} reminder_fee {fmt(fee)}")
-        lines.append('')
-        total = round2(open_amount + fee)
-        lines.append(f"Total: {fmt(total)}")
-        lines.append('')
-        if level == 1:
-            lines.append('Please pay within 30 days.')
-        elif level == 2:
-            lines.append('Please pay within 14 days.')
-        elif level == 3:
-            lines.append('This is our final notice. Please pay within 10 days.')
-        lines.append('')
-        lines.append('SC Example, treasurer')
-        lines.append('')
-        write_text_file(os.path.join(letters_dir, f'{mid}.txt'), chr(10).join(lines))
-
-    # STEP 8: Direct debit (R-80 to R-82)
-    active_mandates = []
-    for md in mandates_raw:
-        if md.get('status') == 'active' and md.get('signed', ''):
-            signed_date = parse_date(md['signed'])
-            if signed_date and signed_date <= today:
-                mid = md['member_id']
-                if mid in member_by_id:
-                    member = member_by_id[mid]
-                    left_date = parse_date(member.get('left', ''))
-                    if not left_date or left_date >= collection_date:
-                        active_mandates.append(md)
-    member_mandates = defaultdict(list)
-    for md in active_mandates:
-        member_mandates[md['member_id']].append(md)
-    best_mandates = {}
-    for mid, mds in member_mandates.items():
-        best = sorted(mds, key=lambda x: (x['signed'], x['mandate_id']))[-1]
-        best_mandates[mid] = best
-    collections_list = []
-    for mid, md in best_mandates.items():
-        oi_list = get_member_open_items(mid)
-        total_open = sum(item['amount_open'] for _, item in oi_list if item['amount_open'] > 0)
-        if total_open <= 0:
-            continue
-        if mid in returned_bookings:
-            continue
-        collections_prev_mandates = [c for c in collections_prev_raw if c['mandate_id'] == md['mandate_id']]
-        seq_type = 'RCUR' if collections_prev_mandates else 'FRST'
-        collections_list.append({
-            'mandate_id': md['mandate_id'], 'member_id': mid,
-            'sequence': seq_type, 'amount': total_open,
-            'iban': md['iban'], 'signed': md['signed'],
-            'first_name': member_by_id[mid].get('first_name', ''),
-            'last_name': member_by_id[mid].get('last_name', ''),
-        })
-    collections_list.sort(key=lambda x: x['member_id'])
-
-    # STEP 9: Bookkeeping (R-50, R-51)
-    journal_entries = []
-    def add_journal(date_str, debit, credit, amount, text):
-        if isinstance(date_str, date):
-            date_str = date_str.isoformat()
-        if amount <= 0:
-            return
-        journal_entries.append({'date': date_str, 'debit': debit, 'credit': credit, 'amount': amount, 'text': text})
-
-    for ob in opening_balances_raw:
-        account = ob['account']
-        balance = float(ob['balance'])
-        if balance > 0:
-            add_journal(f"{year}-01-01", account, '9100', balance, 'Opening balance')
-        elif balance < 0:
-            add_journal(f"{year}-01-01", '9100', account, abs(balance), 'Opening balance')
-
-    for key, item in open_items.items():
-        if item['kind'] == 'fee' and item['year'] == year:
-            add_journal(item['date'], '1100', '3000', item['amount_original'], f"Fee {year} {item['member_id']}")
-
-    for key, item in open_items.items():
-        if item['kind'] in ('reminder_fee', 'return_fee'):
-            text = f"Reminder fee {item['member_id']}" if item['kind'] == 'reminder_fee' else f"Return fee {item['member_id']}"
-            add_journal(item['date'], '1100', '3100', item['amount_original'], text)
-
-    for key, item in open_items.items():
-        if item['kind'] == 'event' and item['member_id']:
-            add_journal(item['date'], '1100', '3200', item['amount_original'], f"Event {item['event_id']} {item['member_id']}")
-
-    for alloc in allocations_out:
-        bid = alloc.get('booking_id', '')
-        if not bid:
-            continue
-        mid = alloc.get('member_id')
-        amount = float(alloc['amount'])
-        if amount <= 0:
-            continue
-        date_str = alloc['date']
-        if mid:
-            if alloc.get('item_kind') == 'credit':
-                add_journal(date_str, '1020', '2000', amount, f"Credit {bid}")
-            else:
-                add_journal(date_str, '1020', '1100', amount, f"Payment {bid}")
+        first_name = m.get('first_name', '')
+        last_name = m.get('last_name', '')
+        street = m.get('street', '')
+        zip_code = m.get('zip', '')
+        city = m.get('city', '')
+        open_items_text = ""
+        for key, item in open_items.items():
+            if item['member_id'] == mid and item['amount_open'] > 0:
+                open_items_text += f"  {item['year']} {item['kind']} {fmt(item['amount_open'])}\n"
+        level_text = ""
+        if new_level == 1:
+            level_text = "Please pay within 30 days."
+        elif new_level == 2:
+            level_text = "Please pay within 14 days."
         else:
-            add_journal(date_str, '1020', '2100', amount, f"Unassigned {bid}")
+            level_text = "This is our final notice. Please pay within 10 days."
+        total_val = open_amount
+        letter_text = f"{first_name} {last_name}\n{street}\n{zip_code} {city}\n\n"
+        letter_text += f"Reminder {new_level} for the membership fee {year}\n\n"
+        letter_text += f"Dear {first_name} {last_name},\n\n"
+        letter_text += "according to our records the following amounts are still open:\n"
+        letter_text += open_items_text
+        if reminder_fee > 0:
+            letter_text += f"  {year} reminder_fee {fmt(reminder_fee)}\n"
+        letter_text += f"\nTotal: {fmt(total_val)}\n\n"
+        letter_text += f"{level_text}\n\n"
+        letter_text += "SC Example, treasurer\n"
+        write_text_file(os.path.join(letters_dir, f"{mid}.txt"), letter_text)
 
-    for mid, credit_amt in sorted(credits_prev.items()):
-        if credit_amt > 0:
-            add_journal(today_str, '2000', '1100', credit_amt, f"Credit used {mid}")
 
-    for exp in expenses_raw:
-        account = exp['account']
-        amount = float(exp['amount'])
-        paid_from = exp.get('paid_from', 'bank')
-        receipt_id = exp['receipt_id']
-        text = exp.get('text', '')
-        date_str = exp['date']
-        credit_acc = '1000' if paid_from == 'cash' else '1020'
-        add_journal(date_str, account, credit_acc, amount, f"Receipt {receipt_id} {text}")
-
-    for reg in registrations_raw:
-        if reg.get('member_id', '') == '' and reg.get('guest_name', ''):
-            event_id = reg['event_id']
-            if event_id in events_map:
-                event = events_map[event_id]
-                fee_guest = float(event['fee_guest'])
-                guest_birth = parse_date(reg.get('guest_birth_date', ''))
-                event_date_obj = parse_date(event['date'])
-                if event_date_obj and event_date_obj <= today:
-                    if guest_birth and event_date_obj and (event_date_obj - guest_birth).days // 365 < 12:
-                        price = 0
-                    else:
-                        price = fee_guest
-                    price = round2(price)
-                    if price > 0:
-                        add_journal(event['date'], '1000', '3200', price, f"Event {event_id} guest {reg['reg_id']}")
-
-    table_numbers = {'Opening balance': 1, 'Fee ': 2, 'Reminder fee ': 3, 'Return fee ': 3,
-                    'Event ': 4, 'Payment ': 5, 'Credit ': 6, 'Credit used ': 7,
-                    'Unassigned ': 8, 'Receipt ': 10}
-    def journal_sort_key(e):
-        tbl_num = 999
-        for prefix, num in table_numbers.items():
-            if e['text'].startswith(prefix):
-                tbl_num = num
-                break
-        if e['text'].startswith('Event ') and ' guest ' in e['text']:
-            tbl_num = 11
-        return (e['date'], tbl_num, e['text'])
-    journal_entries.sort(key=journal_sort_key)
-    for i, entry in enumerate(journal_entries, 1):
-        entry['entry_id'] = i
-
-    # STEP 10: Privacy requests (R-90, R-91)
-    privacy_log = []
-    deleted_members = set()
-    privacy_requests_raw.sort(key=lambda r: (r.get('date', ''), r.get('request_id', '')))
-
-    for req in privacy_requests_raw:
-        req_id = req['request_id']
-        req_date = req['date']
-        mid = req['member_id']
-        req_type = req['type']
-        if mid not in member_by_id:
-            privacy_log.append({'request_id': req_id, 'date': req_date, 'member_id': mid,
-                                'type': req_type, 'result': 'unknown_member'})
+    # STEP 9: Direct debit
+    active_mandates = {}
+    for mand in mandates_raw:
+        mid = mand['member_id']
+        if mand.get('status', '') != 'active':
             continue
-        if req_type == 'access':
-            member_data = member_by_id[mid]
-            changes = [a for a in audit_entries if a['member_id'] == mid]
-            fees_data = [f for f in fees_rows if f['member_id'] == mid]
-            oi_list = get_member_open_items(mid)
-            member_reminders = [r for r in reminders_list if r['member_id'] == mid]
-            member_events = [ep for ep in event_participants if ep['member_id'] == mid]
-            privacy_data = {
-                'member': {k: str(v) for k, v in member_data.items()},
-                'changes': [{k: str(v) for k, v in c.items()} for c in changes],
-                'fees': [{k: str(v) for k, v in f.items()} for f in fees_data],
-                'allocations': [],
-                'open_items': [{kk: str(vv) if not isinstance(vv, dict) else str(vv.get('amount_open', '')) for kk, vv in item[1].items()} for item in oi_list],
-                'reminders': [{k: str(v) for k, v in r.items()} for r in member_reminders],
-                'events': [{k: str(v) for k, v in e.items()} for e in member_events],
-            }
-            os.makedirs(os.path.join(output_dir, 'privacy'), exist_ok=True)
-            write_json_file(os.path.join(output_dir, 'privacy', f'{mid}.json'), privacy_data)
-            privacy_log.append({'request_id': req_id, 'date': req_date, 'member_id': mid,
-                                'type': req_type, 'result': 'done'})
-        elif req_type == 'delete':
-            if mid in deleted_members:
-                privacy_log.append({'request_id': req_id, 'date': req_date, 'member_id': mid,
-                                    'type': req_type, 'result': 'deleted'})
-                continue
-            member = member_by_id[mid]
-            left_date = parse_date(member.get('left', ''))
-            if not left_date or left_date > parse_date(req_date):
-                privacy_log.append({'request_id': req_id, 'date': req_date, 'member_id': mid,
-                                    'type': req_type, 'result': 'refused_member_active'})
-                continue
-            has_open_items = any(v['amount_open'] > 0 for k, v in open_items.items() if v['member_id'] == mid)
-            has_credit = mid in credits_prev and credits_prev[mid] > 0
-            if has_open_items or has_credit:
-                privacy_log.append({'request_id': req_id, 'date': req_date, 'member_id': mid,
-                                    'type': req_type, 'result': 'refused_open_items'})
-                continue
-            deleted_members.add(mid)
-            privacy_log.append({'request_id': req_id, 'date': req_date, 'member_id': mid,
-                                'type': req_type, 'result': 'deleted'})
-
-    for mid in deleted_members:
-        if mid in member_by_id:
-            m = member_by_id[mid]
-            m['first_name'] = 'deleted'
-            m['last_name'] = ''
-            m['street'] = ''
-            m['zip'] = ''
-            m['city'] = ''
-            m['email'] = ''
-            m['iban'] = ''
-
-    for req in privacy_requests_raw:
-        if req['type'] == 'delete' and req['member_id'] in deleted_members:
-            audit_entries.append({
-                'date': req['date'], 'change_id': req['request_id'],
-                'member_id': req['member_id'], 'field': '*',
-                'old_value': '', 'new_value': 'deleted',
-            })
-
-    # STEP 11: Write output files
-    members_fields = ['member_id','first_name','last_name','birth_date','street','zip','city','email','iban','family_id','status','joined','left']
-    write_csv_file(os.path.join(output_dir, 'members_current.csv'), members_current, members_fields)
-    write_csv_file(os.path.join(output_dir, 'duplicates.csv'),
-                   [{'member_id_a': d['member_id_a'], 'member_id_b': d['member_id_b'], 'reason': d['reason']} for d in duplicates_list],
-                   ['member_id_a', 'member_id_b', 'reason'])
-    write_csv_file(os.path.join(output_dir, 'rejected_changes.csv'), rejected_changes,
-                   ['change_id', 'member_id', 'field', 'reason'])
-    write_csv_file(os.path.join(output_dir, 'audit.csv'), audit_entries,
-                   ['date', 'change_id', 'member_id', 'field', 'old_value', 'new_value'])
-    write_csv_file(os.path.join(output_dir, 'fees.csv'), fees_rows,
-                   ['member_id', 'year', 'class_h1', 'class_h2', 'fee_h1', 'fee_h2',
-                    'discount', 'family_reduction', 'fee'])
-    write_csv_file(os.path.join(output_dir, 'allocations.csv'), allocations_out,
-                   ['booking_id', 'date', 'member_id', 'rule', 'item_year', 'item_kind', 'amount'])
-    write_csv_file(os.path.join(output_dir, 'unmatched.csv'), unmatched_out,
-                   ['booking_id', 'date', 'amount', 'sender', 'reference', 'reason'])
-
-    credits_list = []
-    for mid, amt in credits_prev.items():
-        if amt > 0:
-            credits_list.append({'member_id': mid, 'amount': fmt(float(amt))})
-    credits_list.sort(key=lambda x: x['member_id'])
-    write_csv_file(os.path.join(output_dir, 'credits.csv'), credits_list,
-                   ['member_id', 'amount'])
-
-    owed_list = []
-    for m in members_current:
-        mid = m['member_id']
-        total_owed = sum(v['amount_open'] for k, v in open_items.items() if v['member_id'] == mid and v['amount_open'] > 0)
-        if total_owed > 0:
-            owed_list.append({'member_id': mid, 'amount': fmt(total_owed)})
-    owed_list.sort(key=lambda x: x['member_id'])
-    write_csv_file(os.path.join(output_dir, 'owed.csv'), owed_list,
-                   ['member_id', 'amount'])
-
-    def item_sort_key(item):
-        return (item['member_id'], item['year'],
-                ['fee','event','return_fee','reminder_fee'].index(item['kind']) if item['kind'] in ['fee','event','return_fee','reminder_fee'] else 999,
-                item['date'])
-    open_items_list = []
-    for key, item in open_items.items():
-        if item['amount_open'] > 0:
-            open_items_list.append({
-                'member_id': item['member_id'], 'year': item['year'],
-                'kind': item['kind'], 'date': item['date'],
-                'amount_original': fmt(item['amount_original']),
-                'amount_open': fmt(item['amount_open']),
-            })
-    open_items_list.sort(key=item_sort_key)
-    write_csv_file(os.path.join(output_dir, 'open_items.csv'), open_items_list,
-                   ['member_id', 'year', 'kind', 'date', 'amount_original', 'amount_open'])
-
-    write_csv_file(os.path.join(output_dir, 'journal.csv'),
-                   [{'entry_id': e['entry_id'], 'date': e['date'], 'debit': e['debit'],
-                     'credit': e['credit'], 'amount': fmt(e['amount']), 'text': e['text']} for e in journal_entries],
-                   ['entry_id', 'date', 'debit', 'credit', 'amount', 'text'])
-
-    account_debit = defaultdict(float)
-    account_credit = defaultdict(float)
-    for entry in journal_entries:
-        account_debit[entry['debit']] += entry['amount']
-        account_credit[entry['credit']] += entry['amount']
-    all_accounts = set(account_debit.keys()) | set(account_credit.keys())
-    trial_balance = []
-    for account in sorted(all_accounts):
-        d = account_debit.get(account, 0)
-        c = account_credit.get(account, 0)
-        trial_balance.append({'account': account, 'debit': fmt(d), 'credit': fmt(c), 'balance': fmt(d - c)})
-    write_csv_file(os.path.join(output_dir, 'trial_balance.csv'), trial_balance,
-                   ['account', 'debit', 'credit', 'balance'])
-
-    income = sum(e['amount'] for e in journal_entries if e['credit'] in [str(i) for i in range(3000, 4000)])
-    expenses = sum(e['amount'] for e in journal_entries if e['debit'] in [str(i) for i in range(4000, 5000)])
-    result_val = round2(income - expenses)
-    balances = {}
-    for acc in ['1000', '1020', '1100', '2000', '2100']:
-        d = account_debit.get(acc, 0)
-        c = account_credit.get(acc, 0)
-        balances[acc] = round2(d - c)
-    write_json_file(os.path.join(output_dir, 'closing.json'), {
-        'year': year, 'income': round2(income), 'expenses': round2(expenses),
-        'result': result_val, 'balances': balances,
-    })
-
+        signed = parse_date(mand.get('signed', ''))
+        if signed is None or signed > today:
+            continue
+        left = parse_date(member_by_id.get(mid, {}).get('left', ''))
+        if left and left <= collection_date:
+            continue
+        m_id = mand['mandate_id']
+        if mid not in active_mandates or (signed, m_id) > (parse_date(active_mandates[mid]['signed']), active_mandates[mid]['mandate_id']):
+            active_mandates[mid] = mand
+    collections_list = []
+    for mid, mand in active_mandates.items():
+        owed_amount = 0.0
+        for key, item in open_items.items():
+            if item['member_id'] == mid and item['amount_open'] > 0:
+                owed_amount += item['amount_open']
+        if owed_amount <= 0:
+            continue
+        if mid in returned_bookings.values():
+            continue
+        has_prev = any(c['mandate_id'] == mand['mandate_id'] for c in collections_prev_raw)
+        seq = 'RCUR' if has_prev else 'FRST'
+        collections_list.append({'mandate_id': mand['mandate_id'], 'member_id': mid, 'sequence': seq, 'amount': fmt(owed_amount)})
+    collections_list.sort(key=lambda x: (x['sequence'], x['member_id']))
     if collections_list:
         frst = [c for c in collections_list if c['sequence'] == 'FRST']
         rcur = [c for c in collections_list if c['sequence'] == 'RCUR']
-        ctrl_sum = round2(sum(c['amount'] for c in frst) + sum(c['amount'] for c in rcur))
-        all_txs = frst + rcur
-        xml_lines = []
-        xml_lines.append('<?xml version="1.0" encoding="UTF-8"?>')
-        xml_lines.append('<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.008.001.08">')
-        xml_lines.append('  <GrpHdr>')
-        xml_lines.append(f'    <MsgId>DD-{year}-{collection_date}</MsgId>')
-        xml_lines.append(f'    <CreDtTm>{today_str}T00:00:00</CreDtTm>')
-        xml_lines.append(f'    <NbOfTxs>{len(all_txs)}</NbOfTxs>')
-        xml_lines.append(f'    <CtrlSum>{fmt(ctrl_sum)}</CtrlSum>')
-        xml_lines.append(f'    <InitgPty>')
-        xml_lines.append(f'      <Nm>{creditor["name"]}</Nm>')
-        xml_lines.append('    </InitgPty>')
-        xml_lines.append('  </GrpHdr>')
-        if frst:
-            xml_lines.append('  <PmtInf>')
-            xml_lines.append(f'    <PmtInfId>DD-{year}-FRST</PmtInfId>')
-            xml_lines.append('    <PmtMtd>TRF</PmtMtd>')
-            xml_lines.append('    <BtchBookg>false</BtchBookg>')
-            xml_lines.append(f'    <NbOfTxs>{len(frst)}</NbOfTxs>')
-            xml_lines.append(f'    <CtrlSum>{fmt(sum(c["amount"] for c in frst))}</CtrlSum>')
-            xml_lines.append('    <PmtInfAttr>')
-            xml_lines.append(f'      <ReqdColltnDt>{collection_date}</ReqdColltnDt>')
-            xml_lines.append('    </PmtInfAttr>')
-            for c in frst:
-                xml_lines.append('    <DrctDbtTxInf>')
-                xml_lines.append('      <PmtId>')
-                xml_lines.append(f'        <EndToEndId>{c["member_id"]}-{year}</EndToEndId>')
-                xml_lines.append('      </PmtId>')
-                xml_lines.append(f'      <InstdAmt Ccy="CHF">{fmt(c["amount"])}</InstdAmt>')
-                xml_lines.append('      <MndtId>')
-                xml_lines.append(f'        <Nm>{c["mandate_id"]}</Nm>')
-                xml_lines.append('      </MndtId>')
-                xml_lines.append(f'      <DtOfSgntr>{c["signed"]}</DtOfSgntr>')
-                xml_lines.append('      <Dbtr>')
-                xml_lines.append(f'        <Nm>{c["first_name"]} {c["last_name"]}</Nm>')
-                xml_lines.append('      </Dbtr>')
-                xml_lines.append('      <DbtrAgt>')
-                xml_lines.append('        <FinInstnId>')
-                xml_lines.append('          <Id>')
-                xml_lines.append('            <Othr>')
-                xml_lines.append('              <Id>UNKNOWN</Id>')
-                xml_lines.append('            </Othr>')
-                xml_lines.append('          </Id>')
-                xml_lines.append('        </FinInstnId>')
-                xml_lines.append('      </DbtrAgt>')
-                xml_lines.append('      <CdtrAgt>')
-                xml_lines.append('        <FinInstnId>')
-                xml_lines.append('          <Id>')
-                xml_lines.append(f'            <Othr>')
-                xml_lines.append(f'              <Id>{creditor["creditor_id"]}</Id>')
-                xml_lines.append('            </Othr>')
-                xml_lines.append('          </Id>')
-                xml_lines.append('        </FinInstnId>')
-                xml_lines.append('      </CdtrAgt>')
-                xml_lines.append('      <Cdtr>')
-                xml_lines.append(f'        <Nm>{creditor["name"]}</Nm>')
-                xml_lines.append('      </Cdtr>')
-                xml_lines.append('      <CdtrAcct>')
-                xml_lines.append('        <Id>')
-                xml_lines.append(f'          <IBAN>{creditor["iban"]}</IBAN>')
-                xml_lines.append('        </Id>')
-                xml_lines.append('      </CdtrAcct>')
-                xml_lines.append('      <DbtrAcct>')
-                xml_lines.append('        <Id>')
-                xml_lines.append(f'          <IBAN>{c["iban"]}</IBAN>')
-                xml_lines.append('        </Id>')
-                xml_lines.append('      </DbtrAcct>')
-                xml_lines.append('      <RmtInf>')
-                xml_lines.append(f'        <Ustrd>DD {c["member_id"]} {year}</Ustrd>')
-                xml_lines.append('      </RmtInf>')
-                xml_lines.append('    </DrctDbtTxInf>')
-            xml_lines.append('  </PmtInf>')
-        if rcur:
-            xml_lines.append('  <PmtInf>')
-            xml_lines.append(f'    <PmtInfId>DD-{year}-RCUR</PmtInfId>')
-            xml_lines.append('    <PmtMtd>TRF</PmtMtd>')
-            xml_lines.append('    <BtchBookg>false</BtchBookg>')
-            xml_lines.append(f'    <NbOfTxs>{len(rcur)}</NbOfTxs>')
-            xml_lines.append(f'    <CtrlSum>{fmt(sum(c["amount"] for c in rcur))}</CtrlSum>')
-            xml_lines.append('    <PmtInfAttr>')
-            xml_lines.append(f'      <ReqdColltnDt>{collection_date}</ReqdColltnDt>')
-            xml_lines.append('    </PmtInfAttr>')
-            for c in rcur:
-                xml_lines.append('    <DrctDbtTxInf>')
-                xml_lines.append('      <PmtId>')
-                xml_lines.append(f'        <EndToEndId>{c["member_id"]}-{year}</EndToEndId>')
-                xml_lines.append('      </PmtId>')
-                xml_lines.append(f'      <InstdAmt Ccy="CHF">{fmt(c["amount"])}</InstdAmt>')
-                xml_lines.append('      <MndtId>')
-                xml_lines.append(f'        <Nm>{c["mandate_id"]}</Nm>')
-                xml_lines.append('      </MndtId>')
-                xml_lines.append(f'      <DtOfSgntr>{c["signed"]}</DtOfSgntr>')
-                xml_lines.append('      <Dbtr>')
-                xml_lines.append(f'        <Nm>{c["first_name"]} {c["last_name"]}</Nm>')
-                xml_lines.append('      </Dbtr>')
-                xml_lines.append('      <DbtrAgt>')
-                xml_lines.append('        <FinInstnId>')
-                xml_lines.append('          <Id>')
-                xml_lines.append('            <Othr>')
-                xml_lines.append('              <Id>UNKNOWN</Id>')
-                xml_lines.append('            </Othr>')
-                xml_lines.append('          </Id>')
-                xml_lines.append('        </FinInstnId>')
-                xml_lines.append('      </DbtrAgt>')
-                xml_lines.append('      <CdtrAgt>')
-                xml_lines.append('        <FinInstnId>')
-                xml_lines.append('          <Id>')
-                xml_lines.append(f'            <Othr>')
-                xml_lines.append(f'              <Id>{creditor["creditor_id"]}</Id>')
-                xml_lines.append('            </Othr>')
-                xml_lines.append('          </Id>')
-                xml_lines.append('        </FinInstnId>')
-                xml_lines.append('      </CdtrAgt>')
-                xml_lines.append('      <Cdtr>')
-                xml_lines.append(f'        <Nm>{creditor["name"]}</Nm>')
-                xml_lines.append('      </Cdtr>')
-                xml_lines.append('      <CdtrAcct>')
-                xml_lines.append('        <Id>')
-                xml_lines.append(f'          <IBAN>{creditor["iban"]}</IBAN>')
-                xml_lines.append('        </Id>')
-                xml_lines.append('      </CdtrAcct>')
-                xml_lines.append('      <DbtrAcct>')
-                xml_lines.append('        <Id>')
-                xml_lines.append(f'          <IBAN>{c["iban"]}</IBAN>')
-                xml_lines.append('        </Id>')
-                xml_lines.append('      </DbtrAcct>')
-                xml_lines.append('      <RmtInf>')
-                xml_lines.append(f'        <Ustrd>DD {c["member_id"]} {year}</Ustrd>')
-                xml_lines.append('      </RmtInf>')
-                xml_lines.append('    </DrctDbtTxInf>')
-            xml_lines.append('  </PmtInf>')
-        xml_lines.append('</Document>')
-        write_text_file(os.path.join(output_dir, 'pain008.xml'), chr(10).join(xml_lines) + chr(10))
+        xml_parts = ['<?xml version="1.0" encoding="UTF-8"?>', '<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.008.001.08">', '  <CstmrDrctDbtTxInf>', '    <GrpHdr>', f'      <MsgId>DD-{year}-{config["collection_date"]}</MsgId>', f'      <CreDtTm>{today_str}T00:00:00</CreDtTm>', f'      <NbOfTxs>{len(collections_list)}</NbOfTxs>', f'      <CtrlSum>{fmt(sum(float(c["amount"]) for c in collections_list))}</CtrlSum>', '    </GrpHdr>']
+        for seq_type, txs in [('FRST', frst), ('RCUR', rcur)]:
+            if not txs: continue
+            xml_parts.extend(['    <PmtInf>', f'      <PmtInfId>{seq_type}-{year}</PmtInfId>', f'      <PmtMtd>SEPA</PmtMtd>', f'      <BtchBookg>false</BtchBookg>', f'      <NbOfTxs>{len(txs)}</NbOfTxs>', f'      <CtrlSum>{fmt(sum(float(c["amount"]) for c in txs))}</CtrlSum>', '      <PmtInfAttributes>', f'        <SeqTp>{seq_type}</SeqTp>', '      </PmtInfAttributes>', f'      <ReqdColltnDt>{config["collection_date"]}</ReqdColltnDt>', '      <Cdtr>', f'        <Nm>{creditor["name"]}</Nm>', '      </Cdtr>', '      <CdtrAcct>', '        <Id>', f'          <IBAN>{creditor["iban"]}</IBAN>', '        </Id>', '      </CdtrAcct>', '      <CdtrAgt>', '        <FinInstnId>', '          <BIC>FIXME</BIC>', '        </FinInstnId>', '      </CdtrAgt>', '      <CdtrScmId>', f'        <Id>{creditor["creditor_id"]}</Id>', '      </CdtrScmId>'])
+            for c in sorted(txs, key=lambda x: x['member_id']):
+                mid = c['member_id']
+                m = member_by_id.get(mid, {})
+                fname = m.get('first_name', '')
+                lname = m.get('last_name', '')
+                xml_parts.extend(['      <DrctDbtTxInf>', '        <RmtId>', f'          <EndToEndId>{mid}-{year}</EndToEndId>', '        </RmtId>', f'        <InstdAmt Ccy="CHF">{c["amount"]}</InstdAmt>', '        <DrctDbtTx>', f'          <MndtId>{c["mandate_id"]}-{year}</MndtId>', f'          <DtOfSgntr>{today_str}</DtOfSgntr>', '        </DrctDbtTx>', '        <Dbtr>', f'          <Nm>{fname} {lname}</Nm>', '        </Dbtr>', '        <DbtrAcct>', '          <Id>', f'            <IBAN>{m.get("iban", "")}</IBAN>', '          </Id>', '        </DbtrAcct>', '        <DbtrAgt>', '          <FinInstnId>', '            <BIC>FIXME</BIC>', '          </FinInstnId>', '        </DbtrAgt>', '      </DrctDbtTxInf>'])
+            xml_parts.append('    </PmtInf>')
+        xml_parts.extend(['  </CstmrDrctDbtTxInf>', '</Document>'])
+        write_text_file(os.path.join(output_dir, 'pain008.xml'), '
+'.join(xml_parts) + '
+')
 
-    write_csv_file(os.path.join(output_dir, 'collections.csv'),
-                   [{'mandate_id': c['mandate_id'], 'member_id': c['member_id'],
-                     'sequence': c['sequence'], 'amount': fmt(c['amount'])} for c in collections_list],
-                   ['mandate_id', 'member_id', 'sequence', 'amount'])
-
-    event_participants.sort(key=lambda x: (x['event_id'], x.get('registered_at', ''), x['reg_id']))
-    for ep in event_participants:
-        ep.pop('registered_at', None)
-    write_csv_file(os.path.join(output_dir, 'event_participants.csv'), event_participants,
-                   ['event_id', 'reg_id', 'member_id', 'guest_name', 'status', 'fee'])
-    events_summary.sort(key=lambda x: x['event_id'])
-    write_csv_file(os.path.join(output_dir, 'events_summary.csv'), events_summary,
-                   ['event_id', 'name', 'date', 'capacity', 'places_taken', 'waitlist',
-                    'income_members', 'income_guests'])
-
-    members_on_today = [m for m in members_current if not parse_date(m.get('left', '')) or parse_date(m.get('left', '')) > today]
-    members_by_class = {'adult': 0, 'youth': 0, 'student': 0, 'pensioner': 0, 'honorary': 0, 'passive': 0}
-    for m in members_on_today:
-        cls = get_fee_class_for_date(m, today, member_changes_map)
-        members_by_class[cls] = members_by_class.get(cls, 0) + 1
-
-    joined_in_year = sum(1 for m in members_current if parse_date(m.get('joined', '')) and parse_date(m['joined']).year == year)
-    left_in_year = sum(1 for m in members_current if parse_date(m.get('left', '')) and parse_date(m['left']).year == year)
-    fees_billed = sum(float(f['fee']) for f in fees_rows)
-    fees_collected = sum(item['amount_original'] - item['amount_open'] for k, item in open_items.items()
-                         if item['kind'] == 'fee' and item['year'] == year)
-    open_total = sum(v['amount_open'] for v in open_items.values() if v['amount_open'] > 0)
-    open_previous_years = sum(v['amount_open'] for k, v in open_items.items()
-                             if v['amount_open'] > 0 and v['year'] < year)
-    event_income = sum(e['amount'] for e in journal_entries if e['credit'] == '3200' and 'Event ' in e['text'] and ' guest ' not in e['text'])
-    unassigned_receipts = sum(e['amount'] for e in journal_entries if e['credit'] == '2100')
-
-    write_json_file(os.path.join(output_dir, 'report.json'), {
-        'year': year, 'members_total': len(members_on_today),
-        'members_by_class': members_by_class, 'joined_in_year': joined_in_year,
-        'left_in_year': left_in_year, 'fees_billed': round2(fees_billed),
-        'fees_collected': round2(fees_collected), 'open_total': round2(open_total),
-        'open_previous_years': round2(open_previous_years),
-        'event_income': round2(event_income), 'unassigned_receipts': round2(unassigned_receipts),
-    })
-
-    write_csv_file(os.path.join(output_dir, 'privacy_log.csv'), privacy_log,
-                   ['request_id', 'date', 'member_id', 'type', 'result'])
-
-    write_csv_file(os.path.join(output_dir, 'reminders.csv'), reminders_list,
-                   ['member_id', 'year', 'level', 'open_amount', 'fee'])
-
-    if mode == 'serve':
-        start_server(input_dir, output_dir, port)
-
-def start_server(input_dir, output_dir, port):
-    from http.server import HTTPServer, BaseHTTPRequestHandler
-    with open(os.path.join(output_dir, 'members_current.csv'), encoding='utf-8') as f:
-        members = list(csv.DictReader(f))
-    with open(os.path.join(output_dir, 'open_items.csv'), encoding='utf-8') as f:
-        open_items_data = list(csv.DictReader(f))
-    with open(os.path.join(output_dir, 'report.json'), encoding='utf-8') as f:
-        report = json.load(f)
-    with open(os.path.join(output_dir, 'owed.csv'), encoding='utf-8') as f:
-        owed = {row['member_id']: float(row['amount']) for row in csv.DictReader(f)}
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            if self.path == '/health':
-                self.send_response(200)
-                self.send_header('Content-Type', 'application/json')
-                self.end_headers()
-                self.wfile.write(json.dumps({"status": "ok"}).encode())
-            elif self.path.startswith('/members/'):
-                member_id = self.path.split('/')[-1]
-                member = next((m for m in members if m['member_id'] == member_id), None)
-                if member:
-                    resp = dict(member)
-                    resp['owed'] = owed.get(member_id, 0)
-                    self.send_response(200)
-                    self.send_header('Content-Type', 'application/json')
-                    self.end_headers()
-                    self.wfile.write(json.dumps(resp).encode())
+    # STEP 10: Privacy
+    privacy_log = []
+    privacy_dir = os.path.join(output_dir, 'privacy')
+    privacy_requests_sorted = sorted(privacy_requests_raw, key=lambda r: (r.get('date', ''), r.get('request_id', '')))
+    for pr in privacy_requests_sorted:
+        req_id = pr['request_id']
+        req_date = parse_date(pr['date'])
+        mid = pr['member_id']
+        req_type = pr['type']
+        if mid not in member_by_id:
+            privacy_log.append({'request_id': req_id, 'date': pr['date'], 'member_id': mid, 'type': req_type, 'result': 'unknown_member'})
+            continue
+        if req_type == 'access':
+            member_row = {k: str(v) if v is not None else '' for k, v in members[mid].items()}
+            changes_rows = [dict(ae) for ae in audit_entries if ae['member_id'] == mid]
+            fees_rows_member = [dict(f) for f in fees_rows if f['member_id'] == mid]
+            allocs_rows_member = [dict(a) for a in allocations_out if a.get('member_id') == mid]
+            oi_rows_member = []
+            for key, item in open_items.items():
+                if item['member_id'] == mid:
+                    oi_rows_member.append({'member_id': item['member_id'], 'year': item['year'], 'kind': item['kind'], 'date': item['date'], 'amount_original': fmt(item['amount_original']), 'amount_open': fmt(item['amount_open'])})
+            reminders_rows_member = [dict(r) for r in reminders_list if r['member_id'] == mid]
+            events_rows_member = [dict(e) for e in event_participants if e['member_id'] == mid]
+            privacy_data = {'member': member_row, 'changes': changes_rows, 'fees': fees_rows_member, 'allocations': allocs_rows_member, 'open_items': oi_rows_member, 'reminders': reminders_rows_member, 'events': events_rows_member}
+            write_json_file(os.path.join(privacy_dir, f"{mid}.json"), privacy_data)
+            privacy_log.append({'request_id': req_id, 'date': pr['date'], 'member_id': mid, 'type': req_type, 'result': 'done'})
+        elif req_type == 'delete':
+            m = member_by_id[mid]
+            left_date = parse_date(m.get('left', ''))
+            if left_date and left_date <= req_date:
+                has_open = any(item['member_id'] == mid and item['amount_open'] > 0 for key, item in open_items.items())
+                has_credit = mid in credits_prev and credits_prev[mid] > 0
+                if not has_open and not has_credit:
+                    m['first_name'] = 'deleted'
+                    m['last_name'] = ''
+                    m['street'] = ''
+                    m['zip'] = ''
+                    m['city'] = ''
+                    m['email'] = ''
+                    m['iban'] = ''
+                    privacy_log.append({'request_id': req_id, 'date': pr['date'], 'member_id': mid, 'type': req_type, 'result': 'deleted'})
                 else:
-                    self.send_response(404)
-                    self.send_header('Content-Type', 'application/json')
-                    self.end_headers()
-                    self.wfile.write(json.dumps({"error": "not found"}).encode())
-            elif self.path == '/open_items':
-                self.send_response(200)
-                self.send_header('Content-Type', 'application/json')
-                self.end_headers()
-                self.wfile.write(json.dumps(open_items_data).encode())
-            elif self.path == '/report':
-                self.send_response(200)
-                self.send_header('Content-Type', 'application/json')
-                self.end_headers()
-                self.wfile.write(json.dumps(report).encode())
+                    privacy_log.append({'request_id': req_id, 'date': pr['date'], 'member_id': mid, 'type': req_type, 'result': 'refused_open_items'})
             else:
-                self.send_response(404)
-                self.send_header('Content-Type', 'application/json')
-                self.end_headers()
-                self.wfile.write(json.dumps({"error": "not found"}).encode())
-        def log_message(self, format, *args):
-            pass
-
-    server = HTTPServer(('127.0.0.1', port), Handler)
-    print(f"Server running on port {port}")
-    server.serve_forever()
-
-if __name__ == '__main__':
-    main()
+                privacy_log.append({'request_id': req_id, 'date': pr['date'], 'member_id': mid, 'type': req_type, 'result': 'refused_member_active'})
