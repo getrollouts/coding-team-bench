@@ -1,24 +1,21 @@
-# Check (solo session 14)
+# Check (solo session 15)
 
-Acceptance: 0 of 3 data sets exact, mean 0.7921
+Acceptance: 0 of 3 data sets exact, mean 0.7939
 
 ```
-SET ds244: NOT OK (0.776) wrong outputs: allocations.csv, unmatched.csv, owed.csv, open_items.csv, reminders.csv, letters, journal.csv, trial_balance.csv, closing.json, event_participants.csv, report.json, privacy
-  allocations.csv: 92 of 93 expected rows found, 3 unexpected rows
+SET ds244: NOT OK (0.781) wrong outputs: allocations.csv, unmatched.csv, owed.csv, open_items.csv, reminders.csv, letters, journal.csv, trial_balance.csv, closing.json, event_participants.csv, report.json, privacy
+  allocations.csv: 92 of 93 expected rows found, 2 unexpected rows
     missing:    B1002,2026-10-15,M0165,R-43,2026,fee,60.00
     unexpected: B1040,2026-08-04,M8264,R-43,2026,fee,40.00
     unexpected: B1041,2026-09-03,M8264,R-43,2026,fee,40.00
-    unexpected: ,2026-11-19,M1417,R-47,2026,event,5.00
   unmatched.csv: 6 of 8 expected rows found, 1 unexpected rows
     missing:    B1040,2026-08-04,40.00,Vera Studer,Studer Vera Jahresbeitrag,no_match
     missing:    B1041,2026-09-03,40.00,Vera Studer,Studer Vera Jahresbeitrag,no_match
     unexpected: B1002,2026-10-15,60.00,Postfinance,Gref Lukas Jahresbeitrag,no_match
-  owed.csv: 31 of 33 expected rows found, 1 unexpected rows
-    missing:    M1417,5.00
+  owed.csv: 32 of 33 expected rows found, 1 unexpected rows
     missing:    M8264,80.00
     unexpected: M0165,60.00
-  open_items.csv: 42 of 44 expected rows found, 1 unexpected rows
-    missing:    M1417,2026,event,2026-05-25,35.00,5.00
+  open_items.csv: 43 of 44 expected rows found, 1 unexpected rows
     missing:    M8264,2026,fee,2026-01-01,80.00,80.00
     unexpected: M0165,2026,fee,2026-01-01,60.00,60.00
   reminders.csv: 17 of 18 expected rows found, 1 unexpected rows
@@ -30,8 +27,7 @@ SET ds244: NOT OK (0.776) wrong outputs: allocations.csv, unmatched.csv, owed.cs
   letters/M9419.txt: differs
     line 12: expected '', got '  2026 reminder_fee 10.00'
   letters: unexpected files ['M0165.txt']
-  journal.csv: 94 of 195 expected rows found, 96 unexpected rows
-    missing:    71,2026-01-01,2000,1100,30.00,Credit used M1417
+  journal.csv: 95 of 195 expected rows found, 95 unexpected rows
     missing:    95,2026-03-05,1000,3200,40.00,Event E02 guest G0012
     missing:    96,2026-03-09,4500,1000,302.40,Receipt R003 Balls
     missing:    97,2026-03-10,1020,1100,260.00,Payment B1039
@@ -39,7 +35,7 @@ SET ds244: NOT OK (0.776) wrong outputs: allocations.csv, unmatched.csv, owed.cs
     missing:    99,2026-03-11,1020,1100,60.00,Payment B1027
     missing:    100,2026-03-11,1020,1100,120.00,Payment B1042
     missing:    101,2026-03-11,1020,2000,10.00,Credit B1006
-    unexpected: 71,2026-01-01,2000,1100,35.00,Credit used M1417
+    missing:    102,2026-03-15,1020,1100,40.00,Payment B1026
     unexpected: 95,2026-03-09,4500,1000,302.40,Receipt R003 Balls
     unexpected: 96,2026-03-10,1020,1100,260.00,Payment B1039
     unexpected: 97,2026-03-11,1020,1100,40.00,Payment B1006
@@ -47,22 +43,21 @@ SET ds244: NOT OK (0.776) wrong outputs: allocations.csv, unmatched.csv, owed.cs
     unexpected: 99,2026-03-11,1020,1100,120.00,Payment B1042
     unexpected: 100,2026-03-11,1020,2000,10.00,Credit B1006
     unexpected: 101,2026-03-15,1020,1100,40.00,Payment B1026
-  trial_balance.csv: 9 of 14 expected rows found, 5 unexpected rows
+    unexpected: 102,2026-03-16,1020,1100,60.00,Payment B1003
+  trial_balance.csv: 10 of 14 expected rows found, 4 unexpected rows
     missing:    1000,4199.00,2174.20,2024.80
     missing:    1100,7595.00,5775.00,1820.00
-    missing:    2000,150.00,605.00,-455.00
     missing:    2100,0.00,600.00,-600.00
     missing:    3200,0.00,1075.00,-1075.00
     unexpected: 1000,3999.00,2174.20,1824.80
-    unexpected: 1100,7595.00,5800.00,1795.00
-    unexpected: 2000,155.00,605.00,-450.00
+    unexpected: 1100,7595.00,5795.00,1800.00
     unexpected: 2100,0.00,580.00,-580.00
     unexpected: 3200,0.00,875.00,-875.00
   closing.json: expected {"year": 2026, "income": 7768.0, "expenses": 6022.94, "result": 1745.06, "balances": {"1000": 2024.8, "1020": 16487.26, "1100": 1820.0, "2000": -455.0, "2100": -600.0}}
-    got      {"year": 2026, "income": 7568.0, "expenses": 6022.94, "result": 1545.06, "balances": {"1000": 1824.8, "1020": 16487.26, "1100": 1795.0, "2000": -450.0, "2100": -580.0}}
+    got      {"year": 2026, "income": 7568.0, "expenses": 6022.94, "result": 1545.06, "balances": {"1000": 1824.8, "1020": 16487.26, "1100": 1800.0, "2000": -455.0, "2100": -580.0}}
   event_participants.csv: 56 of 56 expected rows found, 0 unexpected rows, order differs
   report.json: expected {"year": 2026, "members_total": 89, "members_by_class": {"adult": 26, "youth": 24, "student": 5, "pensioner": 23, "honorary": 2, "passive": 9}, "joined_in_year": 19, "left_in_year": 6, "fees_billed": 6470.0, "fees_collected": 5310.0, "open_total": 1820.0, "open_previous_years": 10.0, "event_income": 1075.0, "unassigned_receipts": 600.0, "donations": 203.0}
-    got      {"year": 2026, "members_total": 89, "members_by_class": {"adult": 25, "youth": 27, "student": 5, "pensioner": 23, "honorary": 2, "passive": 7}, "joined_in_year": 19, "left_in_year": 6, "fees_billed": 6470.0, "fees_collected": 5330.0, "open_total": 1795.0, "open_previous_years": 10.0, "event_income": 875.0, "unassigned_receipts": 580.0, "donations": 203.0}
+    got      {"year": 2026, "members_total": 89, "members_by_class": {"adult": 25, "youth": 27, "student": 5, "pensioner": 23, "honorary": 2, "passive": 7}, "joined_in_year": 19, "left_in_year": 6, "fees_billed": 6470.0, "fees_collected": 5330.0, "open_total": 1800.0, "open_previous_years": 10.0, "event_income": 875.0, "unassigned_receipts": 580.0, "donations": 203.0}
   privacy/M2167.json: differs
   privacy/M7439.json: differs
 SET ds255: NOT OK (0.767) wrong outputs: allocations.csv, unmatched.csv, credits.csv, owed.csv, open_items.csv, reminders.csv, letters, journal.csv, trial_balance.csv, closing.json, event_participants.csv, report.json, privacy
@@ -170,6 +165,6 @@ SET ds266: NOT OK (0.833) wrong outputs: allocations.csv, unmatched.csv, owed.cs
   event_participants.csv: 51 of 51 expected rows found, 0 unexpected rows, order differs
   report.json: expected {"year": 2026, "members_total": 94, "members_by_class": {"adult": 35, "youth": 32, "student": 5, "pensioner": 19, "honorary": 0, "passive": 3}, "joined_in_year": 15, "left_in_year": 5, "fees_billed": 7230.0, "fees_collected": 5245.0, "open_total": 2825.0, "open_previous_years": 180.0, "event_income": 965.0, "unassigned_receipts": 1540.0, "donations": 203.0}
     got      {"year": 2026, "members_total": 94, "members_by_class": {"adult": 35, "youth": 32, "student": 5, "pensioner": 19, "honorary": 0, "passive": 3}, "joined_in_year": 15, "left_in_year": 5, "fees_billed": 7230.0, "fees_collected": 5125.0, "open_total": 2945.0, "open_previous_years": 180.0, "event_income": 815.0, "unassigned_receipts": 1660.0, "donations": 203.0}
-ACCEPTANCE exact=0 of=3 mean=0.7921
+ACCEPTANCE exact=0 of=3 mean=0.7939
 
 ```
