@@ -34,10 +34,11 @@ def _is_under_12(birth_date: str, event_date: str) -> bool:
 def _calculate_fee(event, reg, member_status, member_birth_date, event_date):
     """Calculate the fee for a registration according to R-71."""
     if reg.member_id:
-        if member_status == "honorary":
-            return round_amount(event.fee_member)
+        # Check under_12 first (R-71: children under 12 pay 0)
         if member_birth_date and _is_under_12(member_birth_date, event_date):
             return 0.0
+        if member_status == "honorary":
+            return round_amount(event.fee_member)
         return round_amount(event.fee_member)
     else:
         if reg.guest_birth_date and _is_under_12(reg.guest_birth_date, event_date):
@@ -163,6 +164,7 @@ def process_events(events, registrations, members, today):
                 guest_name=reg.guest_name,
                 status=status,
                 fee=fee,
+                event_date=event_date,
             )
             all_participants.append(participant)
 
@@ -182,7 +184,7 @@ def process_events(events, registrations, members, today):
                 if status in ("place", "cancelled_late"):
                     income_members += fee
             else:
-                if status == "place":
+                if status in ("place", "cancelled_late"):
                     income_guests += fee
 
         summary = EventSummary(

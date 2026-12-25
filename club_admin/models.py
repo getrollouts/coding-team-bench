@@ -262,6 +262,7 @@ class EventParticipant:
     guest_name: str
     status: str
     fee: float
+    event_date: str
 
 
 @dataclass
