@@ -358,8 +358,8 @@ def main():
 
     open_items = {}  # key: (member_id, year, kind, date, event_id_or_empty)
 
-    def add_item(member_id, item_year, kind, item_date, amount, event_id=''):
-        key = (member_id, item_year, kind, item_date, event_id)
+    def add_item(member_id, item_year, kind, item_date, amount, event_id='', reg_id=''):
+        key = (member_id, item_year, kind, item_date, event_id, reg_id)
         if key in open_items:
             open_items[key]['amount_original'] = round2(open_items[key]['amount_original'] + amount)
             open_items[key]['amount_open'] = round2(open_items[key]['amount_open'] + amount)
@@ -371,7 +371,8 @@ def main():
                 'date': item_date,
                 'amount_original': amount,
                 'amount_open': amount,
-                'event_id': event_id
+                'event_id': event_id,
+                'reg_id': reg_id
             }
 
     fees_rows = []
@@ -541,7 +542,13 @@ def main():
         mid = f['member_id']
         fee = float(f['fee'])
         if fee > 0:
-            add_item(mid, year, 'fee', f"{year}-01-01", fee)
+            member_data = member_by_id.get(mid, {})
+            joined = parse_date(member_data.get('joined', ''))
+            if joined and joined > date(year, 1, 1):
+                item_date = joined.isoformat()
+            else:
+                item_date = f"{year}-01-01"
+            add_item(mid, year, 'fee', item_date, fee)
 
     # ========== Step 10: Events ========== 
     events_map = {}
@@ -631,7 +638,7 @@ def main():
                     reg_status[reg_id] = (status, price)
                     income_members += price
                     if price > 0:
-                        add_item(member_id, year, 'event', event['date'], price, event_id)
+                        add_item(member_id, year, 'event', event['date'], price, event_id, reg_id)
                 elif guest_name:
                     guest_birth = r.get('guest_birth_date', '')
                     price = fee_guest
@@ -783,8 +790,7 @@ def main():
                         iban_members.append(m2)
                 if len(iban_members) == 1 and iban_members[0].get('family_id') in matching_families_for_r41:
                     return (iban_members[0]['family_id'], 'R-41')
-            # Fallback: try to match sender name to a specific family member
-            # Only if exactly one family member matches
+            # Try sender name disambiguation
             if sender:
                 sender_norm = normalize_text(sender)
                 matching_fids = []
@@ -1201,10 +1207,8 @@ def main():
             print(f"DEBUG: Entry {i} missing keys: {list(je.keys())}", file=sys.stderr)
     try:
         journal_entries.sort(key=lambda x: (x['date'], x['table_num'], x['text']))
-        print(f"DEBUG: Sorting succeeded", file=sys.stderr)
         for i, je in enumerate(journal_entries):
             je['entry_id'] = i + 1
-        print(f"DEBUG: Entry IDs assigned", file=sys.stderr)
     except Exception as e:
         print(f"DEBUG: Error sorting journal entries: {e}", file=sys.stderr)
         import traceback
