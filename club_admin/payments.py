@@ -60,11 +60,21 @@ def extract_member_ids(reference: str) -> list[str]:
 
 
 def is_donation(reference: str, sender: str) -> bool:
-    """Check if a payment is a donation (R-39)."""
+    """Check if a payment is a donation (R-39).
+    
+    R-39: A received payment whose normalised reference or normalised sender
+    (R-11) contains the word  or  is a donation.
+    
+    The word must be an exact word match (word boundaries), not a substring.
+    For example, 'Spender' normalizes to 'spende' which is an exact word match.
+    But 'M0001 Spender' normalizes to 'm0001 spender' where 'spende' is NOT a word.
+    """
     normalized_ref = normalize(reference)
     normalized_sender = normalize(sender)
     for keyword in ["spende", "donation"]:
-        if keyword in normalized_ref or keyword in normalized_sender:
+        ref_words = normalized_ref.split() if normalized_ref else []
+        sender_words = normalized_sender.split() if normalized_sender else []
+        if keyword in ref_words or keyword in sender_words:
             return True
     return False
 
@@ -214,6 +224,24 @@ def process_payments(
     unmatched = []
     donations = []
 
+    # Two-pass approach: first identify all returns, then process
+    # Pass 1: Identify returns and their types
+    returns_info = {}  # booking_id -> {"type": "donation"|"payment"|"credit"|"unmatched", "orig_booking_id": ...}
+    for line in unique_lines:
+        if line.is_return or line.amount < 0:
+            if line.reference:
+                ref_words = line.reference.split()
+                for i, word in enumerate(ref_words):
+                    if word == "RETURN" and i + 1 < len(ref_words):
+                        orig_booking_id = ref_words[i + 1]
+                        returns_info[line.booking_id] = {
+                            "type": "return",
+                            "orig_booking_id": orig_booking_id,
+                            "date": line.date,
+                        }
+                        break
+
+    # Pass 2: Process all lines
     for line in unique_lines:
         if line.is_return or line.amount < 0:
             continue

@@ -73,8 +73,8 @@ def send_reminders(
 
         member_items = items_by_member[member_id]
 
-        # Check if member has at least one year-fee item (R-60)
-        has_year_fee_item = any(item.kind == 'fee' for item in member_items)
+        # Check if member has at least one year-fee item for the current year (R-60)
+        has_year_fee_item = any(item.kind == 'fee' and item.year == year for item in member_items)
         if not has_year_fee_item:
             continue
 

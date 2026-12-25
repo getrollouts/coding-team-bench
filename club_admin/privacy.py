@@ -183,7 +183,7 @@ def handle_privacy_requests(
 
             open_items_list = []
             for item in open_items:
-                if item.member_id == member_id:
+                if item.member_id == member_id and item.amount_open > 0:
                     open_items_list.append({
                         "member_id": item.member_id,
                         "year": str(item.year),

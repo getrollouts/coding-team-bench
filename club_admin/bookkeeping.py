@@ -42,64 +42,68 @@ def create_bookkeeping(
     creditor = config.creditor
 
     journal_entries: list[JournalEntry] = []
-    entry_id = 0
 
-    def add_entry(date, debit, credit, amount, text):
-        nonlocal entry_id
-        entry_id += 1
-        journal_entries.append(JournalEntry(
-            entry_id=entry_id,
+    def add_entry(date, step, debit, credit, amount, text):
+        entry = JournalEntry(
+            entry_id=0,
             date=date,
             debit=debit,
             credit=credit,
             amount=round_amount(amount),
             text=text,
-        ))
+        )
+        journal_entries.append((entry, (date, step, text)))
 
     # 1. Opening balance entries
     for ob in opening_balances:
         balance = ob.balance
         account = ob.account
         if balance > 0:
-            add_entry(f"{year}-01-01", account, "9100", balance, "Opening balance")
+            add_entry(f"{year}-01-01", 1, account, "9100", balance, "Opening balance")
         elif balance < 0:
-            add_entry(f"{year}-01-01", "9100", account, abs(balance), "Opening balance")
+            add_entry(f"{year}-01-01", 1, "9100", account, abs(balance), "Opening balance")
 
     # 2. Year fee items -> 1100 / 3000
     for item in open_items:
         if item.kind == "fee" and item.year == year:
             if item.amount_original > 0:
-                add_entry(item.date, "1100", "3000", item.amount_original, f"Fee {item.year} {item.member_id}")
+                add_entry(item.date, 2, "1100", "3000", item.amount_original, f"Fee {item.year} {item.member_id}")
 
     # 3. Reminder or return fee -> 1100 / 3100
     for rem in reminders:
         if rem.fee > 0:
-            add_entry(today[:10], "1100", "3100", rem.fee, f"Reminder fee {rem.member_id}")
+            add_entry(today[:10], 3, "1100", "3100", rem.fee, f"Reminder fee {rem.member_id}")
 
     # 4. Event fee (member) -> 1100 / 3200
-    # Sort participants by reg_id for consistent ordering
-    sorted_participants = sorted(participants, key=lambda p: (p.event_id, p.reg_id))
+    # Sort participants by event_id, then member_id for consistent ordering
+    sorted_participants = sorted(participants, key=lambda p: (p.event_id, p.member_id or ""))
     for p in sorted_participants:
         if p.status in ("place", "cancelled_late") and p.fee > 0 and p.member_id:
-            add_entry(p.event_date, "1100", "3200", p.fee, f"Event {p.event_id} {p.member_id}")
+            add_entry(p.event_date, 4, "1100", "3200", p.fee, f"Event {p.event_id} {p.member_id}")
 
     # 5. Part of a payment that paid items -> 1020 / 1100
     # Combine allocations with same booking_id into single entry, using first allocation date
     # Exclude credit allocations (item_kind == "credit") - those go to step 6
+    # Payments first, then R-47 credit used
     payment_data: dict[str, tuple] = {}  # booking_id -> (date, total)
+    credit_used_data: dict[str, tuple] = {}  # member_id -> (date, total)
     for alloc in allocations:
         if alloc.amount > 0 and alloc.rule != "R-47" and alloc.item_kind != "credit":
             if alloc.booking_id:
                 if alloc.booking_id not in payment_data:
                     payment_data[alloc.booking_id] = (alloc.date, 0)
                 payment_data[alloc.booking_id] = (payment_data[alloc.booking_id][0], payment_data[alloc.booking_id][1] + alloc.amount)
-    for booking_id, (date, total) in sorted(payment_data.items(), key=lambda x: x[0]):
-        add_entry(date, "1020", "1100", total, f"Payment {booking_id}")
-
-    # R-47: Credit used -> 2000 / 1100
-    for alloc in allocations:
         if alloc.amount > 0 and alloc.rule == "R-47":
-            add_entry(alloc.date, "2000", "1100", alloc.amount, f"Credit used {alloc.member_id}")
+            mid = alloc.member_id
+            if mid not in credit_used_data:
+                credit_used_data[mid] = (alloc.date, 0)
+            credit_used_data[mid] = (credit_used_data[mid][0], credit_used_data[mid][1] + alloc.amount)
+    # Sort payments by date, then booking_id
+    for booking_id, (date, total) in sorted(payment_data.items(), key=lambda x: (x[1][0], x[0])):
+        add_entry(date, 5, "1020", "1100", total, f"Payment {booking_id}")
+    # Sort credit used by date, then member_id - this is step 7 per R-51
+    for member_id, (date, total) in sorted(credit_used_data.items(), key=lambda x: (x[1][0], x[0])):
+        add_entry(date, 7, "2000", "1100", total, f"Credit used {member_id}")
 
     # 6. Part of a payment that became credit -> 1020 / 2000
     credit_data: dict[str, tuple] = {}  # booking_id -> (date, total)
@@ -109,50 +113,52 @@ def create_bookkeeping(
                 if alloc.booking_id not in credit_data:
                     credit_data[alloc.booking_id] = (alloc.date, 0)
                 credit_data[alloc.booking_id] = (credit_data[alloc.booking_id][0], credit_data[alloc.booking_id][1] + alloc.amount)
-    for booking_id, (date, total) in sorted(credit_data.items(), key=lambda x: x[0]):
-        add_entry(date, "1020", "2000", total, f"Credit {booking_id}")
+    for booking_id, (date, total) in sorted(credit_data.items(), key=lambda x: (x[1][0], x[0])):
+        add_entry(date, 6, "1020", "2000", total, f"Credit {booking_id}")
 
     # 7. Unmatched receipt -> 1020 / 2100
     for line in unmatched_lines:
         if line.amount > 0:
-            add_entry(line.date, "1020", "2100", line.amount, f"Unassigned {line.booking_id}")
+            add_entry(line.date, 7, "1020", "2100", line.amount, f"Unassigned {line.booking_id}")
 
     # 8. Donations -> 1020 / 3300
     for d in donations:
         if d.amount > 0:
-            add_entry(d.date, "1020", "3300", d.amount, f"Donation {d.booking_id}")
+            add_entry(d.date, 8, "1020", "3300", d.amount, f"Donation {d.booking_id}")
 
     # 9. Returns: reverse of entries 5, 6 or 8
     for ret in returns:
         if ret.is_return and ret.amount < 0:
             orig_amount = abs(ret.amount)
-            add_entry(ret.date, "1100", "1020", orig_amount, f"Return {ret.booking_id}")
+            add_entry(ret.date, 9, "1100", "1020", orig_amount, f"Return {ret.booking_id}")
 
     # 10. Expense -> expense account / 1000 or 1020
     for exp in expenses:
         paid_from = exp.paid_from
         credit_account = "1000" if paid_from == "cash" else "1020"
-        add_entry(exp.date, exp.account, credit_account, exp.amount, f"Receipt {exp.receipt_id} {exp.text}")
+        add_entry(exp.date, 10, exp.account, credit_account, exp.amount, f"Receipt {exp.receipt_id} {exp.text}")
 
     # 11. Guest event fee (paid in cash) -> 1000 / 3200
-    for p in sorted_participants:
-        if p.status in ("place", "cancelled_late") and p.fee > 0 and not p.member_id:
-            add_entry(p.event_date, "1000", "3200", p.fee, f"Event {p.event_id} guest {p.reg_id}")
+    # Sort by event_id, then reg_id for consistent ordering
+    guest_participants = [p for p in participants if p.status in ("place", "cancelled_late") and p.fee > 0 and not p.member_id]
+    guest_participants.sort(key=lambda p: (p.event_id, p.reg_id or ""))
+    for p in guest_participants:
+        add_entry(p.event_date, 11, "1000", "3200", p.fee, f"Event {p.event_id} guest {p.reg_id}")
 
-    # Sort journal entries by date, then by entry_id (which preserves insertion order within same date)
-    journal_entries.sort(key=lambda e: (e.date or "9999", e.entry_id))
+    # Sort journal entries by date, then by step number, then by text
+    journal_entries.sort(key=lambda x: (x[1][0], x[1][1], x[1][2]))
 
     # Re-number entry_id after sorting
-    for i, e in enumerate(journal_entries, 1):
-        e.entry_id = i
+    for i, (entry, _) in enumerate(journal_entries, 1):
+        entry.entry_id = i
 
     # Build trial balance
     account_debit: dict[str, float] = defaultdict(float)
     account_credit: dict[str, float] = defaultdict(float)
 
-    for e in journal_entries:
-        account_debit[e.debit] += e.amount
-        account_credit[e.credit] += e.amount
+    for entry, _ in journal_entries:
+        account_debit[entry.debit] += entry.amount
+        account_credit[entry.credit] += entry.amount
 
     trial_balance: list[TrialBalance] = []
     for account in sorted(set(list(account_debit.keys()) + list(account_credit.keys()))):
@@ -198,4 +204,6 @@ def create_bookkeeping(
         "balances": balances,
     }
 
-    return journal_entries, trial_balance, closing
+    # Extract just the JournalEntry objects for return
+    entries_only = [entry for entry, _ in journal_entries]
+    return entries_only, trial_balance, closing

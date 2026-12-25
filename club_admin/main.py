@@ -179,24 +179,42 @@ def write_open_items(path: str, items: list[OpenItem]) -> None:
             fmt_amount(item.amount_open),
         ])
     df = pd.DataFrame(data, columns=columns)
+    # Sort by member_id, year, kind (R-30 order), date
+    kind_order = {"fee": 0, "event": 1, "return_fee": 2, "reminder_fee": 3}
+    df["_kind_sort"] = df["kind"].map(kind_order).fillna(99).astype(int)
+    df = df.sort_values(["member_id", "year", "_kind_sort", "date"]).reset_index(drop=True)
+    df = df.drop(columns=["_kind_sort"])
     write_csv_file(path, df)
 
 
 def write_allocations(path: str, allocs: list[Allocation]) -> None:
     """Write allocations.csv."""
     columns = ["booking_id", "date", "member_id", "rule", "item_year", "item_kind", "amount"]
-    data = []
+    # Combine allocations with same key (booking_id, date, member_id, rule, item_year, item_kind)
+    combined = {}
     for a in allocs:
+        key = (a.booking_id, a.date, a.member_id, a.rule, a.item_year, a.item_kind)
+        if key in combined:
+            combined[key] += a.amount
+        else:
+            combined[key] = a.amount
+    # Sort by date, booking_id, member_id, item_year, item_kind (R-30 order, credit last), rule
+    kind_order = {"fee": 0, "event": 1, "return_fee": 2, "reminder_fee": 3, "credit": 99}
+    data = []
+    for (booking_id, date, member_id, rule, item_year, item_kind), amount in combined.items():
         data.append([
-            a.booking_id,
-            fmt_date(a.date),
-            a.member_id,
-            a.rule,
-            str(int(a.item_year)),
-            a.item_kind,
-            fmt_amount(a.amount),
+            booking_id,
+            fmt_date(date),
+            member_id,
+            rule,
+            str(int(item_year)),
+            item_kind,
+            fmt_amount(amount),
         ])
     df = pd.DataFrame(data, columns=columns)
+    df["_kind_sort"] = df["item_kind"].map(kind_order).fillna(99).astype(int)
+    df = df.sort_values(["date", "booking_id", "member_id", "item_year", "_kind_sort", "rule"]).reset_index(drop=True)
+    df = df.drop(columns=["_kind_sort"])
     write_csv_file(path, df)
 
 
@@ -206,7 +224,9 @@ def write_credits(path: str, credits: list[Credit]) -> None:
     data = []
     for c in credits:
         data.append([c.member_id, fmt_amount(c.amount)])
+    # Sort by member_id
     df = pd.DataFrame(data, columns=columns)
+    df = df.sort_values("member_id").reset_index(drop=True)
     write_csv_file(path, df)
 
 
@@ -796,8 +816,15 @@ def generate_letter_text(member_id: str, reminder: Reminder, members: list[Membe
         for item in member_items:
             lines.append(f"  {item.year} {item.kind} {fmt_amount(item.amount_open)}")
 
+    # Only add the reminder_fee line if fee > 0 and it's not already in the open items
     if reminder.fee > 0:
-        lines.append(f"  {reminder.year} reminder_fee {fmt_amount(reminder.fee)}")
+        has_reminder_fee_item = any(
+            item.kind == 'reminder_fee' and item.year == reminder.year
+            for item in (open_items or [])
+            if item.member_id == member_id
+        )
+        if not has_reminder_fee_item:
+            lines.append(f"  {reminder.year} reminder_fee {fmt_amount(reminder.fee)}")
 
     total = reminder.open_amount + reminder.fee
     lines.append("")
