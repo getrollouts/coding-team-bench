@@ -682,7 +682,7 @@ def main():
         family_words = ['familie', 'family', 'fam']
         for word in family_words:
             if word in ref_norm:
-                pattern = re.compile(r'\b' + re.escape(word) + r'\s+(\w+)', re.IGNORECASE)
+                pattern = re.compile(re.escape(word) + r'\s+(\w+)', re.IGNORECASE)
                 m = pattern.search(reference)
                 if m:
                     last_name_norm = normalize_text(m.group(1))
@@ -694,11 +694,10 @@ def main():
                             if ln2_norm == last_name_norm:
                                 matching_families.add(fid2)
                     if len(matching_families) == 1:
-                        fid = list(matching_families)[0]
-                        return (fid, 'R-41')
+                        return (list(matching_families)[0], 'R-41')
                     elif len(matching_families) > 1 and sender:
                         sender_norm = normalize_text(sender)
-                        for fid in matching_families:
+                        for fid in sorted(matching_families):
                             for m2 in members_list:
                                 if m2.get('family_id') == fid:
                                     fname = normalize_text(m2.get('first_name', ''))
@@ -711,7 +710,7 @@ def main():
             sender_norm = normalize_text(sender)
             for word in family_words:
                 if word in sender_norm:
-                    pattern = re.compile(r'\b' + re.escape(word) + r'\s+(\w+)', re.IGNORECASE)
+                    pattern = re.compile(re.escape(word) + r'\s+(\w+)', re.IGNORECASE)
                     m = pattern.search(sender)
                     if m:
                         last_name_norm = normalize_text(m.group(1))
@@ -723,8 +722,15 @@ def main():
                                 if ln2_norm == last_name_norm:
                                     matching_families.add(fid2)
                         if len(matching_families) == 1:
-                            fid = list(matching_families)[0]
-                            return (fid, 'R-41')
+                            return (list(matching_families)[0], 'R-41')
+                        elif len(matching_families) > 1 and sender:
+                            for fid in sorted(matching_families):
+                                for m2 in members_list:
+                                    if m2.get('family_id') == fid:
+                                        fname = normalize_text(m2.get('first_name', ''))
+                                        lname = normalize_text(m2.get('last_name', ''))
+                                        if fname and lname and (sender_norm == f"{fname} {lname}".strip()):
+                                            return (fid, 'R-41')
 
         # R-42: IBAN
         if sender_iban:
@@ -773,6 +779,7 @@ def main():
     allocations_out = []
     unmatched_out = []
     returned_bookings = {}
+    donations_out = []
 
     def apply_payment(mid, amount, bid, rule, date_str, oi_list):
         remaining = amount
@@ -884,6 +891,26 @@ def main():
             continue
 
         date_str = bl['date'].isoformat() if isinstance(bl['date'], date) else str(bl['date'])
+
+        # R-39: Check for donations before matching
+        ref_norm_don = normalize_text(bl.get('reference', ''))
+        sender_norm_don = normalize_text(bl.get('sender', ''))
+        is_donation = False
+        if amount > 0:
+            if 'spende' in ref_norm_don or 'donation' in ref_norm_don:
+                is_donation = True
+            if 'spende' in sender_norm_don or 'donation' in sender_norm_don:
+                is_donation = True
+
+        if is_donation:
+            donations_out.append({
+                'booking_id': bid,
+                'date': date_str,
+                'amount': fmt(amount),
+                'sender': bl.get('sender', ''),
+            })
+            continue
+
         result = match_reference(bl.get('reference', ''), bl.get('sender', ''), bl.get('sender_iban', ''), members_current, family_id_to_members)
         matched, rule = result
 
@@ -1529,6 +1556,9 @@ def main():
     }
     write_json_file(os.path.join(output_dir, 'closing.json'), closing_data)
 
+    write_csv_file(os.path.join(output_dir, 'donations.csv'), donations_out,
+                   ['booking_id', 'date', 'amount', 'sender'])
+
     write_csv_file(os.path.join(output_dir, 'collections.csv'), collections_list,
                    ['mandate_id', 'member_id', 'sequence', 'amount'])
 
@@ -1581,6 +1611,10 @@ def main():
         if acct == '2100':
             unassigned_receipts = totals['credit'] - totals['debit']
 
+    donations_total = 0.0
+    for d in donations_out:
+        donations_total += float(d['amount'])
+
     report_data = {
         'year': year,
         'members_total': members_total,
@@ -1593,6 +1627,7 @@ def main():
         'open_previous_years': round2(open_previous_years),
         'event_income': round2(event_income),
         'unassigned_receipts': round2(unassigned_receipts),
+        'donations': round2(donations_total),
     }
     write_json_file(os.path.join(output_dir, 'report.json'), report_data)
 
