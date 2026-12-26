@@ -122,7 +122,7 @@ def create_open_items(data: dict) -> list[OpenItem]:
             kind=item['kind'],
             date=item['date'],
             amount_original=item['amount'],
-            amount_open=item['amount'],  # Initially amount_open = amount_original
+            amount_open=item['amount'],
         )
         items.append(oi)
     
@@ -137,7 +137,7 @@ def create_open_items(data: dict) -> list[OpenItem]:
             item.year,
             kind_order.get(item.kind, 99),
             item.date,
-            '',  # event_id - not present in basic items
+            '',
         )
     
     items.sort(key=sort_key)
@@ -156,10 +156,12 @@ def write_open_items(data: dict) -> None:
     out_path = os.path.join(output_dir, 'open_items.csv')
     
     with open(out_path, 'w', encoding='utf-8', newline='') as f:
-        writer = csv.writer(f, lineterminator='\n')
+        writer = csv.writer(f, lineterminator=chr(10))
         writer.writerow(['member_id', 'year', 'kind', 'date',
                          'amount_original', 'amount_open'])
         for item in items:
+            if item.amount_open <= 0:
+                continue
             writer.writerow([
                 item.member_id,
                 item.year,

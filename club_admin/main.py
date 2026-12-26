@@ -240,11 +240,9 @@ def main(input_dir: str, output_dir: str) -> None:
     oi_mod = _try_import_module('open_items')
     if oi_mod:
         data['open_items'] = _run_step('open_items.create_open_items', oi_mod.create_open_items, data)
-        _run_step('open_items.write_open_items', oi_mod.write_open_items, data)
     else:
+        data['open_items'] = []
         print(f"[WARNING] club_admin.open_items not found", file=sys.stderr)
-        _write_empty_csv(output_dir, 'open_items.csv',
-                        ['member_id', 'year', 'kind', 'date', 'amount_original', 'amount_open'])
 
     # Step 4: Parse bank lines (T05)
     bank_mod = _try_import_module('bank')
@@ -331,6 +329,10 @@ def main(input_dir: str, output_dir: str) -> None:
                         ['event_id', 'reg_id', 'member_id', 'guest_name', 'status', 'fee'])
         _write_empty_csv(output_dir, 'events_summary.csv',
                         ['event_id', 'name', 'date', 'capacity', 'places_taken', 'waitlist', 'income_members', 'income_guests'])
+
+    # Step 10.5: Write open items (T04) - after all modifications
+    if oi_mod:
+        _run_step('open_items.write_open_items', oi_mod.write_open_items, data)
 
     # Step 11: Report (T12)
     rep_mod = _try_import_module('report')

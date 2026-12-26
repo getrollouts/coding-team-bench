@@ -510,6 +510,8 @@ def _allocate_payment(line, member, allocations, open_items_by_member, rule):
             "amount": pay_amount,
         })
 
+        # Update amount_open in-place
+        item.amount_open = round(item.amount_open - pay_amount, 2)
         remaining -= pay_amount
 
     # If there's remaining amount, it becomes a credit
@@ -554,6 +556,8 @@ def _allocate_r45(line, members, allocations, open_items_by_member):
                 "amount": pay_amount,
             })
 
+            # Update amount_open in-place
+            item.amount_open = round(item.amount_open - pay_amount, 2)
             remaining -= pay_amount
 
     # Any rest goes to the last member as credit
