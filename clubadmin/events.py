@@ -295,7 +295,19 @@ def process_events(members: List[Dict[str, str]], events: List[Dict[str, str]],
                     if price > 0:
                         charged_price = price
                         income_guests += price
-                    # Guests pay in cash - no open item, but journal entry (handled by bookkeeping)
+                        # Create event fee item for guest (for journal entry only, not added to open_items)
+                        guest_num = len([p for p in participants if p.get('guest_name')])
+                        guest_id = f"G{guest_num + 1:04d}"
+                        event_fee_items.append({
+                            'member_id': guest_id,
+                            'year': int(year),
+                            'kind': 'event',
+                            'date': event_date,
+                            'amount_original': price,
+                            'amount_open': price,
+                            'event_id': eid,
+                            '_is_guest': True,
+                        })
             
             participants.append({
                 'event_id': eid,

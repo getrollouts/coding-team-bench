@@ -19,6 +19,7 @@ other outputs are still written.
 """
 
 import sys
+import copy
 import os
 import json
 import csv
@@ -176,7 +177,17 @@ def run_batch(input_dir: str, output_dir: str) -> None:
                    "waitlist", "income_members", "income_guests"])
         # Merge event_fee_items into open_items
         if event_fee_items and open_items:
-            open_items = open_items_mod.add_event_items(open_items, event_fee_items)
+            # Separate guest event_fee_items (not added to open_items)
+            member_event_fee_items = [e for e in event_fee_items if not e.get('_is_guest', False)]
+            guest_event_fee_items = [e for e in event_fee_items if e.get('_is_guest', False)]
+            open_items = open_items_mod.add_event_items(open_items, member_event_fee_items)
+            # Pass guest_event_fee_items to bookkeeping for journal entries
+            if not 'guest_event_fee_items' in dir():
+                guest_event_fee_items_for_bookkeeping = guest_event_fee_items
+            else:
+                guest_event_fee_items_for_bookkeeping = guest_event_fee_items
+        else:
+            guest_event_fee_items_for_bookkeeping = []
             owed = open_items_mod.compute_owed(open_items)
             open_items_formatted = open_items_mod.format_open_items_for_output(open_items)
             owed_formatted = open_items_mod.format_owed_for_output(owed)
@@ -200,6 +211,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         print("Step 6: Processing bank lines...", file=sys.stderr)
         payments_mod = load_module("clubadmin.payments")
         all_bank_lines = raw_bank_csv + raw_camt
+        original_open_items = copy.deepcopy(open_items)
         allocations, credits, unmatched, open_items = payments_mod.allocate_payments(
             all_bank_lines, open_items, raw_credits_prev, config, members, raw_members
         )
@@ -225,6 +237,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         allocations = []
         credits = []
         unmatched = []
+        original_open_items = []
         write_csv(output_dir, "allocations.csv", [],
                   ["booking_id", "date", "member_id", "rule", "item_year", "item_kind", "amount"])
         write_csv(output_dir, "credits.csv", [],
@@ -250,6 +263,15 @@ def run_batch(input_dir: str, output_dir: str) -> None:
                   ["member_id", "year", "level", "open_amount", "fee"])
         if letters:
             write_directory(output_dir, "letters", letters)
+        if reminder_items:
+            open_items = open_items_mod.add_reminder_items(open_items, reminder_items)
+        open_items_formatted = open_items_mod.format_open_items_for_output(open_items)
+        owed = open_items_mod.compute_owed(open_items)
+        owed_formatted = open_items_mod.format_owed_for_output(owed)
+        write_csv(output_dir, "open_items.csv", open_items_formatted,
+                  ["member_id", "year", "kind", "date", "amount_original", "amount_open"])
+        write_csv(output_dir, "owed.csv", owed_formatted,
+                  ["member_id", "amount"])
         print("Step 7: OK", file=sys.stderr)
     except Exception as e:
         print(f"Step 7 FAILED: {e}", file=sys.stderr)
@@ -284,8 +306,8 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         book_mod = load_module("clubadmin.bookkeeping")
         journal_entries, trial_balance, closing_data = book_mod.create_journal_entries(
             members, open_items, allocations, credits, raw_expenses,
-            raw_opening_balances, config, event_fee_items or [],
-            reminder_items or [], []
+            raw_opening_balances, config, event_fee_items or [], original_open_items or [],
+            reminder_items or [], [], unmatched or [], guest_event_fee_items_for_bookkeeping or []
         )
         write_csv(output_dir, "journal.csv", journal_entries,
                   ["entry_id", "date", "debit", "credit", "amount", "text"])
