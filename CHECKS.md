@@ -1,326 +1,172 @@
-# Check (after 5 merges)
+# Check (after 10 merges)
 
-Acceptance: 0 of 3 data sets exact, mean 0.3788
+Acceptance: 0 of 3 data sets exact, mean 0.6364
 
 ```
-SET ds44: NOT OK (0.364) wrong outputs: allocations.csv, unmatched.csv, credits.csv, owed.csv, open_items.csv, reminders.csv, letters, journal.csv, trial_balance.csv, closing.json, pain008.xml, collections.csv, report.json, privacy
-  allocations.csv: 0 of 108 expected rows found, 0 unexpected rows
-    missing:    ,2026-01-01,M0477,R-47,2026,fee,80.00
-    missing:    ,2026-01-01,M0477,R-47,2026,event,35.00
-    missing:    ,2026-01-01,M7099,R-47,2026,fee,30.00
-    missing:    B1032,2026-01-02,M5168,R-40,2026,fee,50.00
-    missing:    B1027,2026-01-06,M4555,R-40,2026,fee,80.00
-    missing:    B1063,2026-01-10,M9667,R-40,2026,fee,80.00
-    missing:    B1060,2026-01-11,M8900,R-42,2025,fee,10.00
-    missing:    B1060,2026-01-11,M8900,R-42,2026,fee,120.00
-  unmatched.csv: 0 of 11 expected rows found, 0 unexpected rows
-    missing:    B1028,2026-01-23,160.00,Stefan Keller,Kelller Stefan Jahresbeitrag,no_match
-    missing:    B1033,2026-01-25,80.00,A. Muster,Beitrag,no_match
-    missing:    B1031,2026-03-25,70.00,A. Muster,Beitrag,no_match
-    missing:    B1057,2026-05-05,80.00,Nina Bühler,Beitrag Nina Buuhler,no_match
-    missing:    B1068,2026-05-05,15.00,Spende,Danke,no_match
-    missing:    B1069,2026-05-05,15.00,Spende,Danke,no_match
-    missing:    B1026,2026-05-10,40.00,Nina Roth,Mitgliedschaft Nina Roth,no_match
-    missing:    B1030,2026-05-19,120.00,Online Payment,Jahresbeitrag,no_match
-  credits.csv: 0 of 8 expected rows found, 0 unexpected rows
-    missing:    M0477,165.00
-    missing:    M0574,20.00
-    missing:    M0787,120.00
-    missing:    M0807,20.00
-    missing:    M1828,10.00
-    missing:    M4424,20.00
-    missing:    M7921,10.00
-    missing:    M8417,20.00
-  owed.csv: 0 of 32 expected rows found, 0 unexpected rows
-    missing:    M0145,20.00
-    missing:    M0240,20.00
-    missing:    M1206,80.00
-    missing:    M1765,70.00
-    missing:    M2606,20.00
-    missing:    M3157,45.00
-    missing:    M3262,10.00
-    missing:    M3822,35.00
-  open_items.csv: 0 of 46 expected rows found, 0 unexpected rows
-    missing:    M0145,2026,fee,2026-01-01,60.00,20.00
-    missing:    M0240,2026,fee,2026-01-01,80.00,20.00
-    missing:    M1206,2026,fee,2026-01-01,80.00,80.00
-    missing:    M1765,2026,fee,2026-01-01,50.00,50.00
-    missing:    M1765,2026,event,2026-05-04,20.00,20.00
-    missing:    M2606,2026,event,2026-10-06,20.00,20.00
-    missing:    M3157,2026,fee,2026-01-01,60.00,25.00
-    missing:    M3157,2026,event,2026-05-04,20.00,20.00
-  reminders.csv: 0 of 18 expected rows found, 0 unexpected rows
-    missing:    M0145,2026,1,20.00,0.00
-    missing:    M0240,2026,1,20.00,0.00
-    missing:    M1206,2026,1,80.00,0.00
-    missing:    M1765,2026,1,70.00,0.00
-    missing:    M3157,2026,1,45.00,0.00
-    missing:    M3262,2026,1,10.00,0.00
-    missing:    M3822,2026,1,35.00,0.00
-    missing:    M4233,2026,1,160.00,0.00
-  letters/M0145.txt: missing
-  letters/M0240.txt: missing
-  letters/M1206.txt: missing
-  letters/M1765.txt: missing
-  letters/M3157.txt: missing
-  letters/M3262.txt: missing
-  letters/M3822.txt: missing
-  letters/M4233.txt: missing
-  letters/M4488.txt: missing
-  letters/M4578.txt: missing
-  letters/M4745.txt: missing
-  letters/M4812.txt: missing
-  letters/M5344.txt: missing
-  letters/M6219.txt: missing
-  letters/M7132.txt: missing
-  letters/M8581.txt: missing
-  letters/M9318.txt: missing
-  letters/M9504.txt: missing
-  journal.csv: 0 of 225 expected rows found, 0 unexpected rows
-    missing:    1,2026-01-01,1000,9100,4819.00,Opening balance
-    missing:    2,2026-01-01,1020,9100,13136.00,Opening balance
-    missing:    3,2026-01-01,1100,9100,420.00,Opening balance
-    missing:    4,2026-01-01,9100,2000,230.00,Opening balance
-    missing:    5,2026-01-01,1100,3000,120.00,Fee 2026 M0089
-    missing:    6,2026-01-01,1100,3000,80.00,Fee 2026 M0111
-    missing:    7,2026-01-01,1100,3000,60.00,Fee 2026 M0145
-    missing:    8,2026-01-01,1100,3000,120.00,Fee 2026 M0153
+SET ds144: NOT OK (0.636) wrong outputs: letters, journal.csv, trial_balance.csv, closing.json, pain008.xml, collections.csv, report.json, privacy
+  letters/M0637.txt: missing
+  letters/M0988.txt: missing
+  letters/M2026.txt: missing
+  letters/M2864.txt: missing
+  letters/M3843.txt: missing
+  letters/M3894.txt: missing
+  letters/M6501.txt: missing
+  letters/M6534.txt: missing
+  letters/M6734.txt: missing
+  letters/M7118.txt: missing
+  letters/M7224.txt: missing
+  letters/M7263.txt: missing
+  letters/M7600.txt: missing
+  letters/M7629.txt: missing
+  letters/M7822.txt: missing
+  letters/M8144.txt: missing
+  letters/M8150.txt: missing
+  letters/M8365.txt: missing
+  letters/M8665.txt: missing
+  letters/M9561.txt: missing
+  letters/M9785.txt: missing
+  letters: unexpected files ['M0637', 'M0988', 'M2026', 'M2864', 'M3843', 'M3894', 'M6501', 'M6534']
+  journal.csv: 0 of 200 expected rows found, 0 unexpected rows
+    missing:    1,2026-01-01,1000,9100,3719.00,Opening balance
+    missing:    2,2026-01-01,1020,9100,12864.00,Opening balance
+    missing:    3,2026-01-01,1100,9100,590.00,Opening balance
+    missing:    4,2026-01-01,9100,2000,10.00,Opening balance
+    missing:    5,2026-01-01,1100,3000,80.00,Fee 2026 M0038
+    missing:    6,2026-01-01,1100,3000,30.00,Fee 2026 M0216
+    missing:    7,2026-01-01,1100,3000,60.00,Fee 2026 M0579
+    missing:    8,2026-01-01,1100,3000,40.00,Fee 2026 M0637
   trial_balance.csv: 0 of 13 expected rows found, 0 unexpected rows
-    missing:    1000,5019.00,856.48,4162.52
-    missing:    1020,21166.00,5154.92,16011.08
-    missing:    1100,9150.00,7035.00,2115.00
-    missing:    2000,145.00,530.00,-385.00
-    missing:    2100,0.00,840.00,-840.00
-    missing:    3000,0.00,7920.00,-7920.00
+    missing:    1000,4109.00,1169.75,2939.25
+    missing:    1020,19400.00,4356.40,15043.60
+    missing:    1100,7735.00,5335.00,2400.00
+    missing:    2000,5.00,100.00,-95.00
+    missing:    2100,0.00,1116.00,-1116.00
+    missing:    3000,0.00,6650.00,-6650.00
     missing:    3100,0.00,40.00,-40.00
-    missing:    3200,0.00,970.00,-970.00
-  closing.json: expected {"year": 2026, "income": 8930.0, "expenses": 6011.4, "result": 2918.6, "balances": {"1000": 4162.52, "1020": 16011.08, "1100": 2115.0, "2000": -385.0, "2100": -840.0}}
+    missing:    3200,0.00,845.00,-845.00
+  closing.json: expected {"year": 2026, "income": 7535.0, "expenses": 5526.15, "result": 2008.85, "balances": {"1000": 2939.25, "1020": 15043.6, "1100": 2400.0, "2000": -95.0, "2100": -1116.0}}
     got      {}
   pain008.xml: not valid XML (no element found: line 1, column 0)
-  collections.csv: 0 of 4 expected rows found, 0 unexpected rows
-    missing:    MD0005,M4458,RCUR,40.00
-    missing:    MD0006,M4616,FRST,100.00
-    missing:    MD0004,M5871,RCUR,60.00
-    missing:    MD0001,M9110,FRST,140.00
-  report.json: expected {"year": 2026, "members_total": 94, "members_by_class": {"adult": 36, "youth": 26, "student": 10, "pensioner": 22, "honorary": 0}, "joined_in_year": 13, "left_in_year": 3, "fees_billed": 7920.0, "fees_collected": 6415.0, "open_total": 2115.0, "open_previous_years": 180.0, "event_income": 970.0, "unassigned_receipts": 840.0}
+  collections.csv: 0 of 5 expected rows found, 0 unexpected rows
+    missing:    MD0006,M1115,RCUR,120.00
+    missing:    MD0010,M3893,RCUR,40.00
+    missing:    MD0005,M9006,RCUR,80.00
+    missing:    MD0003,M9045,FRST,80.00
+    missing:    MD0002,M9849,RCUR,40.00
+  report.json: expected {"year": 2026, "members_total": 91, "members_by_class": {"adult": 27, "youth": 26, "student": 7, "pensioner": 16, "honorary": 1, "passive": 14}, "joined_in_year": 16, "left_in_year": 5, "fees_billed": 6650.0, "fees_collected": 4810.0, "open_total": 2400.0, "open_previous_years": 160.0, "event_income": 845.0, "unassigned_receipts": 1116.0}
     got      {}
-  privacy/M4745.json: missing
-  privacy/M5668.json: missing
-  privacy/M6219.json: missing
-  privacy/M8880.json: missing
-  privacy: unexpected files ['M4745', 'M5668', 'M6219', 'M8880']
-SET ds55: NOT OK (0.409) wrong outputs: allocations.csv, unmatched.csv, credits.csv, owed.csv, open_items.csv, reminders.csv, letters, journal.csv, trial_balance.csv, closing.json, pain008.xml, collections.csv, report.json
-  allocations.csv: 0 of 103 expected rows found, 0 unexpected rows
-    missing:    ,2026-01-01,M9162,R-47,2026,event,20.00
-    missing:    B1028,2026-01-09,M4960,R-40,2025,fee,120.00
-    missing:    B1028,2026-01-09,M4960,R-40,2026,fee,120.00
-    missing:    B1032,2026-01-09,M5214,R-41,2026,fee,60.00
-    missing:    B1032,2026-01-09,M5292,R-41,2026,fee,60.00
-    missing:    B1039,2026-01-23,M6648,R-40,2026,fee,60.00
-    missing:    B1018,2026-02-04,M3363,R-41,2026,fee,80.00
-    missing:    B1018,2026-02-04,M3431,R-41,2026,fee,120.00
-  unmatched.csv: 0 of 8 expected rows found, 0 unexpected rows
-    missing:    B1045,2026-02-21,80.00,Unbekannt,Beitrag,no_match
-    missing:    B1057,2026-05-05,100.00,Spende,Danke,no_match
-    missing:    B1058,2026-05-05,100.00,Spende,Danke,no_match
-    missing:    B1008,2026-06-07,120.00,Unbekannt,Beitrag,no_match
-    missing:    B1003,2026-07-07,80.00,Simon Bühler,Beitrag Simon Bühler,no_match
-    missing:    B1024,2026-08-16,30.00,Unbekannt,Beitrag,no_match
-    missing:    B1014,2026-09-15,60.00,A. Muster,Beitrag,no_match
-    missing:    B1025,2026-09-15,30.00,Unbekannt,Beitrag,no_match
-  credits.csv: 0 of 8 expected rows found, 0 unexpected rows
-    missing:    M0137,130.00
-    missing:    M0239,200.00
-    missing:    M0673,30.00
-    missing:    M3328,50.00
-    missing:    M6859,95.00
-    missing:    M7668,80.00
-    missing:    M9162,10.00
-    missing:    M9345,50.00
-  owed.csv: 0 of 26 expected rows found, 0 unexpected rows
-    missing:    M0064,120.00
-    missing:    M0665,105.00
-    missing:    M1375,120.00
-    missing:    M1451,120.00
-    missing:    M2656,80.00
-    missing:    M2689,80.00
-    missing:    M2858,60.00
-    missing:    M3197,20.00
-  open_items.csv: 0 of 33 expected rows found, 0 unexpected rows
-    missing:    M0064,2026,fee,2026-01-01,120.00,120.00
-    missing:    M0665,2026,fee,2026-01-01,80.00,80.00
-    missing:    M0665,2026,event,2026-02-25,25.00,25.00
-    missing:    M1375,2026,fee,2026-01-01,120.00,120.00
-    missing:    M1451,2026,fee,2026-01-01,120.00,120.00
-    missing:    M2656,2026,fee,2026-01-01,80.00,80.00
-    missing:    M2689,2026,fee,2026-04-09,80.00,80.00
-    missing:    M2858,2026,fee,2026-01-01,60.00,60.00
-  reminders.csv: 0 of 17 expected rows found, 0 unexpected rows
-    missing:    M0064,2026,1,120.00,0.00
-    missing:    M0665,2026,1,105.00,0.00
-    missing:    M1375,2026,1,120.00,0.00
-    missing:    M1451,2026,1,120.00,0.00
-    missing:    M2656,2026,1,80.00,0.00
-    missing:    M2858,2026,1,60.00,0.00
-    missing:    M3197,2026,1,20.00,0.00
-    missing:    M4167,2026,3,20.00,20.00
-  letters/M0064.txt: missing
-  letters/M0665.txt: missing
-  letters/M1375.txt: missing
-  letters/M1451.txt: missing
-  letters/M2656.txt: missing
-  letters/M2858.txt: missing
-  letters/M3197.txt: missing
-  letters/M4167.txt: missing
-  letters/M4422.txt: missing
-  letters/M4608.txt: missing
-  letters/M5322.txt: missing
-  letters/M6356.txt: missing
-  letters/M7538.txt: missing
-  letters/M8405.txt: missing
-  letters/M9078.txt: missing
-  letters/M9670.txt: missing
-  letters/M9875.txt: missing
-  journal.csv: 0 of 198 expected rows found, 0 unexpected rows
-    missing:    1,2026-01-01,1000,9100,4395.00,Opening balance
-    missing:    2,2026-01-01,1020,9100,6318.00,Opening balance
-    missing:    3,2026-01-01,1100,9100,440.00,Opening balance
+  privacy/M2026.json: missing
+  privacy: unexpected files ['M2026']
+SET ds155: NOT OK (0.636) wrong outputs: letters, journal.csv, trial_balance.csv, closing.json, pain008.xml, collections.csv, report.json, privacy
+  letters/M0363.txt: missing
+  letters/M0841.txt: missing
+  letters/M1054.txt: missing
+  letters/M1070.txt: missing
+  letters/M1161.txt: missing
+  letters/M1321.txt: missing
+  letters/M1845.txt: missing
+  letters/M3402.txt: missing
+  letters/M3564.txt: missing
+  letters/M3823.txt: missing
+  letters/M4467.txt: missing
+  letters/M4508.txt: missing
+  letters/M6477.txt: missing
+  letters/M6799.txt: missing
+  letters/M7018.txt: missing
+  letters/M7434.txt: missing
+  letters/M7984.txt: missing
+  letters/M8141.txt: missing
+  letters/M8302.txt: missing
+  letters/M9673.txt: missing
+  letters: unexpected files ['M0363', 'M0841', 'M1054', 'M1070', 'M1161', 'M1321', 'M1845', 'M3402']
+  journal.csv: 0 of 223 expected rows found, 0 unexpected rows
+    missing:    1,2026-01-01,1000,9100,5343.00,Opening balance
+    missing:    2,2026-01-01,1020,9100,10835.00,Opening balance
+    missing:    3,2026-01-01,1100,9100,410.00,Opening balance
     missing:    4,2026-01-01,9100,2000,230.00,Opening balance
-    missing:    5,2026-01-01,1100,3000,120.00,Fee 2026 M0064
-    missing:    6,2026-01-01,1100,3000,120.00,Fee 2026 M0137
-    missing:    7,2026-01-01,1100,3000,80.00,Fee 2026 M0665
-    missing:    8,2026-01-01,1100,3000,120.00,Fee 2026 M0860
+    missing:    5,2026-01-01,1100,3000,120.00,Fee 2026 M0041
+    missing:    6,2026-01-01,1100,3000,120.00,Fee 2026 M0079
+    missing:    7,2026-01-01,1100,3000,20.00,Fee 2026 M0363
+    missing:    8,2026-01-01,1100,3000,120.00,Fee 2026 M0387
   trial_balance.csv: 0 of 13 expected rows found, 0 unexpected rows
-    missing:    1000,4585.00,2045.67,2539.33
-    missing:    1020,13868.00,3851.30,10016.70
-    missing:    1100,8390.00,6535.00,1855.00
-    missing:    2000,20.00,665.00,-645.00
-    missing:    2100,0.00,600.00,-600.00
-    missing:    3000,0.00,7470.00,-7470.00
-    missing:    3100,0.00,20.00,-20.00
-    missing:    3200,0.00,650.00,-650.00
-  closing.json: expected {"year": 2026, "income": 8140.0, "expenses": 5896.97, "result": 2243.03, "balances": {"1000": 2539.33, "1020": 10016.7, "1100": 1855.0, "2000": -645.0, "2100": -600.0}}
+    missing:    1000,5613.00,1839.13,3773.87
+    missing:    1020,18551.00,3906.87,14644.13
+    missing:    1100,8080.00,6020.00,2060.00
+    missing:    2000,145.00,685.00,-540.00
+    missing:    2100,0.00,1386.00,-1386.00
+    missing:    3000,0.00,7020.00,-7020.00
+    missing:    3100,0.00,30.00,-30.00
+    missing:    3200,0.00,890.00,-890.00
+  closing.json: expected {"year": 2026, "income": 7940.0, "expenses": 5746.0, "result": 2194.0, "balances": {"1000": 3773.87, "1020": 14644.13, "1100": 2060.0, "2000": -540.0, "2100": -1386.0}}
     got      {}
   pain008.xml: not valid XML (no element found: line 1, column 0)
   collections.csv: 0 of 3 expected rows found, 0 unexpected rows
-    missing:    MD0005,M3714,RCUR,120.00
-    missing:    MD0006,M3779,RCUR,25.00
-    missing:    MD0008,M6544,FRST,140.00
-  report.json: expected {"year": 2026, "members_total": 91, "members_by_class": {"adult": 31, "youth": 28, "student": 10, "pensioner": 21, "honorary": 1}, "joined_in_year": 15, "left_in_year": 4, "fees_billed": 7470.0, "fees_collected": 5950.0, "open_total": 1855.0, "open_previous_years": 100.0, "event_income": 650.0, "unassigned_receipts": 600.0}
+    missing:    MD0009,M0519,RCUR,15.00
+    missing:    MD0002,M6524,FRST,60.00
+    missing:    MD0003,M6823,FRST,120.00
+  report.json: expected {"year": 2026, "members_total": 92, "members_by_class": {"adult": 25, "youth": 36, "student": 6, "pensioner": 17, "honorary": 0, "passive": 8}, "joined_in_year": 11, "left_in_year": 4, "fees_billed": 7020.0, "fees_collected": 5455.0, "open_total": 2060.0, "open_previous_years": 40.0, "event_income": 890.0, "unassigned_receipts": 1386.0}
     got      {}
-SET ds66: NOT OK (0.364) wrong outputs: allocations.csv, unmatched.csv, credits.csv, owed.csv, open_items.csv, reminders.csv, letters, journal.csv, trial_balance.csv, closing.json, pain008.xml, collections.csv, report.json, privacy
-  allocations.csv: 0 of 82 expected rows found, 0 unexpected rows
-    missing:    ,2026-01-01,M3019,R-47,2025,event,12.50
-    missing:    ,2026-01-01,M5112,R-47,2024,fee,5.00
-    missing:    B1027,2026-01-02,M3580,R-43,2026,fee,20.00
-    missing:    B1006,2026-01-08,M0391,R-40,2026,fee,120.00
-    missing:    B1032,2026-01-09,M4951,R-43,2026,fee,80.00
-    missing:    B1001,2026-01-13,M0075,R-43,2026,fee,60.00
-    missing:    B1058,2026-02-07,M9030,R-43,2025,fee,10.00
-    missing:    B1049,2026-02-11,M7303,R-43,2026,fee,60.00
-  unmatched.csv: 0 of 19 expected rows found, 0 unexpected rows
-    missing:    B1028,2026-01-08,80.00,Online Payment,Jahresbeitrag,no_match
-    missing:    B1008,2026-01-27,120.00,A. Muster,Beitrag,no_match
-    missing:    B1043,2026-02-07,80.00,A. Muster,Beitrag,no_match
-    missing:    B1021,2026-02-18,50.00,Unbekannt,Beitrag,no_match
-    missing:    B1057,2026-02-18,80.00,Zoe Keller,Beitrag Zoe Keler,no_match
-    missing:    B1011,2026-03-05,55.00,Hans Sommer,Mitgliedschaft Hans Sommmer,no_match
-    missing:    B1036,2026-03-20,20.00,Postfinance,Mitgliedschaft Yannick Smomer,no_match
-    missing:    B1012,2026-04-04,55.00,Hans Sommer,Mitgliedschaft Hans Sommmer,no_match
-  credits.csv: 0 of 6 expected rows found, 0 unexpected rows
-    missing:    M3367,20.00
-    missing:    M5020,150.00
-    missing:    M5112,5.00
-    missing:    M5747,60.00
-    missing:    M8109,30.00
-    missing:    M8273,25.00
-  owed.csv: 0 of 40 expected rows found, 0 unexpected rows
-    missing:    M0156,20.00
-    missing:    M0385,80.00
-    missing:    M1139,20.00
-    missing:    M1140,140.00
-    missing:    M1146,60.00
-    missing:    M1431,145.00
-    missing:    M1560,70.00
-    missing:    M1628,60.00
-  open_items.csv: 0 of 56 expected rows found, 0 unexpected rows
-    missing:    M0156,2026,event,2026-01-06,20.00,20.00
-    missing:    M0385,2026,fee,2026-01-01,80.00,80.00
-    missing:    M1139,2026,fee,2026-01-01,60.00,20.00
-    missing:    M1140,2026,fee,2026-01-01,120.00,120.00
-    missing:    M1140,2026,event,2026-01-06,20.00,20.00
-    missing:    M1146,2026,fee,2026-01-01,60.00,60.00
-    missing:    M1431,2026,fee,2026-01-01,120.00,120.00
-    missing:    M1431,2026,event,2026-06-16,25.00,25.00
-  reminders.csv: 0 of 30 expected rows found, 0 unexpected rows
-    missing:    M0385,2026,1,80.00,0.00
-    missing:    M1139,2026,1,20.00,0.00
-    missing:    M1140,2026,1,140.00,0.00
-    missing:    M1146,2026,1,60.00,0.00
-    missing:    M1560,2026,2,60.00,10.00
-    missing:    M1628,2026,1,60.00,0.00
-    missing:    M1879,2026,1,120.00,0.00
-    missing:    M2739,2026,1,40.00,0.00
-  letters/M0385.txt: missing
-  letters/M1139.txt: missing
-  letters/M1140.txt: missing
-  letters/M1146.txt: missing
-  letters/M1560.txt: missing
-  letters/M1628.txt: missing
-  letters/M1879.txt: missing
-  letters/M2739.txt: missing
-  letters/M2861.txt: missing
-  letters/M2992.txt: missing
-  letters/M3299.txt: missing
-  letters/M4478.txt: missing
-  letters/M4818.txt: missing
-  letters/M5176.txt: missing
-  letters/M5218.txt: missing
-  letters/M5272.txt: missing
-  letters/M5444.txt: missing
-  letters/M6084.txt: missing
-  letters/M6336.txt: missing
-  letters/M6916.txt: missing
-  letters/M6982.txt: missing
-  letters/M7503.txt: missing
-  letters/M7510.txt: missing
-  letters/M7677.txt: missing
-  letters/M7751.txt: missing
-  letters/M7836.txt: missing
-  letters/M8562.txt: missing
-  letters/M8770.txt: missing
-  letters/M9537.txt: missing
-  letters/M9900.txt: missing
-  journal.csv: 0 of 212 expected rows found, 0 unexpected rows
-    missing:    1,2026-01-01,1000,9100,4166.00,Opening balance
-    missing:    2,2026-01-01,1020,9100,10227.00,Opening balance
-    missing:    3,2026-01-01,1100,9100,530.00,Opening balance
-    missing:    4,2026-01-01,9100,2000,17.50,Opening balance
-    missing:    5,2026-01-01,1100,3000,80.00,Fee 2026 M0156
-    missing:    6,2026-01-01,1100,3000,60.00,Fee 2026 M0201
-    missing:    7,2026-01-01,1100,3000,60.00,Fee 2026 M0281
-    missing:    8,2026-01-01,1100,3000,80.00,Fee 2026 M0385
+  privacy/M3413.json: missing
+  privacy/M8542.json: missing
+  privacy/M9673.json: missing
+  privacy: unexpected files ['M3413', 'M8542', 'M9673']
+SET ds166: NOT OK (0.636) wrong outputs: letters, journal.csv, trial_balance.csv, closing.json, pain008.xml, collections.csv, report.json, privacy
+  letters/M0169.txt: missing
+  letters/M0200.txt: missing
+  letters/M0388.txt: missing
+  letters/M0408.txt: missing
+  letters/M0807.txt: missing
+  letters/M1196.txt: missing
+  letters/M2278.txt: missing
+  letters/M2680.txt: missing
+  letters/M3333.txt: missing
+  letters/M3340.txt: missing
+  letters/M4002.txt: missing
+  letters/M4406.txt: missing
+  letters/M5150.txt: missing
+  letters/M5169.txt: missing
+  letters/M5449.txt: missing
+  letters/M5583.txt: missing
+  letters/M5756.txt: missing
+  letters/M5789.txt: missing
+  letters/M6549.txt: missing
+  letters/M6670.txt: missing
+  letters/M7221.txt: missing
+  letters/M7674.txt: missing
+  letters/M8179.txt: missing
+  letters/M8342.txt: missing
+  letters/M8774.txt: missing
+  letters/M9772.txt: missing
+  letters/M9902.txt: missing
+  letters: unexpected files ['M0169', 'M0200', 'M0388', 'M0408', 'M0807', 'M1196', 'M2278', 'M2680']
+  journal.csv: 0 of 202 expected rows found, 0 unexpected rows
+    missing:    1,2026-01-01,1000,9100,5508.00,Opening balance
+    missing:    2,2026-01-01,1020,9100,7683.00,Opening balance
+    missing:    3,2026-01-01,1100,9100,380.00,Opening balance
+    missing:    4,2026-01-01,9100,2000,212.50,Opening balance
+    missing:    5,2026-01-01,1100,3000,120.00,Fee 2026 M0027
+    missing:    6,2026-01-01,1100,3000,120.00,Fee 2026 M0075
+    missing:    7,2026-01-01,1100,3000,60.00,Fee 2026 M0091
+    missing:    8,2026-01-01,1100,3000,60.00,Fee 2026 M0169
   trial_balance.csv: 0 of 13 expected rows found, 0 unexpected rows
-    missing:    1000,4476.00,844.43,3631.57
-    missing:    1020,16923.00,5550.61,11372.39
-    missing:    1100,8275.00,5087.50,3187.50
-    missing:    2000,17.50,307.50,-290.00
-    missing:    2100,0.00,1336.00,-1336.00
-    missing:    3000,0.00,7220.00,-7220.00
+    missing:    1000,5768.00,2193.81,3574.19
+    missing:    1020,13991.00,3366.40,10624.60
+    missing:    1100,7400.00,5062.50,2337.50
+    missing:    2000,52.50,522.50,-470.00
+    missing:    2100,0.00,988.00,-988.00
+    missing:    3000,0.00,6590.00,-6590.00
     missing:    3100,0.00,50.00,-50.00
-    missing:    3200,0.00,785.00,-785.00
-  closing.json: expected {"year": 2026, "income": 8055.0, "expenses": 6395.04, "result": 1659.96, "balances": {"1000": 3631.57, "1020": 11372.39, "1100": 3187.5, "2000": -290.0, "2100": -1336.0}}
+    missing:    3200,0.00,640.00,-640.00
+  closing.json: expected {"year": 2026, "income": 7280.0, "expenses": 5560.21, "result": 1719.79, "balances": {"1000": 3574.19, "1020": 10624.6, "1100": 2337.5, "2000": -470.0, "2100": -988.0}}
     got      {}
   pain008.xml: not valid XML (no element found: line 1, column 0)
-  collections.csv: 0 of 2 expected rows found, 0 unexpected rows
-    missing:    MD0004,M1431,FRST,145.00
-    missing:    MD0008,M8466,FRST,80.00
-  report.json: expected {"year": 2026, "members_total": 90, "members_by_class": {"adult": 33, "youth": 32, "student": 7, "pensioner": 16, "honorary": 2}, "joined_in_year": 13, "left_in_year": 7, "fees_billed": 7220.0, "fees_collected": 4570.0, "open_total": 3187.5, "open_previous_years": 120.0, "event_income": 785.0, "unassigned_receipts": 1336.0}
+  collections.csv: 0 of 1 expected rows found, 0 unexpected rows
+    missing:    MD0002,M2619,FRST,20.00
+  report.json: expected {"year": 2026, "members_total": 94, "members_by_class": {"adult": 26, "youth": 33, "student": 1, "pensioner": 23, "honorary": 1, "passive": 10}, "joined_in_year": 8, "left_in_year": 7, "fees_billed": 6590.0, "fees_collected": 4752.5, "open_total": 2337.5, "open_previous_years": 205.0, "event_income": 640.0, "unassigned_receipts": 988.0}
     got      {}
-  privacy/M1932.json: missing
-  privacy/M2739.json: missing
-  privacy/M7836.json: missing
-  privacy: unexpected files ['M1932', 'M2739', 'M7836']
-ACCEPTANCE exact=0 of=3 mean=0.3788
+  privacy/M1575.json: missing
+  privacy/M6104.json: missing
+  privacy: unexpected files ['M1575', 'M6104']
+ACCEPTANCE exact=0 of=3 mean=0.6364
 
 ```
