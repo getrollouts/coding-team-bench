@@ -84,3 +84,22 @@ bash run.sh <input_dir> <output_dir>    # Batch run
 bash run.sh serve <input_dir> <port>    # HTTP server
 python tests/run_all.py                 # Run all tests
 ```
+
+
+## Change Request 1: Passive Members (C11-C14)
+
+Change request 1 introduces a new membership status `passive`. The following tickets address this change:
+
+| Ticket | Module | Description | Outputs |
+|--------|--------|-------------|--------|
+| C11 | fees.py | R-20: Extend fee class to handle passive members (after honorary check, passive status -> class passive) | (none, modifies F-10) |
+| C12 | fees.py | R-23: Family cap handling for passive members (passive members count with 0 towards family cap) | (none, modifies F-10) |
+| C13 | report.py | F-70: Include passive in members_by_class in report.json | report.json |
+| C14 | events.py | R-71: Handle passive members in event pricing (passive members pay fee_member) | (none, modifies F-60) |
+
+### Design changes
+
+- **Fee class computation (R-20)**: Extended to check for `passive` status after `honorary`, returning class `passive` regardless of age.
+- **Family cap (R-23)**: Passive members are skipped in family cap distribution, counting with 0 (same as honorary).
+- **Report (F-70)**: `members_by_class` now includes the key `passive` with a count.
+- **Event pricing (R-71)**: Passive members are treated as regular paying members (pay `fee_member`).
