@@ -89,6 +89,32 @@ class ClubAdminHandler(http.server.BaseHTTPRequestHandler):
             else:
                 self._send_json({"error": "not found"}, status=404)
 
+    @staticmethod
+    def _numeric_sort_key(value):
+        """Return a sort key that treats ids consistently.
+        
+        R-02: ids that consist only of digits are compared as numbers.
+        For ids with a prefix followed by digits (like E2, E10), we sort by
+        the prefix first, then by the numeric part as a number.
+        """
+        if value is None:
+            return (1, 0, "")
+        value_str = str(value)
+        
+        # Check if the value is purely numeric
+        if value_str.isdigit() and value_str:
+            return (0, int(value_str), "")
+        
+        # Try to extract a numeric suffix (e.g., E2 -> E, 2)
+        match = re.match(r"^(.*?)(\d+)$", value_str)
+        if match:
+            prefix = match.group(1)
+            numeric_part = int(match.group(2))
+            return (0, numeric_part, prefix)
+        
+        # Pure string
+        return (1, 0, value_str)
+
     def _sort_open_items(self, items):
         """Sort open items according to R-02 and R-30.
 
@@ -116,17 +142,27 @@ class ClubAdminHandler(http.server.BaseHTTPRequestHandler):
             kind = item.get("kind", "")
             date = item.get("date", "")
             event_id = item.get("event_id", "")
-            amount_original = item.get("amount_original", "")
-            amount_open = item.get("amount_open", "")
+            amount_original = item.get("amount_original", "0")
+            amount_open = item.get("amount_open", "0")
+
+            # Convert amounts to float for numeric sorting
+            try:
+                amount_original_num = float(amount_original)
+            except (ValueError, TypeError):
+                amount_original_num = 0.0
+            try:
+                amount_open_num = float(amount_open)
+            except (ValueError, TypeError):
+                amount_open_num = 0.0
 
             return (
                 member_id,
                 year_num,
                 kind_order.get(kind, 99),
                 date,
-                event_id,
-                amount_original,
-                amount_open,
+                self._numeric_sort_key(event_id),
+                amount_original_num,
+                amount_open_num,
             )
 
         return sorted(items, key=sort_key)
