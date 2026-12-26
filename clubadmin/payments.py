@@ -231,16 +231,26 @@ def _try_family_match_all(bank_line, members, ref_lower, sender_lower, open_item
         return family_matches
 
     if len(family_matches) > 1:
-        # Group by family_id
+        # Group by family_id - prefer members, fall back to raw_members
         family_groups = {}
         for mid in family_matches:
+            fid = None
+            # First try to find in members (current data, may have changed family_id)
             for mem in members:
                 if mem['member_id'] == mid and mem.get('family_id', ''):
                     fid = mem['family_id']
-                    if fid not in family_groups:
-                        family_groups[fid] = []
-                    family_groups[fid].append(mid)
                     break
+            # If not found in members, try raw_members (historical data)
+            if fid is None and raw_members:
+                for mem in raw_members:
+                    if mem['member_id'] == mid and mem.get('family_id', ''):
+                        fid = mem['family_id']
+                        break
+            if fid:
+                if fid not in family_groups:
+                    family_groups[fid] = []
+                family_groups[fid].append(mid)
+                continue
 
         if len(family_groups) == 1:
             # All members belong to the same family - return all of them
@@ -544,9 +554,10 @@ def allocate_payments(bank_lines: List[Dict[str, str]], open_items: List[Dict[st
         reference = bank_line.get('reference', '')
         booking_id = bank_line.get('booking_id', '')
 
-        if is_return:
-            # R-48: Handle returns
-            rvsl_match = re.search(r'RETURN\s+(\S+)', reference, re.IGNORECASE)
+        # R-48: Handle returns (from CAMT _is_return flag or RETURN pattern in reference)
+        rvsl_match = re.search(r'RETURN\s+(\S+)', reference, re.IGNORECASE)
+        is_return_ref = rvsl_match is not None
+        if is_return or is_return_ref:
             if rvsl_match:
                 original_bid = rvsl_match.group(1)
                 original_allocs = [a for a in all_allocations
@@ -598,14 +609,10 @@ def allocate_payments(bank_lines: List[Dict[str, str]], open_items: List[Dict[st
                                 'amount_open': round_half_up(return_fee),
                             })
                 else:
-                    all_unmatched.append({
-                        'booking_id': booking_id,
-                        'date': bank_line.get('date', ''),
-                        'amount': format_amount(float(bank_line.get('amount', 0))),
-                        'sender': bank_line.get('sender', ''),
-                        'reference': reference,
-                        'reason': 'unknown_return',
-                    })
+                    # Return refers to an unmatched payment - no allocations exist.
+                    # Per R-48: reverse the booking without fee. Since there are no
+                    # allocations to reverse, we just skip it (no fee, no unmatched).
+                    returned_booking_ids.add(original_bid)
             else:
                 all_unmatched.append({
                     'booking_id': booking_id,
