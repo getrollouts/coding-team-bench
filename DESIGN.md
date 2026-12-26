@@ -87,3 +87,10 @@ The main flow in `clubadmin/main.py` orchestrates the processing:
 | T14 | reports.py | Report generation |
 | T15 | privacy.py | Privacy requests |
 | T16 | http_server.py | HTTP interface |
+
+## Change Request Tickets
+
+| Ticket | Module | Description |
+|--------|--------|-------------|
+| C11 | members.py, fees.py | Implement passive member status in fee class determination (R-24) |
+| C12 | reports.py | Include passive class in report members_by_class (F-70) |
