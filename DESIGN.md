@@ -128,3 +128,58 @@ A new membership status `passive` has been introduced. Passive members support t
 
 ### Output Ownership
 - `report.json` is owned by C12 (not T14) - C12 extends T14's report generation with passive class support
+
+
+## Change Request 2: Donations (R-39, R-51, R-48, F-25, F-70)
+
+### Overview
+Members and friends of the club send donations to the same bank account. Donations must not be treated as fees.
+
+### Design Changes
+
+#### Donation Detection (R-39)
+- **Before R-40 is applied**, check if a received payment's normalised reference or normalised sender (R-11) contains the word `spende` or `donation`.
+- If it is a donation:
+  - It pays no items and creates no credit
+  - It is NOT matched to any member (no R-40-R-43 matching)
+  - It does NOT appear in unmatched.csv
+  - It is recorded in F-25 `donations.csv` (booking_id, date, amount, sender) in processing order
+- This check applies to both positive payments and negative returns (R-48).
+
+#### Journal Entry for Donations (R-51, entry position 8)
+- For each donation, create a journal entry:
+  - Debit: 1020 (Bank)
+  - Credit: 3300 (Donations) — new account
+  - Date: payment date
+  - Text: `Donation <booking_id>`
+- This entry is at the same position as entry #8 (unmatched receipts) in the journal numbering.
+- Account 3300 is in the 3000-3999 range, so it is included in income calculation for F-32.
+
+#### Donation Returns (R-48)
+- A return of a donation reverses the original donation entry:
+  - Entry #9: debit 3300, credit 1020 (swapped from original)
+  - Text: `Return <booking_id of the return line>`
+  - No return fee is added
+  - The donation is removed from F-25 donations.csv
+- A negative bank line whose reference contains `RETURN` followed by a donation's booking_id triggers this.
+
+#### Report (F-70)
+- `report.json` must include the key `donations` which equals credit - debit of account 3300.
+
+#### Closing (F-32)
+- Income calculation includes account 3300 (since it is in the 3000-3999 range).
+- The `donations` field is NOT added to closing.json (only to report.json).
+
+### Ticket Assignments
+| Ticket | Module | Description |
+|--------|--------|-------------|
+| C21 | payments.py | Implement donation detection (R-39) in payment matching |
+| C22 | bookkeeping.py | Implement donation journal entries (R-51 entry position 8) |
+| C23 | payments.py, bookkeeping.py | Implement donation return handling (R-48 for donations) |
+| C24 | reports.py | Add donations field to report.json (F-70) |
+
+### Data Flow
+- Donations are detected during bank line processing (payments.py)
+- Donation data flows to bookkeeping.py for journal entry creation
+- Donation totals flow to reports.py for F-70 report.json
+- Donation CSV is written in processing order during payments processing
