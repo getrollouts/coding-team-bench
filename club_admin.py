@@ -86,7 +86,8 @@ def get_fee_class_on_date(member, date_val, status_changes_map, fees_cfg):
     if status == "passive": return "passive"
     bd = pd(member.get("birth_date", ""))
     if bd is None: return "adult"
-    age = (date_val - bd).days // 365
+    birthday_this_year = bd.replace(year=date_val.year)
+    age = date_val.year - bd.year - (1 if birthday_this_year > date_val else 0)
     if age < 18: return "youth"
     if status == "student": return "student"
     if status == "pensioner": return "pensioner"
@@ -1200,7 +1201,7 @@ def main(input_dir, output_dir):
     # Report
     active_members = {mid: m for mid, m in members.items()
                       if (pd(m["joined"]) is None or pd(m["joined"]) <= today) and
-                         (pd(m["left"]) is None or pd(m["left"]) > today)}
+                         (pd(m["left"]) is None or pd(m["left"]) >= today)}
     by_class = defaultdict(int)
     for mid, m in active_members.items():
         c = get_fee_class_on_date(m, today, status_changes_map, {})
@@ -1261,7 +1262,7 @@ def main(input_dir, output_dir):
         if req_type == "access":
             m = members[mid]
             priv_data = {
-                "member": {k: str(v) for k, v in m.items()},
+                "member": {k: str(v) for k, v in m.items() if k != "original_status"},
                 "changes": [], "fees": [], "allocations": [],
                 "open_items": [], "reminders": [], "events": []
             }
@@ -1270,19 +1271,19 @@ def main(input_dir, output_dir):
                     priv_data["changes"].append({k: str(v) for k, v in al.items()})
             for f in fees_result:
                 if f["member_id"] == mid:
-                    priv_data["fees"].append({k: str(v) for k, v in f.items()})
+                    priv_data["fees"].append({k: (f"{v:.2f}" if isinstance(v, (int, float)) and not isinstance(v, bool) and k != "year" else str(v)) for k, v in f.items() if k not in ("h1_owed", "h2_owed")})
             for a in allocs:
                 if a["member_id"] == mid:
-                    priv_data["allocations"].append({k: str(v) for k, v in a.items()})
+                    priv_data["allocations"].append({k: (f"{v:.2f}" if isinstance(v, (int, float)) and not isinstance(v, bool) and k == "amount" else str(v)) for k, v in a.items()})
             for oi in open_items:
                 if oi["member_id"] == mid and oi["amount_open"] > 0:
-                    priv_data["open_items"].append({k: str(v) for k, v in oi.items()})
+                    priv_data["open_items"].append({k: (f"{v:.2f}" if isinstance(v, (int, float)) and not isinstance(v, bool) and k != "year" else str(v)) for k, v in oi.items() if k not in ("event_id",)})
             for r in reminders:
                 if r["member_id"] == mid:
-                    priv_data["reminders"].append({k: str(v) for k, v in r.items()})
+                    priv_data["reminders"].append({k: (f"{v:.2f}" if isinstance(v, (int, float)) and not isinstance(v, bool) and k in ("open_amount", "fee") else str(v)) for k, v in r.items()})
             for ep in evt_parts_all:
                 if ep["member_id"] == mid:
-                    priv_data["events"].append({k: str(v) for k, v in ep.items()})
+                    priv_data["events"].append({k: (f"{v:.2f}" if isinstance(v, (int, float)) and not isinstance(v, bool) and k == "fee" else str(v)) for k, v in ep.items() if k not in ("guest_birth_date", "registered_at")})
             write_json(os.path.join(privacy_dir, f"{mid}.json"), priv_data)
             privacy_log.append([req_id, req_date, mid, req_type, "done"])
         elif req_type == "delete":
