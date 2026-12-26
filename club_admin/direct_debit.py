@@ -14,6 +14,7 @@ from __future__ import annotations
 import pandas as pd
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
+from collections import defaultdict
 
 from club_admin.datatypes import CollectionRecord
 from club_admin.io import write_csv_file, write_text_file
@@ -23,6 +24,65 @@ def _round2(value: float) -> float:
     """Round a value to 2 decimal places using half-up rounding."""
     d = Decimal(str(value))
     return float(d.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+
+
+def _get_member_owed_from_open_items(open_items: list) -> dict[str, float]:
+    """Compute total owed amount per member from open_items.
+    
+    Sum amount_open for each member_id across all open items.
+    """
+    member_owed = defaultdict(float)
+    for item in open_items:
+        if isinstance(item, dict):
+            member_id = item.get('member_id', '')
+            amount_open = float(item.get('amount_open', 0))
+        else:
+            member_id = getattr(item, 'member_id', '')
+            amount_open = float(getattr(item, 'amount_open', 0))
+        if member_id:
+            member_owed[member_id] += amount_open
+    # Round each member's total
+    return {k: _round2(v) for k, v in member_owed.items()}
+
+
+def _get_member_owed_from_owed_df(owed_df: pd.DataFrame) -> dict[str, float]:
+    """Compute total owed amount per member from owed DataFrame (F-23 format).
+    
+    Each row has member_id and amount.
+    """
+    member_owed = {}
+    if isinstance(owed_df, pd.DataFrame) and not owed_df.empty:
+        for _, row in owed_df.iterrows():
+            mid = str(row.get('member_id', '')).strip()
+            amt = float(row.get('amount', 0))
+            if mid and amt > 0:
+                member_owed[mid] = _round2(amt)
+    return member_owed
+
+
+def _get_returned_members(allocations: list) -> set[str]:
+    """Find members who were in a returned payment (R-48).
+    
+    R-48 allocations have rule='R-48'. The member_id field tells us
+    which member the return fee was added for.
+    """
+    returned_members = set()
+    if not allocations:
+        return returned_members
+    
+    for alloc in allocations:
+        if isinstance(alloc, dict):
+            rule = alloc.get('rule', '')
+            if rule == 'R-48':
+                member_id = alloc.get('member_id', '')
+                if member_id:
+                    returned_members.add(member_id)
+        else:
+            if hasattr(alloc, 'rule') and alloc.rule == 'R-48':
+                member_id = getattr(alloc, 'member_id', '')
+                if member_id:
+                    returned_members.add(member_id)
+    return returned_members
 
 
 def process_direct_debit(data: dict) -> list[CollectionRecord]:
@@ -41,17 +101,18 @@ def process_direct_debit(data: dict) -> list[CollectionRecord]:
     mandates_df = data.get('mandates', pd.DataFrame())
     collections_prev_df = data.get('collections_prev', pd.DataFrame())
     members_current = data.get('members_current', pd.DataFrame())
-    owed_df = data.get('owed', pd.DataFrame())
+    open_items = data.get('open_items', [])
     allocations = data.get('allocations', [])
+    owed_df = data.get('owed', pd.DataFrame())
+
+    # Get owed amounts - prefer explicit owed df (from tests), fall back to open_items
+    if isinstance(owed_df, pd.DataFrame) and not owed_df.empty:
+        member_owed = _get_member_owed_from_owed_df(owed_df)
+    else:
+        member_owed = _get_member_owed_from_open_items(open_items)
 
     # Find members who were in a returned payment (R-48)
-    returned_members = set()
-    if allocations:
-        for alloc in allocations:
-            if isinstance(alloc, dict) and alloc.get('rule') == 'R-48':
-                returned_members.add(alloc.get('member_id', ''))
-            elif hasattr(alloc, 'rule') and alloc.rule == 'R-48':
-                returned_members.add(alloc.member_id)
+    returned_members = _get_returned_members(allocations)
 
     # Build member lookup from members_current
     member_lookup = {}
@@ -60,15 +121,6 @@ def process_direct_debit(data: dict) -> list[CollectionRecord]:
             mid = str(row.get('member_id', '')).strip()
             if mid:
                 member_lookup[mid] = row
-
-    # Build owed amount per member from F-23 (owed.csv)
-    member_owed = {}
-    if isinstance(owed_df, pd.DataFrame) and not owed_df.empty:
-        for _, row in owed_df.iterrows():
-            mid = str(row.get('member_id', '')).strip()
-            amt = float(row.get('amount', 0))
-            if mid and amt > 0:
-                member_owed[mid] = _round2(amt)
 
     # Build set of mandate_ids that have previous collections (R-82)
     collections_prev_ids = set()
@@ -101,7 +153,7 @@ def process_direct_debit(data: dict) -> list[CollectionRecord]:
             if not member_id or not mandate_id:
                 continue
 
-            # Check if member has left before collection_date
+            # Check if member has left before collection_date (R-80)
             if member_id in member_lookup:
                 left_val = str(member_lookup[member_id].get('left', '')).strip()
                 if left_val and left_val < collection_date_str:
@@ -110,6 +162,7 @@ def process_direct_debit(data: dict) -> list[CollectionRecord]:
                 continue
 
             # Check if this is a better mandate for this member
+            # R-80: latest signed (then highest mandate_id)
             if member_id not in active_mandates:
                 active_mandates[member_id] = {
                     'mandate_id': mandate_id,
@@ -131,11 +184,11 @@ def process_direct_debit(data: dict) -> list[CollectionRecord]:
     # Build collections (R-81, R-82)
     collections = []
     for member_id in sorted(active_mandates.keys()):
-        # Skip if member was returned
+        # Skip if member was returned (R-81)
         if member_id in returned_members:
             continue
 
-        # Skip if no owed amount
+        # Skip if no owed amount (R-81)
         open_amount = member_owed.get(member_id, 0.0)
         if open_amount <= 0:
             continue
@@ -206,7 +259,7 @@ def write_pain008(data: dict) -> None:
             if mid:
                 member_lookup[mid] = row
 
-    # Build mandate lookup for IBANs
+    # Build mandate lookup for IBANs and signed dates
     mandates_df = data.get('mandates', pd.DataFrame())
     mandate_lookup = {}
     if isinstance(mandates_df, pd.DataFrame) and not mandates_df.empty:
