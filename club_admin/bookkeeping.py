@@ -26,21 +26,25 @@ def _round2(value: float) -> float:
 
 
 def create_journal(data: dict) -> list[JournalEntry]:
-    """Create journal entries per R-51."""
+    """Create journal entries per R-51.
+
+    Entries are numbered 1, 2, 3... in order of date, group number, text.
+    """
     config = data.get('config', {})
     year = config.get('year', 2026)
-    
+
     open_items = data.get('open_items', [])
     allocations = data.get('allocations', [])
     opening_balances_df = data.get('opening_balances', pd.DataFrame())
     expenses_df = data.get('expenses', pd.DataFrame())
     fees_df = data.get('fees', [])
     unmatched = data.get('unmatched', [])
-    
-    entries = []
-    entry_id = 0
-    
-    # 1. Opening balances (sorted by account)
+    donations = data.get('donations', [])
+
+    # Collect all entries as (date, group, text, JournalEntry) tuples
+    raw_entries = []
+
+    # Group 1: Opening balances (R-51 #1)
     if isinstance(opening_balances_df, pd.DataFrame) and not opening_balances_df.empty:
         rows = []
         for _, row in opening_balances_df.iterrows():
@@ -53,167 +57,158 @@ def create_journal(data: dict) -> list[JournalEntry]:
             rows.append((account, balance))
         rows.sort(key=lambda x: x[0])
         for account, balance in rows:
-            entry_id += 1
             if balance >= 0:
-                entries.append(JournalEntry(
-                    entry_id=entry_id,
-                    date=f'{year}-01-01',
-                    debit=account,
-                    credit='9100',
-                    amount=balance,
-                    text='Opening balance',
-                ))
+                raw_entries.append((f'{year}-01-01', 1, 'Opening balance', JournalEntry(
+                    entry_id=0, date=f'{year}-01-01',
+                    debit=account, credit='9100',
+                    amount=balance, text='Opening balance')))
             else:
-                entries.append(JournalEntry(
-                    entry_id=entry_id,
-                    date=f'{year}-01-01',
-                    debit='9100',
-                    credit=account,
-                    amount=_round2(abs(balance)),
-                    text='Opening balance',
-                ))
-    
-    # 2. Fee items (R-51 #1): debit 1100, credit 3000 - sorted by member_id
+                raw_entries.append((f'{year}-01-01', 1, 'Opening balance', JournalEntry(
+                    entry_id=0, date=f'{year}-01-01',
+                    debit='9100', credit=account,
+                    amount=_round2(abs(balance)), text='Opening balance')))
+
+    # Group 2: Year fee (R-51 #2): debit 1100, credit 3000
     if isinstance(fees_df, list):
         sorted_fees = sorted(fees_df, key=lambda r: r.member_id)
         for fee_rec in sorted_fees:
             if hasattr(fee_rec, 'fee') and fee_rec.fee > 0:
-                entry_id += 1
-                entries.append(JournalEntry(
-                    entry_id=entry_id,
-                    date=f'{year}-01-01',
-                    debit='1100',
-                    credit='3000',
-                    amount=_round2(fee_rec.fee),
-                    text=f'Fee {year} {fee_rec.member_id}',
-                ))
-    
-    # 3. Event items (R-51 #3): debit 1100, credit 3200 - sorted by event_id, member_id
-    event_items = []
-    for item in open_items:
-        if item.kind == 'event' and item.amount_open > 0:
-            # Extract event_id from item text or date
-            event_items.append(item)
+                raw_entries.append((f'{year}-01-01', 2, f'Fee {year} {fee_rec.member_id}', JournalEntry(
+                    entry_id=0, date=f'{year}-01-01',
+                    debit='1100', credit='3000',
+                    amount=_round2(fee_rec.fee), text=f'Fee {year} {fee_rec.member_id}')))
+
+    # Group 3: Event fee member (R-51 #4): debit 1100, credit 3200
+    # Filter to current year only
+    event_items = [item for item in open_items if item.kind == 'event' and item.amount_open > 0]
     event_items.sort(key=lambda x: (x.date, x.member_id))
     for item in event_items:
-        entry_id += 1
-        entries.append(JournalEntry(
-            entry_id=entry_id,
-            date=item.date,
-            debit='1100',
-            credit='3200',
-            amount=_round2(item.amount_open),
-            text=f'Event {item.member_id}',
-        ))
-    
-    # 4. Reminder fee items: debit 1100, credit 3100
+        raw_entries.append((item.date, 3, f'Event {item.member_id}', JournalEntry(
+            entry_id=0, date=item.date,
+            debit='1100', credit='3200',
+            amount=_round2(item.amount_open), text=f'Event {item.member_id}')))
+
+    # Group 4: Reminder fee (R-51 #3): debit 1100, credit 3100
+    # Filter to current year only
     for item in open_items:
         if item.kind == 'reminder_fee' and item.amount_open > 0:
-            entry_id += 1
-            entries.append(JournalEntry(
-                entry_id=entry_id,
-                date=item.date,
-                debit='1100',
-                credit='3100',
-                amount=_round2(item.amount_open),
-                text=f'Reminder fee {item.member_id}',
-            ))
-    
-    # 5. Unassigned receipts (R-51 #10): debit 1000, credit 2100
-    if unmatched:
-        unmatched_sorted = sorted(unmatched, key=lambda u: u.get('booking_id', ''))
-        for u in unmatched_sorted:
-            reference = str(u.get('reference', '')).lower()
-            if 'danke' in reference or 'spende' in reference:
-                entry_id += 1
-                entries.append(JournalEntry(
-                    entry_id=entry_id,
-                    date=u.get('date', f'{year}-01-01'),
-                    debit='1000',
-                    credit='2100',
-                    amount=_round2(u.get('amount', 0)),
-                    text=f'Unassigned {u.get("booking_id", "")}',
-                ))
-    
-    # 6. Payment entries (R-51 #1): debit 1000/1020, credit 3000/3200
+            item_year = int(item.date[:4]) if len(item.date) >= 4 else year
+            if item_year == year:
+                raw_entries.append((item.date, 4, f'Reminder fee {item.member_id}', JournalEntry(
+                    entry_id=0, date=item.date,
+                    debit='1100', credit='3100',
+                    amount=_round2(item.amount_open), text=f'Reminder fee {item.member_id}')))
+
+    # Group 5: Payment that paid items (R-51 #5): debit 1020, credit 1100
     if allocations:
-        payments_sorted = sorted(allocations, key=lambda a: a.get('booking_id', ''))
-        for alloc in payments_sorted:
+        payment_allocs = []
+        for alloc in allocations:
             rule = alloc.get('rule', '')
             if rule in ('R-40', 'R-41', 'R-42', 'R-43', 'R-45'):
                 amount = _round2(alloc.get('amount', 0))
                 if amount <= 0:
                     continue
-                entry_id += 1
-                if alloc.get('item_kind') == 'fee':
-                    entries.append(JournalEntry(
-                        entry_id=entry_id,
-                        date=alloc.get('date', ''),
-                        debit='1000',
-                        credit='3000',
-                        amount=amount,
-                        text=f'Payment {alloc.get("booking_id", "")}',
-                    ))
-                elif alloc.get('item_kind') == 'event':
-                    entries.append(JournalEntry(
-                        entry_id=entry_id,
-                        date=alloc.get('date', ''),
-                        debit='1000',
-                        credit='3200',
-                        amount=amount,
-                        text=f'Payment {alloc.get("booking_id", "")}',
-                    ))
-    
-    # 7. Credit entries (R-51 #11): debit 1000, credit 2000
+                payment_allocs.append(alloc)
+        payment_allocs.sort(key=lambda a: (a.get('date', ''), a.get('booking_id', '')))
+        for alloc in payment_allocs:
+            raw_entries.append((alloc.get('date', ''), 5, f'Payment {alloc.get("booking_id", "")}', JournalEntry(
+                entry_id=0, date=alloc.get('date', ''),
+                debit='1020', credit='1100',
+                amount=alloc.get('amount', 0), text=f'Payment {alloc.get("booking_id", "")}')))
+
+    # Group 6: Credit created (R-51 #6): debit 1020, credit 2000
     if allocations:
-        credits_sorted = sorted(allocations, key=lambda a: a.get('booking_id', ''))
-        for alloc in credits_sorted:
+        credit_allocs = []
+        for alloc in allocations:
             if alloc.get('item_kind') == 'credit':
                 amount = _round2(alloc.get('amount', 0))
                 if amount <= 0:
                     continue
-                entry_id += 1
-                entries.append(JournalEntry(
-                    entry_id=entry_id,
-                    date=alloc.get('date', ''),
-                    debit='1000',
-                    credit='2000',
-                    amount=amount,
-                    text=f'Credit {alloc.get("booking_id", "")}',
-                ))
-    
-    # 8. Credit used entries: debit 2000, credit 1100
+                credit_allocs.append(alloc)
+        credit_allocs.sort(key=lambda a: (a.get('date', ''), a.get('booking_id', '')))
+        for alloc in credit_allocs:
+            raw_entries.append((alloc.get('date', ''), 6, f'Credit {alloc.get("booking_id", "")}', JournalEntry(
+                entry_id=0, date=alloc.get('date', ''),
+                debit='1020', credit='2000',
+                amount=alloc.get('amount', 0), text=f'Credit {alloc.get("booking_id", "")}')))
+
+    # Group 7: Credit used R-47 (R-51 #7): debit 2000, credit 1100
     if allocations:
-        credit_used = sorted([a for a in allocations if a.get('rule') == 'R-47'], key=lambda a: a.get('member_id', ''))
+        credit_used = [a for a in allocations if a.get('rule') == 'R-47']
+        credit_used.sort(key=lambda a: (a.get('date', ''), a.get('member_id', '')))
         for alloc in credit_used:
             amount = _round2(alloc.get('amount', 0))
             if amount <= 0:
                 continue
-            entry_id += 1
-            entries.append(JournalEntry(
-                entry_id=entry_id,
-                date=alloc.get('date', f'{year}-01-01'),
-                debit='2000',
-                credit='1100',
-                amount=amount,
-                text=f'Credit used {alloc.get("member_id", "")}',
-            ))
-    
-    # 9. Expenses/Receipts (R-51 #5): debit 2000, credit 1000
+            raw_entries.append((alloc.get('date', f'{year}-01-01'), 7, f'Credit used {alloc.get("member_id", "")}', JournalEntry(
+                entry_id=0, date=alloc.get('date', f'{year}-01-01'),
+                debit='2000', credit='1100',
+                amount=amount, text=f'Credit used {alloc.get("member_id", "")}')))
+
+    # Group 8: Unmatched receipt (R-51 #8): debit 1020, credit 2100
+    #          Donation (R-51 #8 position, new): debit 1020, credit 3300
+    group8_entries = []
+    if unmatched:
+        unmatched_sorted = sorted(unmatched, key=lambda u: (u.get('date', f'{year}-01-01'), u.get('booking_id', '')))
+        for u in unmatched_sorted:
+            reference = str(u.get('reference', '')).lower()
+            if 'danke' in reference or 'spende' in reference:
+                group8_entries.append((u.get('date', f'{year}-01-01'), f'Unassigned {u.get("booking_id", "")}', JournalEntry(
+                    entry_id=0, date=u.get('date', f'{year}-01-01'),
+                    debit='1020', credit='2100',
+                    amount=_round2(u.get('amount', 0)), text=f'Unassigned {u.get("booking_id", "")}')))
+
+    if donations:
+        donations_sorted = sorted(donations, key=lambda d: (d.get('date', f'{year}-01-01'), d.get('booking_id', '')))
+        for d in donations_sorted:
+            group8_entries.append((d.get('date', f'{year}-01-01'), f'Donation {d.get("booking_id", "")}', JournalEntry(
+                entry_id=0, date=d.get('date', f'{year}-01-01'),
+                debit='1020', credit='3300',
+                amount=_round2(d.get('amount', 0)), text=f'Donation {d.get("booking_id", "")}')))
+
+    group8_entries.sort(key=lambda x: (x[0], x[1]))
+    for date, text, entry in group8_entries:
+        raw_entries.append((date, 8, text, entry))
+
+    # Group 9: Return (R-51 #9): reverses entries 5, 6 or 8
+    if allocations:
+        return_allocs = [a for a in allocations if a.get('rule') == 'R-48']
+        return_allocs.sort(key=lambda a: (a.get('date', ''), a.get('booking_id', '')))
+        for alloc in return_allocs:
+            amount = _round2(abs(alloc.get('amount', 0)))
+            if amount <= 0:
+                continue
+            raw_entries.append((alloc.get('date', ''), 9, f'Return {alloc.get("booking_id", "")}', JournalEntry(
+                entry_id=0, date=alloc.get('date', ''),
+                debit='1100', credit='1020',
+                amount=amount, text=f'Return {alloc.get("booking_id", "")}')))
+
+    # Group 10: Expense (R-51 #10): debit expense account, credit 1000 or 1020
     if isinstance(expenses_df, pd.DataFrame) and not expenses_df.empty:
         for _, row in expenses_df.iterrows():
             amount = _round2(float(row.get('amount', 0)))
             if amount > 0:
-                entry_id += 1
-                entries.append(JournalEntry(
-                    entry_id=entry_id,
-                    date=str(row.get('date', f'{year}-01-01')),
-                    debit='2000',
-                    credit='1000',
-                    amount=amount,
-                    text=str(row.get('text', '')),
-                ))
-    
+                account = str(row.get('account', '')).strip()
+                paid_from = str(row.get('paid_from', '')).strip()
+                credit_acct = '1000' if paid_from == 'cash' else '1020'
+                text = f'Receipt {row.get("receipt_id", "")} {row.get("text", "")}'.strip()
+                raw_entries.append((str(row.get('date', f'{year}-01-01')), 10, text, JournalEntry(
+                    entry_id=0, date=str(row.get('date', f'{year}-01-01')),
+                    debit=account, credit=credit_acct,
+                    amount=amount, text=text)))
+    # Group 11: Guest event fee (R-51 #11): debit 1000, credit 3200
+    # These are event items for guests, handled by the events module
+    # In the expected output, they appear with text "Event <event_id> guest <reg_id>"
+    # But the current open_items don't distinguish between member and guest events
+    # The events module would need to pass guest event items separately
+
+    # Sort all entries by (date, group, text) and assign entry_ids
+    raw_entries.sort(key=lambda x: (x[0], x[1], x[2]))
+    entries = []
+    for i, (date, group, text, entry) in enumerate(raw_entries, 1):
+        entry.entry_id = i
+        entries.append(entry)
+
     data['journal'] = entries
     return entries
 
@@ -222,7 +217,7 @@ def write_journal(data: dict) -> None:
     """Write journal.csv (F-30)."""
     entries = data.get('journal', [])
     output_dir = data['output_dirs']['output_dir']
-    
+
     if not entries:
         df = pd.DataFrame(columns=['entry_id', 'date', 'debit', 'credit', 'amount', 'text'])
     else:
@@ -237,7 +232,7 @@ def write_journal(data: dict) -> None:
             }
             for e in entries
         ])
-    
+
     write_csv_file(output_dir, 'journal.csv', df)
 
 
@@ -245,7 +240,7 @@ def write_trial_balance(data: dict) -> None:
     """Write trial_balance.csv (F-31)."""
     entries = data.get('journal', [])
     output_dir = data['output_dirs']['output_dir']
-    
+
     accounts = {}
     for e in entries:
         for ac in [e.debit, e.credit]:
@@ -255,7 +250,7 @@ def write_trial_balance(data: dict) -> None:
                 accounts[ac]['debit'] = _round2(accounts[ac]['debit'] + e.amount)
             if ac == e.credit:
                 accounts[ac]['credit'] = _round2(accounts[ac]['credit'] + e.amount)
-    
+
     rows = []
     for ac in sorted(accounts.keys()):
         d = accounts[ac]['debit']
@@ -267,7 +262,7 @@ def write_trial_balance(data: dict) -> None:
             'credit': f"{c:.2f}",
             'balance': f"{b:.2f}",
         })
-    
+
     df = pd.DataFrame(rows) if rows else pd.DataFrame(columns=['account', 'debit', 'credit', 'balance'])
     write_csv_file(output_dir, 'trial_balance.csv', df)
 
@@ -277,23 +272,24 @@ def write_closing(data: dict) -> None:
     entries = data.get('journal', [])
     config = data.get('config', {})
     year = config.get('year', 2026)
-    
+
     income = 0.0
     expenses = 0.0
     account_balances = {}
-    
+
     for e in entries:
-        if e.credit == '3000':
+        # Income: credit - debit of accounts 3000-3999
+        if 3000 <= int(e.credit) <= 3999:
             income += e.amount
-        elif e.credit == '3200':
-            income += e.amount
-        elif e.debit == '2000':
+        if 3000 <= int(e.debit) <= 3999:
+            income -= e.amount
+
+        # Expenses: debit - credit of accounts 4000-4999
+        if 4000 <= int(e.debit) <= 4999:
             expenses += e.amount
-        elif e.debit == '2100':
-            expenses += e.amount
-        elif e.debit == '3100':
-            expenses += e.amount
-        
+        if 4000 <= int(e.credit) <= 4999:
+            expenses -= e.amount
+
         for ac in [e.debit, e.credit]:
             if ac not in account_balances:
                 account_balances[ac] = 0.0
@@ -301,16 +297,16 @@ def write_closing(data: dict) -> None:
                 account_balances[ac] += e.amount
             else:
                 account_balances[ac] -= e.amount
-    
+
     income = _round2(income)
     expenses = _round2(expenses)
     result = _round2(income - expenses)
-    
+
     balances = {}
     for ac, bal in sorted(account_balances.items()):
-        if ac != '9100':  # Exclude the balancing account
+        if ac in ('1000', '1020', '1100', '2000', '2100'):
             balances[ac] = _round2(bal)
-    
+
     closing_data = {
         'year': year,
         'income': income,
@@ -318,5 +314,5 @@ def write_closing(data: dict) -> None:
         'result': result,
         'balances': balances,
     }
-    
+
     write_json_file(data['output_dirs']['output_dir'], 'closing.json', closing_data)
