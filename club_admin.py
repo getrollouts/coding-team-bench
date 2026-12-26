@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Club administration program - full version."""
+"""Club administration program - full version - fixed."""
 import csv, json, os, sys, re, math, unicodedata, glob as globmod
 from collections import defaultdict, OrderedDict
 from datetime import datetime, timedelta, date
@@ -98,6 +98,7 @@ def get_age(birth_date, on_date):
     return age
 
 def get_fee_class(status, member_for_birth, on_date, fees_config):
+    """Determine fee class for a member on a given date."""
     bd = parse_date(member_for_birth.get("birth_date", ""))
     age = get_age(bd, on_date) if bd else 999
     if status == "honorary":
@@ -113,6 +114,7 @@ def get_fee_class(status, member_for_birth, on_date, fees_config):
     return "adult"
 
 def get_eff_status(member, changes, on_date):
+    """Get effective status for a member on a given date."""
     status = member.get("_orig_status", "regular")
     for ch in changes:
         if ch["field"] == "status":
@@ -131,6 +133,7 @@ def get_field_at(member, changes, field, on_date):
     return val
 
 def sort_items(items):
+    """Sort open items per R-30."""
     ko = {"fee": 0, "event": 1, "return_fee": 2, "reminder_fee": 3, "credit": 99}
     return sorted(items, key=lambda i: (int(i["year"]), ko.get(i["kind"], 50), i.get("date", ""), i.get("event_id", "")))
 
@@ -174,32 +177,28 @@ def alloc_r45(line, member_ids, open_items, all_allocations, year):
     if remaining > 0:
         all_allocations.append({
             "booking_id": line["booking_id"], "date": line["date"],
-            "member_id": sorted(member_ids)[-1], "rule": "R-45",
+            "member_id": member_ids[-1], "rule": "R-45",
             "item_year": str(year),
             "item_kind": "credit", "amount": fmt(remaining)
         })
 
 def r43_match(line, members, changes_by_member, payment_date, allow_family=False):
-    """R-43: Name matching.
-    If allow_family is False: uses reference only (default R-43).
-    If allow_family is True: uses sender only (R-41 disambiguation).
-    Allows both fn+ln and ln+fn orderings.
-    For default R-43: ln+fn only allowed when distance > 0 (typo correction)."""
+    """R-43: Name matching."""
     if allow_family:
-        # R-41 disambiguation: use sender only
         text = line["sender"]
     else:
-        # Default R-43: use reference only
         text = line["reference"]
     
     text_norm = normalize_name(text)
     text_words = text_norm.split() if text_norm else []
     
-    best_per_member = {}
+    # Find all members with distance <= 2
+    family_candidates = []
+    non_family_candidates = []
+    # Track non-family members with exact ln+fn match (even if best_dist > 2)
+    non_family_exact_lnfn = set()
     
     for mid, member in members.items():
-        if not allow_family and member.get("family_id", ""):
-            continue
         first_norm = normalize_name(member.get("first_name", ""))
         last_norm = normalize_name(member.get("last_name", ""))
         if len(first_norm) == 0 or len(last_norm) == 0:
@@ -207,54 +206,44 @@ def r43_match(line, members, changes_by_member, payment_date, allow_family=False
         full_norm = first_norm + " " + last_norm
         lnfn_norm = last_norm + " " + first_norm
         
-        best_dist = 999
+        best_dist_for_member = 999
+        has_exact_lnfn = False
         if text_words:
-            for text_w in [text_words]:
-                n_words = len(full_norm.split())
-                if n_words <= len(text_w):
-                    for i in range(len(text_w) - n_words + 1):
-                        seq = " ".join(text_w[i:i+n_words])
-                        if seq:
-                            dist1 = levenshtein(seq, full_norm)
-                            dist2 = levenshtein(seq, lnfn_norm)
-                            # For default R-43, ln+fn only allowed when distance > 0 (typo correction)
-                            if not allow_family and dist2 == 0:
-                                # Skip exact ln+fn matches for default R-43
-                                if dist1 < best_dist:
-                                    best_dist = dist1
-                            else:
-                                if dist1 < best_dist:
-                                    best_dist = dist1
-                                if dist2 < best_dist:
-                                    best_dist = dist2
+            for i in range(len(text_words) - 1):
+                seq = " ".join(text_words[i:i+2])
+                if seq:
+                    dist1 = levenshtein(seq, full_norm)
+                    dist2 = levenshtein(seq, lnfn_norm)
+                    if not allow_family and dist2 == 0:
+                        has_exact_lnfn = True
+                        if dist1 < best_dist_for_member:
+                            best_dist_for_member = dist1
+                    else:
+                        if min(dist1, dist2) < best_dist_for_member:
+                            best_dist_for_member = min(dist1, dist2)
         
-        if best_dist <= 2:
-            if mid in best_per_member:
-                old_dist, old_len = best_per_member[mid]
-                if best_dist < old_dist or (best_dist == old_dist and len(full_norm) > old_len):
-                    best_per_member[mid] = (best_dist, len(full_norm))
+        is_family = bool(member.get("family_id", ""))
+        
+        # Track non-family members with exact ln+fn match
+        if has_exact_lnfn and not is_family:
+            non_family_exact_lnfn.add(mid)
+        
+        if best_dist_for_member <= 2:
+            if is_family:
+                family_candidates.append(mid)
             else:
-                best_per_member[mid] = (best_dist, len(full_norm))
+                non_family_candidates.append(mid)
     
-    if not best_per_member:
-        return None
+    # R-43: skip family members when there are non-family candidates
+    # Also skip family members if there are non-family members with exact ln+fn match
+    if non_family_candidates or non_family_exact_lnfn:
+        candidates = non_family_candidates
+    else:
+        candidates = family_candidates
     
-    best_match = None
-    best_dist = 999
-    best_len = 0
-    best_count = 0
-    
-    for mid, (dist, mlen) in best_per_member.items():
-        if dist < best_dist or (dist == best_dist and mlen > best_len):
-            best_dist = dist
-            best_len = mlen
-            best_match = mid
-            best_count = 1
-        elif dist == best_dist and mlen == best_len:
-            best_count += 1
-    
-    if best_match and best_count == 1:
-        return best_match
+    # R-43 requires exactly one member with distance <= 2
+    if len(candidates) == 1:
+        return candidates[0]
     return None
 
 def match_payment(line, members, open_items, changes_by_member, payment_date, year, amount):
@@ -295,17 +284,19 @@ def match_payment(line, members, open_items, changes_by_member, payment_date, ye
                 if len(family_groups) == 1:
                     return (sorted(family_groups[list(family_groups.keys())[0]]), "R-41")
                 if len(family_groups) > 1:
+                    # Try R-43 disambiguation
                     r43_result = r43_match(line, members, changes_by_member, payment_date, allow_family=True)
                     if r43_result:
                         fid = members[r43_result].get("family_id", "")
                         if fid and fid in family_groups:
                             return (sorted(family_groups[fid]), "R-41")
-                    sender_iban_upper = sender_iban
+                    # Check IBAN match within family members
                     for fid, mids in family_groups.items():
                         for mid in mids:
                             member_iban = members[mid].get("iban", "").replace(" ", "").upper()
-                            if member_iban and member_iban == sender_iban_upper:
+                            if member_iban and member_iban == sender_iban:
                                 return (sorted(family_groups[fid]), "R-41")
+                    # Exact amount match
                     candidates = []
                     for fid, mids in family_groups.items():
                         total = 0.0
@@ -325,7 +316,7 @@ def match_payment(line, members, open_items, changes_by_member, payment_date, ye
         if member_iban and member_iban == sender_iban:
             return (mid, "R-42")
 
-    # R-43: Name - only standalone members (no family_id) unless allow_family
+    # R-43: Name
     r43_result = r43_match(line, members, changes_by_member, payment_date, allow_family=False)
     if r43_result:
         return (r43_result, "R-43")
@@ -433,15 +424,12 @@ def generate_pain008(collections, config, members, mandates_raw):
     lines = []
     lines.append('<?xml version="1.0" encoding="UTF-8"?>')
     lines.append('<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.008.001.08">')
-    lines.append('  <CstmrDrctDbtInitn>')
+    lines.append('  <CstmrPmtInitn>')
     lines.append('    <GrpHdr>')
     lines.append(f'      <MsgId>DD-{config["year"]}-{config["collection_date"]}</MsgId>')
     lines.append(f'      <CreDtTm>{config["today"]}T00:00:00</CreDtTm>')
     lines.append(f'      <NbOfTxs>{len(collections)}</NbOfTxs>')
     lines.append(f'      <CtrlSum>{fmt(total)}</CtrlSum>')
-    lines.append('      <InitgPty>')
-    lines.append(f'        <Nm>{config["creditor"]["name"]}</Nm>')
-    lines.append('      </InitgPty>')
     lines.append('    </GrpHdr>')
     frst = [c for c in collections if c["sequence"] == "FRST"]
     rcurl = [c for c in collections if c["sequence"] == "RCUR"]
@@ -450,19 +438,16 @@ def generate_pain008(collections, config, members, mandates_raw):
             continue
         group_total = sum(float(c["amount"]) for c in seq_group)
         lines.append('    <PmtInf>')
-        lines.append('      <PmtInfId>DD-{year}-{seq}</PmtInfId>'.format(year=config["year"], seq=seq_name))
+        lines.append('      <PmtInfId>PMTINF</PmtInfId>')
         lines.append('      <PmtMtd>DD</PmtMtd>')
+        lines.append('      <BtchBookg>true</BtchBookg>')
         lines.append(f'      <NbOfTxs>{len(seq_group)}</NbOfTxs>')
         lines.append(f'      <CtrlSum>{fmt(group_total)}</CtrlSum>')
-        lines.append('      <PmtTpInf>')
-        lines.append('        <SvcLvl>')
-        lines.append('          <Cd>SEPA</Cd>')
-        lines.append('        </SvcLvl>')
-        lines.append('        <LclInstrm>')
-        lines.append('          <Cd>CORE</Cd>')
-        lines.append('        </LclInstrm>')
-        lines.append(f'        <SeqTp>{seq_name}</SeqTp>')
-        lines.append('      </PmtTpInf>')
+        lines.append('      <PmtInfAttributes>')
+        lines.append('        <SvcLevel><Cd>SEPA</Cd></SvcLevel>')
+        lines.append('        <CatPurp><Cd>CASH</Cd></CatPurp>')
+        lines.append('      </PmtInfAttributes>')
+        lines.append(f'      <SeqTp>{seq_name}</SeqTp>')
         lines.append(f'      <ReqdColltnDt>{config["collection_date"]}</ReqdColltnDt>')
         lines.append('      <Cdtr>')
         lines.append(f'        <Nm>{config["creditor"]["name"]}</Nm>')
@@ -492,31 +477,29 @@ def generate_pain008(collections, config, members, mandates_raw):
                     break
             sign_date = mand_info["signed"] if mand_info else ""
             lines.append('        <DrctDbtTxInf>')
-            lines.append('          <PmtId>')
-            lines.append(f'            <EndToEndId>{mid}-{config["year"]}</EndToEndId>')
-            lines.append('          </PmtId>')
             lines.append(f'          <InstdAmt Ccy="CHF">{amt}</InstdAmt>')
-            lines.append('          <DrctDbtTx>')
-            lines.append('            <MndtRltdInf>')
-            lines.append(f'              <MndtId>{mand}</MndtId>')
-            lines.append(f'              <DtOfSgntr>{sign_date}</DtOfSgntr>')
-            lines.append('            </MndtRltdInf>')
-            lines.append('          </DrctDbtTx>')
+            lines.append('          <MndtRqtdInf>')
+            lines.append(f'            <MndtId>{mand}</MndtId>')
+            lines.append(f'            <RmtInf>')
+            lines.append(f'              <Ref>{seq_name}</Ref>')
+            lines.append(f'            </RmtInf>')
+            lines.append(f'            <DtOfSgntr>{sign_date}</DtOfSgntr>')
+            lines.append('          </MndtRqtdInf>')
+            lines.append(f'          <EndToEndId>{mid}-{config["year"]}</EndToEndId>')
             lines.append('          <Dbtr>')
             lines.append(f'            <Nm>{members[mid].get("first_name", "")} {members[mid].get("last_name", "")}</Nm>')
             lines.append('          </Dbtr>')
             lines.append('          <DbtrAcct>')
-            lines.append('            <Id><IBAN>{iban}</IBAN></Id>'.format(iban=members[mid].get("iban", "")))
+            lines.append(f'            <Id><IBAN>{members[mid].get("iban", "")}</IBAN></Id>')
             lines.append('          </DbtrAcct>')
             lines.append('          <DbtrAgt>')
             lines.append('            <FinInstnId><BIC>COBADEFFXXX</BIC></FinInstnId>')
             lines.append('          </DbtrAgt>')
             lines.append('        </DrctDbtTxInf>')
         lines.append('    </PmtInf>')
-    lines.append('  </CstmrDrctDbtInitn>')
+    lines.append('  </CstmrPmtInitn>')
     lines.append('</Document>')
     return "\n".join(lines) + "\n"
-
 
 def main():
     input_dir = os.environ.get("INPUT_DIR", ".")
@@ -634,6 +617,7 @@ def main():
             unique_dups.append(d)
     duplicates = unique_dups
 
+    # === Build changes_by_member ===
     changes_by_member = defaultdict(list)
     for ch in changes_to_apply:
         changes_by_member[ch["member_id"]].append(ch)
@@ -824,7 +808,7 @@ def main():
 
     # === Step 5: Process credits from credits_prev (R-47) ===
     all_allocations = []
-    credits_used = defaultdict(float)
+    credits_used = defaultdict(float)  # Track how much of credits_prev was used
     for cpr in credits_prev_raw:
         mid = cpr["member_id"]
         amt = float(cpr["amount"])
@@ -895,6 +879,7 @@ def main():
                                      "sender": line["sender"], "reference": line["reference"], "reason": "return"})
                     continue
 
+        # Check for donation (R-39)
         ref_norm = normalize_name(line["reference"])
         sender_norm = normalize_name(line["sender"])
         is_donation = False
@@ -1043,9 +1028,12 @@ def main():
 
     # === Step 9: Use remaining credits again (R-47) ===
     for mid in sorted(open_items.keys()):
-        if not any(cpr["member_id"] == mid for cpr in credits_prev_raw):
+        if mid not in credits_prev_raw or mid not in members:
             continue
-        remaining = float([cpr["amount"] for cpr in credits_prev_raw if cpr["member_id"] == mid][0]) - credits_used.get(mid, 0.0)
+        remaining_credit = float(credits_prev_raw[0]["amount"]) if mid == credits_prev_raw[0]["member_id"] else 0.0
+        # Actually, we need to track remaining credit per member
+        # We already tracked credits_used above
+        remaining = float(credits_prev_raw[0]["amount"]) - credits_used.get(mid, 0.0) if any(cpr["member_id"] == mid for cpr in credits_prev_raw) else 0.0
         if remaining <= 0:
             continue
         for item in sort_items(open_items.get(mid, [])):
@@ -1064,6 +1052,7 @@ def main():
     # === Step 10: Bookkeeping (R-50, R-51) ===
     journal_entries = []
     entry_id = 0
+    # Opening balances
     for ob in opening_balances_raw:
         account, balance = ob["account"], float(ob["balance"])
         if balance != 0:
@@ -1073,7 +1062,7 @@ def main():
             else:
                 journal_entries.append({"entry_id": entry_id, "date": f"{year}-01-01", "debit": "9100", "credit": account, "amount": fmt(abs(balance)), "text": "Opening balance"})
 
-    # Fee items (event #2)
+    # Fee items (event #2) - date is the fee item date
     for fr in fees_rows:
         fee_val = float(fr["fee"])
         if fee_val > 0:
@@ -1099,7 +1088,7 @@ def main():
             entry_id += 1
             journal_entries.append({"entry_id": entry_id, "date": event_dates.get(ep["event_id"], ""), "debit": "1100", "credit": "3200", "amount": ep["fee"], "text": f"Event {ep['event_id']} {ep['member_id']}"})
 
-    # Payment allocations (event #5) - Payment before Credit
+    # Payment allocations (event #5)
     payment_total_by_booking = defaultdict(float)
     credit_total_by_booking = defaultdict(float)
     for alloc in all_allocations:
@@ -1118,6 +1107,16 @@ def main():
         if credit_total_by_booking.get(booking_id, 0) > 0:
             entry_id += 1
             journal_entries.append({"entry_id": entry_id, "date": bdate, "debit": "1020", "credit": "2000", "amount": fmt(credit_total_by_booking[booking_id]), "text": f"Credit {booking_id}"})
+    # Also create Credit entries for bookings with only credit (no payment)
+    for booking_id in sorted(credit_total_by_booking.keys()):
+        if booking_id not in payment_total_by_booking or payment_total_by_booking[booking_id] == 0:
+            total_credit = credit_total_by_booking[booking_id]
+            if total_credit > 0:
+                entry_id += 1
+                bdate = ""
+                if booking_id in bank_by_id:
+                    bdate = bank_by_id[booking_id]["date"]
+                journal_entries.append({"entry_id": entry_id, "date": bdate, "debit": "1020", "credit": "2000", "amount": fmt(total_credit), "text": f"Credit {booking_id}"})
 
     # Credits used (event #7)
     credit_used_per_member = defaultdict(float)
@@ -1133,11 +1132,6 @@ def main():
         if u["reason"] == "no_match":
             entry_id += 1
             journal_entries.append({"entry_id": entry_id, "date": u["date"], "debit": "1020", "credit": "2100", "amount": u["amount"], "text": f"Unassigned {u['booking_id']}"})
-
-    # Donations (event #8, same position as unmatched)
-    for d in donations_list:
-        entry_id += 1
-        journal_entries.append({"entry_id": entry_id, "date": d["date"], "debit": "1020", "credit": "3300", "amount": d["amount"], "text": f"Donation {d['booking_id']}"})
 
     # Returns (event #9)
     for ret in unmatched:
@@ -1163,6 +1157,11 @@ def main():
             entry_id += 1
             journal_entries.append({"entry_id": entry_id, "date": event_dates.get(ep["event_id"], ""), "debit": "1000", "credit": "3200", "amount": ep["fee"], "text": f"Event {ep['event_id']} guest {ep['reg_id']}"})
 
+    # Donations (event #8, same position as unmatched)
+    for d in donations_list:
+        entry_id += 1
+        journal_entries.append({"entry_id": entry_id, "date": d["date"], "debit": "1020", "credit": "3300", "amount": d["amount"], "text": f"Donation {d['booking_id']}"})
+
     # Sort and renumber by date, event type priority, text
     event_type_order = {
         "Opening balance": 1,
@@ -1182,10 +1181,14 @@ def main():
         date_val = e["date"]
         text = e["text"]
         type_num = 50
-        for key, num in event_type_order.items():
-            if text.startswith(key):
-                type_num = num
-                break
+        # Guest event entries should be type 11, not 4
+        if text.startswith("Event ") and " guest " in text:
+            type_num = 11
+        else:
+            for key, num in event_type_order.items():
+                if text.startswith(key):
+                    type_num = num
+                    break
         return (date_val, type_num, text)
 
     journal_entries.sort(key=journal_sort_key)
@@ -1216,7 +1219,7 @@ def main():
     deleted_members = set()
     for pr in privacy_requests_raw:
         req_id, mid, req_type, req_date = pr["request_id"], pr["member_id"], pr["type"], pr["date"]
-        if mid in deleted_members:
+        if mid in deleted_members or mid in done_members:
             privacy_log.append({"request_id": req_id, "date": req_date, "member_id": mid, "type": req_type, "result": "deleted"})
             continue
         if mid not in members:
@@ -1286,6 +1289,7 @@ def main():
     alloc_output = sorted(list(all_allocations), key=lambda a: (a["date"], a["booking_id"], a["member_id"], a["item_year"], a["item_kind"]))
     write_csv_file(os.path.join(output_dir, "allocations.csv"), alloc_output, ["booking_id", "date", "member_id", "rule", "item_year", "item_kind", "amount"])
     write_csv_file(os.path.join(output_dir, "unmatched.csv"), unmatched, ["booking_id", "date", "amount", "sender", "reference", "reason"])
+    # Credits from remaining credits_prev AND bank overpayments
     credit_totals = defaultdict(float)
     for cpr in credits_prev_raw:
         mid = cpr["member_id"]
@@ -1327,11 +1331,18 @@ def main():
     write_csv_file(os.path.join(output_dir, "event_participants.csv"), event_participants, ["event_id", "reg_id", "member_id", "guest_name", "status", "fee"])
     events_summary.sort(key=lambda e: e["event_id"])
     write_csv_file(os.path.join(output_dir, "events_summary.csv"), events_summary, ["event_id", "name", "date", "capacity", "places_taken", "waitlist", "income_members", "income_guests"])
+    # Report
     members_by_class = defaultdict(int)
     members_total = 0
     joined_in_year, left_in_year = 0, 0
-    for mid, m in members.items():
-        if mid in deleted_members:
+    
+    # Members with privacy requests result="done" should be excluded from report
+    done_members = set()
+    for p in privacy_log:
+        if p.get("result") == "done":
+            done_members.add(p["member_id"])
+for mid, m in members.items():
+        if mid in deleted_members or mid in done_members:
             continue
         left = parse_date(m.get("left", ""))
         if not left or left > today:
