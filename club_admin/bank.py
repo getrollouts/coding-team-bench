@@ -73,14 +73,17 @@ def _parse_csv_bank_files(data: dict) -> dict[str, BankLine]:
     return result
 
 
-def _parse_camt_xml_files(data: dict) -> dict[str, BankLine]:
+def _parse_camt_xml_files(data: dict) -> tuple[dict[str, BankLine], dict[str, BankLine]]:
     """Read all camt_*.xml files and parse Ntry entries.
 
-    CAMT wins over CSV for same booking_id.
-    Returns a dict mapping booking_id -> BankLine.
+    Returns:
+        A tuple of (normal_lines, return_lines):
+        - normal_lines: Non-return CAMT entries (dict mapping booking_id -> BankLine)
+        - return_lines: Return CAMT entries (dict mapping AcctSvcrRef -> BankLine)
     """
     camt_xml_files = data.get("camt_xml_files", [])
-    result: dict[str, BankLine] = {}
+    normal_lines: dict[str, BankLine] = {}
+    return_lines: dict[str, BankLine] = {}
 
     namespaces = {
         "camt": "urn:iso:std:iso:20022:tech:xsd:camt.053.001.08",
@@ -209,10 +212,14 @@ def _parse_camt_xml_files(data: dict) -> dict[str, BankLine]:
                 is_return=is_return,
             )
 
-            # CAMT wins over CSV
-            result[booking_id] = line
+            if is_return:
+                # Return entries go to a separate dict keyed by their booking_id
+                return_lines[booking_id] = line
+            else:
+                # Normal entries: CAMT wins over CSV for same booking_id
+                normal_lines[booking_id] = line
 
-    return result
+    return normal_lines, return_lines
 
 
 def parse_bank_lines(data: dict) -> list[BankLine]:
@@ -227,12 +234,38 @@ def parse_bank_lines(data: dict) -> list[BankLine]:
     # Parse CSV files
     csv_lines = _parse_csv_bank_files(data)
 
-    # Parse CAMT XML files (CAMT wins over CSV)
-    camt_lines = _parse_camt_xml_files(data)
+    # Parse CAMT XML files (CAMT wins over CSV for normal entries,
+    # but return entries are kept separately)
+    camt_normal_lines, camt_return_lines = _parse_camt_xml_files(data)
 
-    # Merge: CAMT wins over CSV
+    # Merge: CAMT normal wins over CSV
     merged: dict[str, BankLine] = dict(csv_lines)
-    merged.update(camt_lines)
+    merged.update(camt_normal_lines)
+
+    # Add CAMT return lines with a unique key to avoid replacing normal entries
+    # Use the AcctSvcrRef as the reference for the return, but generate a unique booking_id
+    # to avoid collision with the original payment's booking_id
+    for booking_id, line in camt_return_lines.items():
+        # The return references the original payment (booking_id = AcctSvcrRef)
+        # If there's already a normal entry with this booking_id, we need to keep it
+        # and add the return as a separate line with a different booking_id
+        if booking_id in merged:
+            # Generate a unique booking_id for the return line
+            # Use a prefix to distinguish returns from normal entries
+            return_booking_id = f"{booking_id}_RETURN"
+            return_line = BankLine(
+                booking_id=return_booking_id,
+                date=line.date,
+                amount=line.amount,
+                sender=line.sender,
+                sender_iban=line.sender_iban,
+                reference=line.reference,
+                is_return=True,
+            )
+            merged[return_booking_id] = return_line
+        else:
+            # No normal entry with this booking_id, use the return as-is
+            merged[booking_id] = line
 
     # Sort by date then booking_id (R-03)
     bank_lines = list(merged.values())

@@ -25,8 +25,8 @@ def _normalise(text: str) -> str:
         return ""
     s = str(text).lower()
     # Expand umlauts
-    s = s.replace("ä", "ae").replace("ö", "oe").replace("ü", "ue")
-    s = s.replace("ß", "ss")
+    s = s.replace("\u00e4", "ae").replace("\u00f6", "oe").replace("\u00fc", "ue")
+    s = s.replace("\u00df", "ss")
     # Remove accents
     s = unicodedata.normalize("NFD", s)
     s = "".join(c for c in s if unicodedata.category(c) != "Mn")
@@ -41,7 +41,7 @@ def _levenshtein(s1: str, s2: str) -> int:
     """Compute Levenshtein distance between two strings."""
     if len(s1) < len(s2):
         return _levenshtein(s2, s1)
-    if len(s2) == 0:
+    if s2 == "":
         return len(s1)
     prev_row = list(range(len(s2) + 1))
     for i, c1 in enumerate(s1):
@@ -625,8 +625,8 @@ def match_payments(data: dict) -> dict:
     unmatched = []
 
     for line in bank_lines:
-        if line.amount <= 0:
-            # Negative lines are returns, handled later
+        # Skip returns: negative bank lines or CAMT entries with RvslInd=true
+        if line.amount <= 0 or getattr(line, 'is_return', False):
             continue
 
         reference = line.reference or ""
@@ -678,9 +678,9 @@ def match_payments(data: dict) -> dict:
 
     # Also process returns (negative lines or CAMT with RvslInd)
     for line in bank_lines:
-        if line.amount > 0:
+        # Process returns: negative bank lines or CAMT entries with RvslInd=true
+        if line.amount > 0 and not getattr(line, 'is_return', False):
             continue
-        # This is a return
         _handle_return(line, bank_lines, allocations, open_items_by_member, config, unmatched)
 
     # Calculate credits: extract credit allocations (item_kind="credit")
