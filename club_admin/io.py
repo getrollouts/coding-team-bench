@@ -29,7 +29,10 @@ def read_csv_file(path: str) -> pd.DataFrame:
     """
     if not os.path.exists(path):
         return pd.DataFrame()
-    return pd.read_csv(path, dtype=str)
+    try:
+        return pd.read_csv(path, dtype=str)
+    except pd.errors.EmptyDataError:
+        return pd.DataFrame()
 
 
 def read_json_file(path: str) -> dict[str, Any]:
