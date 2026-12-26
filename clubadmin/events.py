@@ -307,6 +307,7 @@ def process_events(members: List[Dict[str, str]], events: List[Dict[str, str]],
                             'amount_open': price,
                             'event_id': eid,
                             '_is_guest': True,
+                            'reg_id': reg_id,
                         })
             
             participants.append({

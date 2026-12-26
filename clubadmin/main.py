@@ -230,7 +230,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         payments_mod = load_module("clubadmin.payments")
         all_bank_lines = raw_bank_csv + raw_camt
         original_open_items = copy.deepcopy(open_items)
-        allocations, credits, unmatched, open_items = payments_mod.allocate_payments(
+        allocations, credits, unmatched, open_items, donations = payments_mod.allocate_payments(
             all_bank_lines, open_items, raw_credits_prev, config, members, raw_members
         )
         alloc_rows = payments_mod.compute_allocations(allocations)
@@ -255,6 +255,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         allocations = []
         credits = []
         unmatched = []
+        donations = []
         original_open_items = []
         write_csv(output_dir, "allocations.csv", [],
                   ["booking_id", "date", "member_id", "rule", "item_year", "item_kind", "amount"])
@@ -320,19 +321,61 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         write_csv(output_dir, "collections.csv", [],
                   ["mandate_id", "member_id", "sequence", "amount"])
         write_text_file(output_dir, "pain008.xml", "")
+    all_donations = []
     try:
         print("Step 9: Creating bookkeeping...", file=sys.stderr)
         book_mod = load_module("clubadmin.bookkeeping")
-        journal_entries, trial_balance, closing_data = book_mod.create_journal_entries(
+        # Only pass member event fees (not guest) to bookkeeping as event_fees
+        # Guest event fees are passed separately as guest_event_fees
+        member_event_fee_items_for_bookkeeping = [e for e in (event_fee_items or []) if not e.get('_is_guest', False)]
+        journal_entries, trial_balance, closing_data, book_donations = book_mod.create_journal_entries(
             members, open_items, allocations, credits, raw_expenses,
-            raw_opening_balances, config, event_fee_items or [], original_open_items or [],
-            reminder_items or [], [], unmatched or [], guest_event_fee_items_for_bookkeeping or []
+            raw_opening_balances, config, member_event_fee_items_for_bookkeeping, original_open_items or [],
+            reminder_items or [], [], unmatched or [], guest_event_fee_items_for_bookkeeping or [],
+            payments_donations=donations or []
         )
+        # Combine donations from payments (already filtered) with any from bookkeeping
+        # Deduplicate by booking_id
+        all_donations = list(donations or [])
+        seen_bids = {d['booking_id'] for d in all_donations}
+        for d in (book_donations or []):
+            if isinstance(d, dict) and d.get('booking_id') not in seen_bids:
+                all_donations.append(d)
+                seen_bids.add(d['booking_id'])
+            elif isinstance(d, tuple):
+                bid = d[0]
+                if bid not in seen_bids:
+                    all_donations.append({
+                        "booking_id": d[0],
+                        "date": d[1],
+                        "amount": f"{float(d[2]):.2f}",
+                        "sender": d[3],
+                    })
+                    seen_bids.add(bid)
         write_csv(output_dir, "journal.csv", journal_entries,
                   ["entry_id", "date", "debit", "credit", "amount", "text"])
         write_csv(output_dir, "trial_balance.csv", trial_balance,
                   ["account", "debit", "credit", "balance"])
         write_json(output_dir, "closing.json", closing_data)
+        if all_donations:
+            # Convert tuples to dicts if needed
+            normalized_donations = []
+            for d in all_donations:
+                if isinstance(d, dict):
+                    normalized_donations.append(d)
+                else:
+                    # Tuple format: (bid, date, amount, sender)
+                    normalized_donations.append({
+                        "booking_id": d[0],
+                        "date": d[1],
+                        "amount": f"{float(d[2]):.2f}",
+                        "sender": d[3],
+                    })
+            write_csv(output_dir, "donations.csv", normalized_donations,
+                     ["booking_id", "date", "amount", "sender"])
+        else:
+            write_csv(output_dir, "donations.csv", [],
+                     ["booking_id", "date", "amount", "sender"])
         print("Step 9: OK", file=sys.stderr)
     except Exception as e:
         print(f"Step 9 FAILED: {e}", file=sys.stderr)

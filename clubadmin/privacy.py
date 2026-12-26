@@ -8,6 +8,8 @@ import json
 import os
 from typing import List, Dict, Any, Optional
 
+from clubadmin.output import format_amount
+
 
 def process_privacy_requests(members: List[Dict[str, str]],
                              privacy_requests: List[Dict[str, str]],
@@ -176,14 +178,36 @@ def process_privacy_requests(members: List[Dict[str, str]],
                 if a['member_id'] == member_id:
                     member_changes.append(a)
             
-            # Get fees for this member
-            member_fees = [f for f in fees if f['member_id'] == member_id]
+            # Get fees for this member (format like CSV output)
+            member_fees = []
+            for f in fees:
+                if f['member_id'] == member_id:
+                    formatted = dict(f)
+                    formatted['fee'] = format_amount(float(f.get('fee', 0)))
+                    member_fees.append(formatted)
             
-            # Get allocations for this member
-            member_allocations = [a for a in allocations if a['member_id'] == member_id]
+            # Get allocations for this member (format amounts and year)
+            member_allocations = []
+            for a in allocations:
+                if a['member_id'] == member_id:
+                    formatted = dict(a)
+                    formatted['amount'] = format_amount(float(a.get('amount', 0)))
+                    formatted['item_year'] = str(a.get('item_year', ''))
+                    member_allocations.append(formatted)
             
-            # Get open items for this member
-            member_open = [item for item in open_items if item['member_id'] == member_id]
+            # Get open items for this member (format like CSV output)
+            member_open = []
+            for item in open_items:
+                if item['member_id'] == member_id:
+                    formatted = {
+                        'member_id': item['member_id'],
+                        'year': str(item['year']),
+                        'kind': item['kind'],
+                        'date': item['date'],
+                        'amount_original': format_amount(float(item['amount_original'])),
+                        'amount_open': format_amount(float(item['amount_open'])),
+                    }
+                    member_open.append(formatted)
             
             # Get reminders for this member
             member_reminders = [r for r in reminders if r['member_id'] == member_id]
@@ -201,7 +225,7 @@ def process_privacy_requests(members: List[Dict[str, str]],
                 'events': member_events
             }
             
-            privacy_files[member_id] = json.dumps(privacy_data, indent=' ', ensure_ascii=False)
+            privacy_files[f"{member_id}.json"] = json.dumps(privacy_data, indent=' ', ensure_ascii=False)
             
             privacy_log.append({
                 'request_id': request_id,

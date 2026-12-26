@@ -422,6 +422,30 @@ def _find_unique_matches_at_seq(text, seq_len, members):
         return list(unique_matches.keys())[0]
     return None
 
+
+def _normalize_text(text: str) -> str:
+    """Normalize text for comparison (R-11)."""
+    import unicodedata
+    text = text.lower()
+    replacements = [('ä', 'ae'), ('ö', 'oe'), ('ü', 'ue'), ('ß', 'ss')]
+    for old, new in replacements:
+        text = text.replace(old, new)
+    text = unicodedata.normalize('NFD', text)
+    text = ''.join(c for c in text if unicodedata.category(c) != 'Mn')
+    text = re.sub(r'[^a-z]', ' ', text)
+    text = re.sub(r'\s+', ' ', text).strip()
+    return text
+
+
+def _is_donation(text: str) -> bool:
+    """Check if text contains 'spende' or 'donation' as a word (R-39)."""
+    if re.search(r'\bspende\b', text, re.IGNORECASE):
+        return True
+    if re.search(r'\bdonation\b', text, re.IGNORECASE):
+        return True
+    return False
+
+
 def match_payment(bank_line: Dict[str, str], members: List[Dict[str, str]],
                   open_items: List[Dict[str, str]],
                   config: Dict[str, Any],
@@ -434,6 +458,19 @@ def match_payment(bank_line: Dict[str, str], members: List[Dict[str, str]],
     date = bank_line.get('date', '')
 
     members_by_id = {m['member_id']: m for m in members}
+
+    # R-39: Donations - check BEFORE R-40
+    norm_ref = _normalize_text(reference)
+    norm_sender = _normalize_text(sender)
+    if _is_donation(norm_ref) or _is_donation(norm_sender):
+        return [{
+            'booking_id': booking_id,
+            'date': date,
+            'amount': amount,
+            'sender': sender,
+            'reference': reference,
+            'reason': 'donation',
+        }]
 
     # R-40: Member number in reference
     member_ids = _extract_member_ids_from_reference(reference, members_by_id)
@@ -591,6 +628,7 @@ def allocate_payments(bank_lines: List[Dict[str, str]], open_items: List[Dict[st
 
     all_allocations = []
     all_unmatched = []
+    all_donations = []
     returned_booking_ids = set()
     returned_members = set()
 
@@ -688,6 +726,16 @@ def allocate_payments(bank_lines: List[Dict[str, str]], open_items: List[Dict[st
             continue
 
         matches = match_payment(bank_line, members, open_items, config, raw_members)
+
+        # Handle donations (R-39)
+        if matches and matches[0].get('reason') == 'donation':
+            all_donations.append({
+                'booking_id': matches[0]['booking_id'],
+                'date': matches[0]['date'],
+                'amount': format_amount(float(matches[0].get('amount', 0))),
+                'sender': matches[0].get('sender', ''),
+            })
+            continue
 
         if matches and matches[0].get('reason') == 'no_match':
             all_unmatched.append({
@@ -827,7 +875,7 @@ def allocate_payments(bank_lines: List[Dict[str, str]], open_items: List[Dict[st
         if credit_amount > 0:
             final_credits[member_id] += credit_amount
 
-    return all_allocations, final_credits, all_unmatched, open_items
+    return all_allocations, final_credits, all_unmatched, open_items, all_donations
 
 
 def compute_allocations(allocations: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
