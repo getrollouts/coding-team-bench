@@ -707,3 +707,13 @@ def match_payments(data: dict) -> dict:
     data["matched"] = result
 
     return result
+
+
+def _match_r45(reference: str, members: list[Member]) -> list[Member]:
+    """R-45: Several member ids in reference.
+
+    Returns list of matching members when multiple ids found.
+    Members are returned in the order they first appear in the reference.
+    Returns empty list if fewer than 2 member IDs found.
+    """
+    return _find_r45_members(reference, members)
