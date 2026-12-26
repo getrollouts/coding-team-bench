@@ -37,10 +37,12 @@ def compute_reminders(data: dict) -> list[ReminderRecord]:
     year = config.get('year', 2026)
     today_str = config.get('today', f'{year}-12-15')
     due_date_str = config.get('due_date', f'{year}-03-31')
+    collection_date_str = config.get('collection_date', f'{year+1}-01-15')
     reminder_fees = config.get('reminder_fees', {'1': 0, '2': 10, '3': 20})
 
     today = date.fromisoformat(today_str)
     due_date = date.fromisoformat(due_date_str)
+    collection_date = date.fromisoformat(collection_date_str)
 
     members_current = data.get('members_current', [])
     open_items = data.get('open_items', [])
@@ -56,16 +58,58 @@ def compute_reminders(data: dict) -> list[ReminderRecord]:
             if mid:
                 blocked_members.add(mid)
 
+    # Build member lookup for R-80 active mandate check
+    member_lookup = {}
+    if isinstance(members_current, pd.DataFrame) and not members_current.empty:
+        for _, row in members_current.iterrows():
+            mid = str(row.get('member_id', '')).strip()
+            if mid:
+                member_lookup[mid] = row
+    elif isinstance(members_current, list):
+        for m in members_current:
+            if hasattr(m, 'member_id'):
+                member_lookup[m.member_id] = m
+
     # Build a set of members with active mandates (R-80)
+    # R-80: A mandate with status=active and signed <= today,
+    # whose member has not left before collection_date.
     active_mandate_members = set()
     if isinstance(mandates_df, pd.DataFrame) and not mandates_df.empty:
         for _, row in mandates_df.iterrows():
             if str(row.get('status', '')).strip() == 'active':
                 mid = str(row.get('member_id', '')).strip()
-                if mid:
-                    active_mandate_members.add(mid)
+                signed_str = str(row.get('signed', '')).strip()
+                if mid and signed_str:
+                    try:
+                        signed = date.fromisoformat(signed_str)
+                        if signed <= today:
+                            # Check if member has not left before collection_date
+                            member_info = member_lookup.get(mid)
+                            if member_info is not None:
+                                if isinstance(member_info, dict):
+                                    left_str = str(member_info.get('left', '')).strip()
+                                else:
+                                    left_str = str(getattr(member_info, 'left', '')).strip()
+                                # If member has not left (empty left), they are still a member
+                                # If member has left, check if left < collection_date
+                                if not left_str:
+                                    # Member hasn't left, so they are still active
+                                    active_mandate_members.add(mid)
+                                else:
+                                    try:
+                                        left_date = date.fromisoformat(left_str)
+                                        if left_date >= collection_date:
+                                            # Member left after or on collection_date, mandate is active
+                                            active_mandate_members.add(mid)
+                                        # else: member left before collection_date, mandate is NOT active
+                                    except (ValueError, TypeError):
+                                        # Can't parse left date, assume active
+                                        active_mandate_members.add(mid)
+                    except (ValueError, TypeError):
+                        pass
 
     # Build previous reminder levels per member per year
+    # R-61: Filter by rem_year == year to only consider the current billed year
     prev_levels = {}
     if isinstance(reminders_prev_df, pd.DataFrame) and not reminders_prev_df.empty:
         for _, row in reminders_prev_df.iterrows():
@@ -85,18 +129,6 @@ def compute_reminders(data: dict) -> list[ReminderRecord]:
                 member_open_items[mid] = []
             member_open_items[mid].append(item)
 
-    # Build member lookup
-    member_lookup = {}
-    if isinstance(members_current, pd.DataFrame) and not members_current.empty:
-        for _, row in members_current.iterrows():
-            mid = str(row.get('member_id', '')).strip()
-            if mid:
-                member_lookup[mid] = row
-    elif isinstance(members_current, list):
-        for m in members_current:
-            if hasattr(m, 'member_id'):
-                member_lookup[m.member_id] = m
-
     reminders = []
 
     for mid in sorted(member_open_items.keys()):
@@ -106,7 +138,7 @@ def compute_reminders(data: dict) -> list[ReminderRecord]:
         # R-62: Skip blocked members
         if mid in blocked_members:
             continue
-        # R-62: Skip members with active mandate
+        # R-62: Skip members with active mandate (R-80)
         if mid in active_mandate_members:
             continue
         # R-62: Skip members with total open amount below 5.00
@@ -146,7 +178,7 @@ def compute_reminders(data: dict) -> list[ReminderRecord]:
         if days_overdue <= 0:
             continue
 
-        # R-61: Determine level
+        # R-61: Determine level from overdue days
         if days_overdue > 74:
             level = 3
         elif days_overdue > 44:
