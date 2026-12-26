@@ -35,7 +35,7 @@ def create_open_items(data: dict) -> list[OpenItem]:
     1. Read open_items_prev.csv for items from earlier years (dated 01-01 of their year)
     2. Create fee items from fees.csv (F-10) for the billed year
        (dated 01-01 of year or join date if later)
-    3. Event fee items from section 10 will be merged later (by T11)
+    3. Event fee items from section 10
     4. R-30: Order items - older year first; within year: fee, event, return_fee, reminder_fee;
        then by date; then event_id
     5. Sort per R-02: member_id ascending, then by date ascending, then other columns
@@ -123,6 +123,7 @@ def create_open_items(data: dict) -> list[OpenItem]:
             date=item['date'],
             amount_original=item['amount'],
             amount_open=item['amount'],
+            event_id=item.get('event_id', ''),
         )
         items.append(oi)
     
@@ -137,7 +138,7 @@ def create_open_items(data: dict) -> list[OpenItem]:
             item.year,
             kind_order.get(item.kind, 99),
             item.date,
-            '',
+            getattr(item, 'event_id', ''),
         )
     
     items.sort(key=sort_key)

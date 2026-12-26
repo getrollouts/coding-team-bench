@@ -323,6 +323,46 @@ def write_event_participants(data):
     write_csv_file(data['output_dirs']['output_dir'], 'event_participants.csv', df)
 
 
+def create_event_open_items(data):
+    """Create open items for events from event_participants.
+    
+    This is called before payments processing to add event fee items
+    to the open_items list.
+    """
+    participants = data.get('event_participants', [])
+    if not participants:
+        return []
+    
+    from club_admin.datatypes import OpenItem
+    
+    # Build event lookup for dates
+    events_df = data.get('events', pd.DataFrame())
+    event_dates = {}
+    if isinstance(events_df, pd.DataFrame) and not events_df.empty:
+        for _, row in events_df.iterrows():
+            event_dates[row['event_id']] = row['date']
+    
+    event_items = []
+    for p in participants:
+        if p.status in ('place', 'cancelled_late') and p.fee > 0:
+            # Skip if member_id is NaN or empty
+            if not p.member_id or str(p.member_id).strip() == '' or str(p.member_id) == 'nan':
+                continue
+            event_date = event_dates.get(p.event_id, p.event_id)
+            event_year = int(event_date[:4]) if len(event_date) >= 4 else 2026
+            event_items.append(OpenItem(
+                member_id=p.member_id,
+                year=event_year,
+                kind='event',
+                date=event_date,
+                amount_original=p.fee,
+                amount_open=p.fee,
+                event_id=p.event_id,
+            ))
+    
+    return event_items
+
+
 def write_events_summary(data):
     """Write events_summary.csv (F-61)."""
     summaries = data.get('events_summary', [])

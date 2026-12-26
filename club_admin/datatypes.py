@@ -110,6 +110,7 @@ class OpenItem:
     date: str
     amount_original: float
     amount_open: float
+    event_id: str = ""
 
 
 @dataclass

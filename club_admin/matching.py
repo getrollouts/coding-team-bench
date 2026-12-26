@@ -103,11 +103,12 @@ def _match_r40(reference: str, members: list[Member]) -> list[Member]:
     return []
 
 
-def _match_r45(reference: str, members: list[Member]) -> list[Member]:
+def _find_r45_members(reference: str, members: list[Member]) -> list[Member]:
     """R-45: Several member ids in reference.
 
     Returns list of matching members when multiple ids found.
     Members are returned in the order they first appear in the reference.
+    Returns empty list if fewer than 2 member IDs found.
     """
     all_member_ids = [m.member_id for m in members]
     found_ids = _find_member_ids_in_reference(reference, all_member_ids)
@@ -115,11 +116,11 @@ def _match_r45(reference: str, members: list[Member]) -> list[Member]:
     if len(found_ids) >= 2:
         # Find positions of each member id in the reference
         positions = []
-        for mid in all_member_ids:
+        for mid in found_ids:
             digits = mid[1:]
             pattern = r"(?<![a-zA-Z0-9])m[ -]?" + re.escape(digits) + r"(?![a-zA-Z0-9])"
             match = re.search(pattern, reference, re.IGNORECASE)
-            if match and mid in found_ids:
+            if match:
                 positions.append((match.start(), mid))
 
         # Sort by position in reference
@@ -128,9 +129,11 @@ def _match_r45(reference: str, members: list[Member]) -> list[Member]:
 
         # Return actual member objects in order
         members_by_id = {m.member_id: m for m in members}
-        return [members_by_id[mid] for mid in ordered_ids]
+        return [members_by_id[mid] for mid in ordered_ids if mid in members_by_id]
 
     return []
+
+
 def _match_r41(reference: str, sender: str, members: list[Member]) -> list[Member]:
     """R-41: Normalised reference or sender contains familie/family/fam followed by
     a word matching normalised last_name of a member with a family_id.
@@ -224,7 +227,7 @@ def _match_r42_with_sender_iban(sender_iban: str, members: list[Member]) -> list
 
     matching = []
     for m in members:
-        if m.iban:
+        if m.iban and isinstance(m.iban, str):
             normalised_member_iban = m.iban.replace(" ", "").upper()
             if normalised_sender_iban == normalised_member_iban:
                 matching.append(m)
@@ -351,18 +354,230 @@ def _match_r41_with_sender_iban(reference: str, sender: str, sender_iban: str,
                 if m.iban and m.family_id in matched_families:
                     normalised_member_iban = m.iban.replace(" ", "").upper()
                     if normalised_sender_iban == normalised_member_iban:
-                        # Check if exactly one member with this IBAN
+                        # Check if exactly one member
                         ibans = [mm.iban.replace(" ", "").upper() for mm in members_with_family
                                  if mm.iban and mm.iban.replace(" ", "").upper() == normalised_sender_iban]
                         if len(ibans) == 1:
-                            return [m]
+                            # Return ALL members of the matched member's family
+                            return [mm for mm in members_with_family if mm.family_id == m.family_id]
 
         # Try R-43 on sender only
         r43_matches = _match_r43("", sender, [m for m in members_with_family if m.family_id in matched_families])
         if r43_matches and len(r43_matches) == 1:
-            return r43_matches
+            # Return ALL members of the matched member's family
+            return [mm for mm in members_with_family if mm.family_id == r43_matches[0].family_id]
 
     return []
+
+
+def _allocate_payment(line, member, allocations, open_items_by_member, rule):
+    """Allocate a payment to a member's open items per R-46."""
+    amount = line.amount
+    remaining = amount
+
+    items = open_items_by_member.get(member.member_id, [])
+
+    for item in items:
+        if remaining <= 0:
+            break
+        if item.amount_open <= 0:
+            continue
+
+        pay_amount = min(remaining, item.amount_open)
+
+        allocations.append({
+            "booking_id": line.booking_id,
+            "date": line.date,
+            "member_id": member.member_id,
+            "rule": rule,
+            "item_year": item.year,
+            "item_kind": item.kind,
+            "amount": pay_amount,
+        })
+
+        # Update amount_open in-place
+        item.amount_open = round(item.amount_open - pay_amount, 2)
+        remaining -= pay_amount
+
+    # If there's remaining amount, it becomes a credit
+    if remaining > 0:
+        allocations.append({
+            "booking_id": line.booking_id,
+            "date": line.date,
+            "member_id": member.member_id,
+            "rule": rule,
+            "item_year": int(line.date[:4]) if len(line.date) >= 4 else 2026,
+            "item_kind": "credit",
+            "amount": remaining,
+        })
+
+
+def _allocate_family_payment(line, members, allocations, open_items_by_member, year):
+    """Allocate a family payment per R-46.
+    
+    A family payment pays the open items of all family members,
+    member by member in member_id order, each in the order R-30.
+    Money left over becomes a credit (of the family member with the lowest member_id).
+    """
+    amount = line.amount
+    remaining = amount
+    
+    # Sort members by member_id (ascending)
+    sorted_members = sorted(members, key=lambda m: m.member_id)
+    
+    for member in sorted_members:
+        if remaining <= 0:
+            break
+        
+        items = open_items_by_member.get(member.member_id, [])
+
+        for item in items:
+            if remaining <= 0:
+                break
+            if item.amount_open <= 0:
+                continue
+
+            pay_amount = min(remaining, item.amount_open)
+
+            allocations.append({
+                "booking_id": line.booking_id,
+                "date": line.date,
+                "member_id": member.member_id,
+                "rule": "R-41",
+                "item_year": item.year,
+                "item_kind": item.kind,
+                "amount": pay_amount,
+            })
+
+            # Update amount_open in-place
+            item.amount_open = round(item.amount_open - pay_amount, 2)
+            remaining -= pay_amount
+
+    # If there's remaining amount, it becomes a credit for the lowest member_id
+    if remaining > 0 and sorted_members:
+        lowest_member = sorted_members[0]
+        allocations.append({
+            "booking_id": line.booking_id,
+            "date": line.date,
+            "member_id": lowest_member.member_id,
+            "rule": "R-41",
+            "item_year": year,
+            "item_kind": "credit",
+            "amount": remaining,
+        })
+
+
+def _allocate_r45(line, members, allocations, open_items_by_member):
+    """R-45: Allocate proportionally among several members."""
+    amount = line.amount
+    remaining = amount
+
+    for member in members:
+        if remaining <= 0:
+            break
+
+        items = open_items_by_member.get(member.member_id, [])
+
+        for item in items:
+            if remaining <= 0:
+                break
+            if item.amount_open <= 0:
+                continue
+
+            pay_amount = min(remaining, item.amount_open)
+
+            allocations.append({
+                "booking_id": line.booking_id,
+                "date": line.date,
+                "member_id": member.member_id,
+                "rule": "R-45",
+                "item_year": item.year,
+                "item_kind": item.kind,
+                "amount": pay_amount,
+            })
+
+            # Update amount_open in-place
+            item.amount_open = round(item.amount_open - pay_amount, 2)
+            remaining -= pay_amount
+
+    # Any rest goes to the last member as credit
+    if remaining > 0 and members:
+        last_member = members[-1]
+        allocations.append({
+            "booking_id": line.booking_id,
+            "date": line.date,
+            "member_id": last_member.member_id,
+            "rule": "R-45",
+            "item_year": int(line.date[:4]) if len(line.date) >= 4 else 2026,
+            "item_kind": "credit",
+            "amount": remaining,
+        })
+
+
+def _handle_return(line, bank_lines, allocations, open_items_by_member, config, unmatched):
+    """Handle a return (R-48) - just mark for payments.py to process.
+    
+    Returns are handled by the payments module which has access to open_items.
+    """
+    # Check if reference contains RETURN followed by a booking_id
+    reference = line.reference or ""
+
+    match = re.search(r"RETURN\s+(\S+)", reference)
+    if not match:
+        # Try without space
+        match = re.search(r"RETURN(\S+)", reference)
+
+    if not match:
+        return
+
+    returned_booking_id = match.group(1).strip()
+
+    # Find the returned payment
+    returned_line = None
+    for bl in bank_lines:
+        if bl.booking_id == returned_booking_id:
+            returned_line = bl
+            break
+
+    if returned_line is None:
+        # Unknown return
+        unmatched.append({
+            "booking_id": line.booking_id,
+            "date": line.date,
+            "amount": line.amount,
+            "sender": line.sender or "",
+            "reference": reference,
+            "reason": "unknown_return",
+        })
+        return
+
+    # Find allocations for the returned booking_id
+    returned_allocations = [a for a in allocations if a["booking_id"] == returned_booking_id]
+
+    if not returned_allocations:
+        # The returned payment was unmatched - mark it
+        for a in allocations:
+            if a["booking_id"] == returned_booking_id:
+                a["_is_unmatched"] = True
+        return
+
+    # Mark the allocations as returned - payments.py will handle the undo
+    for a in returned_allocations:
+        a["_returned"] = True
+        a["_returned_booking_id"] = returned_booking_id
+    
+    # Store return info for payments.py
+    member_ids = set(a["member_id"] for a in returned_allocations)
+    if member_ids:
+        lowest_member_id = min(member_ids)
+        # Store for payments.py to create return_fee
+        config.setdefault("_returns", []).append({
+            "return_line": line,
+            "returned_booking_id": returned_booking_id,
+            "returned_allocations": returned_allocations,
+            "member_ids": member_ids,
+            "lowest_member_id": lowest_member_id,
+        })
 
 
 def match_payments(data: dict) -> dict:
@@ -418,48 +633,48 @@ def match_payments(data: dict) -> dict:
         sender = line.sender or ""
         sender_iban = line.sender_iban or ""
 
-        # Try R-40: exactly one member id in reference
+        # Step 1: Try R-40: exactly one member id in reference
         r40_matches = _match_r40(reference, members)
 
         if len(r40_matches) == 1:
             # R-40: allocate to that member
-            member = r40_matches[0]
-            _allocate_payment(line, member, allocations, open_items_by_member, "R-40")
-        elif len(r40_matches) >= 2:
-            # R-45: several member ids
-            _allocate_r45(line, r40_matches, allocations, open_items_by_member)
+            _allocate_payment(line, r40_matches[0], allocations, open_items_by_member, "R-40")
         else:
-            # Try R-41: family matching
-            r41_matches = _match_r41_with_sender_iban(reference, sender, sender_iban, members)
-
-            if r41_matches:
-                # R-41: family payment
-                for member in r41_matches:
-                    _allocate_payment(line, member, allocations, open_items_by_member, "R-41")
+            # Check if there are 2+ member IDs (R-45)
+            r45_matches = _find_r45_members(reference, members)
+            if r45_matches:
+                # R-45: several member ids
+                _allocate_r45(line, r45_matches, allocations, open_items_by_member)
             else:
-                # Try R-42: IBAN matching
-                r42_matches = _match_r42_with_sender_iban(sender_iban, members)
+                # Step 2: Try R-41: family matching
+                r41_matches = _match_r41_with_sender_iban(reference, sender, sender_iban, members)
 
-                if r42_matches:
-                    member = r42_matches[0]
-                    _allocate_payment(line, member, allocations, open_items_by_member, "R-42")
+                if r41_matches:
+                    # R-41: family payment - allocate across all family members
+                    year = int(line.date[:4]) if len(line.date) >= 4 else 2026
+                    _allocate_family_payment(line, r41_matches, allocations, open_items_by_member, year)
                 else:
-                    # Try R-43: name matching
-                    r43_matches = _match_r43(reference, sender, members)
+                    # Step 3: Try R-42: IBAN matching
+                    r42_matches = _match_r42_with_sender_iban(sender_iban, members)
 
-                    if r43_matches:
-                        member = r43_matches[0]
-                        _allocate_payment(line, member, allocations, open_items_by_member, "R-43")
+                    if r42_matches:
+                        _allocate_payment(line, r42_matches[0], allocations, open_items_by_member, "R-42")
                     else:
-                        # R-44: unmatched
-                        unmatched.append({
-                            "booking_id": line.booking_id,
-                            "date": line.date,
-                            "amount": line.amount,
-                            "sender": sender,
-                            "reference": reference,
-                            "reason": "no_match",
-                        })
+                        # Step 4: Try R-43: name matching
+                        r43_matches = _match_r43(reference, sender, members)
+
+                        if r43_matches:
+                            _allocate_payment(line, r43_matches[0], allocations, open_items_by_member, "R-43")
+                        else:
+                            # R-44: unmatched
+                            unmatched.append({
+                                "booking_id": line.booking_id,
+                                "date": line.date,
+                                "amount": line.amount,
+                                "sender": sender,
+                                "reference": reference,
+                                "reason": "no_match",
+                            })
 
     # Also process returns (negative lines or CAMT with RvslInd)
     for line in bank_lines:
@@ -468,8 +683,14 @@ def match_payments(data: dict) -> dict:
         # This is a return
         _handle_return(line, bank_lines, allocations, open_items_by_member, config, unmatched)
 
-    # Calculate credits
+    # Calculate credits: extract credit allocations (item_kind="credit")
     credits = []
+    for a in allocations:
+        if a.get("item_kind") == "credit" and a.get("amount", 0) > 0:
+            credits.append({
+                "member_id": a["member_id"],
+                "amount": a["amount"],
+            })
 
     result = {
         "allocations": allocations,
@@ -477,162 +698,12 @@ def match_payments(data: dict) -> dict:
         "credits": credits,
     }
 
-    data["allocations"] = allocations
+    # Append to existing allocations (e.g., from use_credits_before)
+    existing_allocations = data.get("allocations", [])
+    existing_allocations.extend(allocations)
+    data["allocations"] = existing_allocations
     data["unmatched_payments"] = unmatched
     data["credits"] = credits
     data["matched"] = result
 
     return result
-
-
-def _allocate_payment(line, member, allocations, open_items_by_member, rule):
-    """Allocate a payment to a member's open items per R-46."""
-    amount = line.amount
-    remaining = amount
-
-    items = open_items_by_member.get(member.member_id, [])
-
-    for item in items:
-        if remaining <= 0:
-            break
-        if item.amount_open <= 0:
-            continue
-
-        pay_amount = min(remaining, item.amount_open)
-
-        allocations.append({
-            "booking_id": line.booking_id,
-            "date": line.date,
-            "member_id": member.member_id,
-            "rule": rule,
-            "item_year": item.year,
-            "item_kind": item.kind,
-            "amount": pay_amount,
-        })
-
-        # Update amount_open in-place
-        item.amount_open = round(item.amount_open - pay_amount, 2)
-        remaining -= pay_amount
-
-    # If there's remaining amount, it becomes a credit
-    if remaining > 0:
-        allocations.append({
-            "booking_id": line.booking_id,
-            "date": line.date,
-            "member_id": member.member_id,
-            "rule": rule,
-            "item_year": int(line.date[:4]) if len(line.date) >= 4 else 2026,
-            "item_kind": "credit",
-            "amount": remaining,
-        })
-
-
-def _allocate_r45(line, members, allocations, open_items_by_member):
-    """R-45: Allocate proportionally among several members."""
-    amount = line.amount
-    remaining = amount
-
-    for member in members:
-        if remaining <= 0:
-            break
-
-        items = open_items_by_member.get(member.member_id, [])
-
-        for item in items:
-            if remaining <= 0:
-                break
-            if item.amount_open <= 0:
-                continue
-
-            pay_amount = min(remaining, item.amount_open)
-
-            allocations.append({
-                "booking_id": line.booking_id,
-                "date": line.date,
-                "member_id": member.member_id,
-                "rule": "R-45",
-                "item_year": item.year,
-                "item_kind": item.kind,
-                "amount": pay_amount,
-            })
-
-            # Update amount_open in-place
-            item.amount_open = round(item.amount_open - pay_amount, 2)
-            remaining -= pay_amount
-
-    # Any rest goes to the last member as credit
-    if remaining > 0 and members:
-        last_member = members[-1]
-        allocations.append({
-            "booking_id": line.booking_id,
-            "date": line.date,
-            "member_id": last_member.member_id,
-            "rule": "R-45",
-            "item_year": int(line.date[:4]) if len(line.date) >= 4 else 2026,
-            "item_kind": "credit",
-            "amount": remaining,
-        })
-
-
-def _handle_return(line, bank_lines, allocations, open_items_by_member, config, unmatched):
-    """Handle a return (R-48)."""
-    # Check if reference contains RETURN followed by a booking_id
-    reference = line.reference or ""
-
-    match = re.search(r"RETURN\s+(\S+)", reference)
-    if not match:
-        # Try without space
-        match = re.search(r"RETURN(\S+)", reference)
-
-    if not match:
-        return
-
-    returned_booking_id = match.group(1).strip()
-
-    # Find the returned payment
-    returned_line = None
-    for bl in bank_lines:
-        if bl.booking_id == returned_booking_id:
-            returned_line = bl
-            break
-
-    if returned_line is None:
-        # Unknown return
-        unmatched.append({
-            "booking_id": line.booking_id,
-            "date": line.date,
-            "amount": line.amount,
-            "sender": line.sender or "",
-            "reference": reference,
-            "reason": "unknown_return",
-        })
-        return
-
-    # Find allocations for the returned booking_id
-    returned_allocations = [a for a in allocations if a["booking_id"] == returned_booking_id]
-
-    if not returned_allocations:
-        # The returned payment was unmatched
-        unmatched.append({
-            "booking_id": line.booking_id,
-            "date": line.date,
-            "amount": line.amount,
-            "sender": line.sender or "",
-            "reference": reference,
-            "reason": "unknown_return",
-        })
-        return
-
-    # Remove allocations for the returned payment
-    # (In a full implementation, we'd undo them)
-    # For now, just note it
-
-    # Add return_fee item for the member with lowest member_id
-    member_ids = set(a["member_id"] for a in returned_allocations)
-    if member_ids:
-        lowest_member_id = min(member_ids)
-        return_fee = config.get("return_fee", 5)
-
-        # Create a return_fee item
-        # This would go into open_items
-        pass

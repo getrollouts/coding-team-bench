@@ -252,7 +252,22 @@ def main(input_dir: str, output_dir: str) -> None:
         print(f"[WARNING] club_admin.bank not found", file=sys.stderr)
         data['bank_lines'] = []
 
-    # Step 5: Match payments (T06)
+    # Step 5: Process events (T11) - needed for open_items event fees
+    evt_mod = _try_import_module('events')
+    if evt_mod:
+        _run_step('events.process_events', evt_mod.process_events, data)
+        # Create event open items and add to existing open items
+        if evt_mod.create_event_open_items and data.get('open_items'):
+            event_oi = evt_mod.create_event_open_items(data)
+            if event_oi:
+                data['open_items'].extend(event_oi)
+
+    # Step 6: Use credits before bank lines (R-47)
+    pay_mod = _try_import_module('payments')
+    if pay_mod:
+        _run_step('payments.use_credits_before', pay_mod.use_credits_before, data)
+
+    # Step 7: Match payments (T06)
     match_mod = _try_import_module('matching')
     if match_mod:
         data['matched'] = _run_step('matching.match_payments', match_mod.match_payments, data)
@@ -260,26 +275,22 @@ def main(input_dir: str, output_dir: str) -> None:
         print(f"[WARNING] club_admin.matching not found", file=sys.stderr)
         data['matched'] = None
 
-    # Step 6: Allocate payments, use credits, process returns (T07)
-    pay_mod = _try_import_module('payments')
+    # Step 8: Allocate payments (R-46) - collect from matching
     if pay_mod:
         _run_step('payments.allocate_payments', pay_mod.allocate_payments, data)
-        _run_step('payments.use_credits', pay_mod.use_credits, data)
+        # Use remaining credits after bank lines (R-47)
+        _run_step('payments.use_credits_after', pay_mod.use_credits_after, data)
+        # Process returns (R-48)
         _run_step('payments.process_returns', pay_mod.process_returns, data)
+        # Write outputs
         _run_step('payments.write_allocations', pay_mod.write_allocations, data)
         _run_step('payments.write_unmatched', pay_mod.write_unmatched, data)
         _run_step('payments.write_credits', pay_mod.write_credits, data)
         _run_step('payments.write_owed', pay_mod.write_owed, data)
-    else:
-        print(f"[WARNING] club_admin.payments not found", file=sys.stderr)
-        _write_empty_csv(output_dir, 'allocations.csv',
-                        ['booking_id', 'date', 'member_id', 'rule', 'item_year', 'item_kind', 'amount'])
-        _write_empty_csv(output_dir, 'unmatched.csv',
-                        ['booking_id', 'date', 'amount', 'sender', 'reference', 'reason'])
-        _write_empty_csv(output_dir, 'credits.csv', ['member_id', 'amount'])
-        _write_empty_csv(output_dir, 'owed.csv', ['member_id', 'amount'])
+        # Write open_items after payments (F-24)
+        _run_step('payments.write_open_items', pay_mod.write_open_items, data)
 
-    # Step 7: Bookkeeping (T08)
+    # Step 8: Bookkeeping (T08)
     book_mod = _try_import_module('bookkeeping')
     if book_mod:
         _run_step('bookkeeping.create_journal', book_mod.create_journal, data)

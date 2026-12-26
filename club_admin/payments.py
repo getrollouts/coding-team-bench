@@ -49,9 +49,6 @@ def allocate_payments(data: dict) -> None:
     open_items = data.get("open_items", [])
 
     if matched is None:
-        data["allocations"] = []
-        data["unmatched"] = []
-        data["credits"] = []
         return
 
     allocations = []
@@ -91,7 +88,10 @@ def allocate_payments(data: dict) -> None:
         if isinstance(c, dict):
             credits.append(c)
 
-    data["allocations"] = allocations
+    # Append to existing allocations (e.g., from use_credits_before)
+    existing_allocations = data.get("allocations", [])
+    existing_allocations.extend(allocations)
+    data["allocations"] = existing_allocations
     data["unmatched"] = unmatched
     data["credits"] = credits
     data["open_items"] = open_items
@@ -111,7 +111,7 @@ def use_credits(data: dict) -> None:
     credits_prev_df = data.get("credits_prev", pd.DataFrame())
     config = data.get("config", {})
     year = config.get("year", 2026)
-    today = config.get("today", "")
+    today = config.get("today", f"{year:04d}-12-31")
 
     # Read credits from credits_prev.csv
     credits_to_use = []
@@ -126,10 +126,9 @@ def use_credits(data: dict) -> None:
 
     # Sort open items per member per R-30
     kind_order = {"fee": 0, "event": 1, "return_fee": 2, "reminder_fee": 3, "credit": 4}
-    
+
     # Use credits across both steps - total credit is used, not per step
-    credit_date_h1 = f"{year:04d}-01-01"
-    credit_date_today = today if today else f"{year:04d}-01-01"
+    credit_date = f"{year:04d}-01-01"
     
     for member_id, credit_amount in credits_to_use:
         remaining_credit = credit_amount
@@ -148,7 +147,7 @@ def use_credits(data: dict) -> None:
 
             allocations.append({
                 "booking_id": "",
-                "date": credit_date_h1,
+                "date": credit_date,
                 "member_id": member_id,
                 "rule": "R-47",
                 "item_year": item.year,
@@ -161,6 +160,147 @@ def use_credits(data: dict) -> None:
 
     data["allocations"] = allocations
     data["open_items"] = open_items
+
+
+def use_credits_before(data: dict) -> None:
+    """Use credits before bank lines (R-47). Date 01-01 of year.
+    
+    This function uses credits from credits_prev.csv to pay open items.
+    It tracks how much of each credit has been used in data["credit_usage"].
+    """
+    allocations = data.get("allocations", [])
+    open_items = data.get("open_items", [])
+    credits_prev_df = data.get("credits_prev", pd.DataFrame())
+    config = data.get("config", {})
+    year = config.get("year", 2026)
+
+    # Read credits from credits_prev.csv
+    credits_to_use = []
+    if isinstance(credits_prev_df, pd.DataFrame) and not credits_prev_df.empty:
+        for _, row in credits_prev_df.iterrows():
+            member_id = str(row.get('member_id', ''))
+            amount = _round2(float(row.get('amount', 0)))
+            if member_id and amount > 0:
+                credits_to_use.append((member_id, amount))
+
+    credits_to_use.sort(key=lambda x: x[0])
+
+    # Track credit usage
+    credit_usage = {}
+    for member_id, amount in credits_to_use:
+        credit_usage[member_id] = 0.0
+
+    # Sort open items per member per R-30
+    kind_order = {"fee": 0, "event": 1, "return_fee": 2, "reminder_fee": 3, "credit": 4}
+
+    credit_date = f"{year:04d}-01-01"
+    
+    for member_id, credit_amount in credits_to_use:
+        already_used = credit_usage.get(member_id, 0.0)
+        remaining_credit = _round2(credit_amount - already_used)
+        if remaining_credit <= 0:
+            continue
+        
+        # Find open items for this member, sorted per R-30
+        member_items = [(oi.year, kind_order.get(oi.kind, 99), oi.date, getattr(oi, 'event_id', ''), oi) 
+                        for oi in open_items if oi.member_id == member_id]
+        member_items.sort()
+        
+        for _, _, _, _, item in member_items:
+            if remaining_credit <= 0:
+                break
+            if item.amount_open <= 0:
+                continue
+
+            pay_amount = _round2(min(remaining_credit, item.amount_open))
+
+            allocations.append({
+                "booking_id": "",
+                "date": credit_date,
+                "member_id": member_id,
+                "rule": "R-47",
+                "item_year": item.year,
+                "item_kind": item.kind,
+                "amount": pay_amount,
+            })
+
+            item.amount_open = _round2(item.amount_open - pay_amount)
+            remaining_credit = _round2(remaining_credit - pay_amount)
+            credit_usage[member_id] = _round2(credit_usage.get(member_id, 0.0) + pay_amount)
+
+    data["allocations"] = allocations
+    data["open_items"] = open_items
+    data["credit_usage"] = credit_usage
+
+
+def use_credits_after(data: dict) -> None:
+    """Use remaining credits after bank lines (R-47). Date today.
+    
+    This function only uses the remaining portion of credits that weren't
+    used by use_credits_before.
+    """
+    allocations = data.get("allocations", [])
+    open_items = data.get("open_items", [])
+    credits_prev_df = data.get("credits_prev", pd.DataFrame())
+    config = data.get("config", {})
+    year = config.get("year", 2026)
+    today = config.get("today", f"{year:04d}-12-31")
+
+    # Read credits from credits_prev.csv
+    credits_to_use = []
+    if isinstance(credits_prev_df, pd.DataFrame) and not credits_prev_df.empty:
+        for _, row in credits_prev_df.iterrows():
+            member_id = str(row.get('member_id', ''))
+            amount = _round2(float(row.get('amount', 0)))
+            if member_id and amount > 0:
+                credits_to_use.append((member_id, amount))
+
+    credits_to_use.sort(key=lambda x: x[0])
+
+    # Get credit usage from before
+    credit_usage = data.get("credit_usage", {})
+
+    # Sort open items per member per R-30
+    kind_order = {"fee": 0, "event": 1, "return_fee": 2, "reminder_fee": 3, "credit": 4}
+
+    credit_date = today
+    
+    for member_id, credit_amount in credits_to_use:
+        already_used = credit_usage.get(member_id, 0.0)
+        remaining_credit = _round2(credit_amount - already_used)
+        if remaining_credit <= 0:
+            continue
+        
+        # Find open items for this member, sorted per R-30
+        member_items = [(oi.year, kind_order.get(oi.kind, 99), oi.date, getattr(oi, 'event_id', ''), oi) 
+                        for oi in open_items if oi.member_id == member_id]
+        member_items.sort()
+        
+        for _, _, _, _, item in member_items:
+            if remaining_credit <= 0:
+                break
+            if item.amount_open <= 0:
+                continue
+
+            pay_amount = _round2(min(remaining_credit, item.amount_open))
+
+            allocations.append({
+                "booking_id": "",
+                "date": credit_date,
+                "member_id": member_id,
+                "rule": "R-47",
+                "item_year": item.year,
+                "item_kind": item.kind,
+                "amount": pay_amount,
+            })
+
+            item.amount_open = _round2(item.amount_open - pay_amount)
+            remaining_credit = _round2(remaining_credit - pay_amount)
+            credit_usage[member_id] = _round2(credit_usage.get(member_id, 0.0) + pay_amount)
+
+    data["allocations"] = allocations
+    data["open_items"] = open_items
+    data["credit_usage"] = credit_usage
 
 
 def process_returns(data: dict) -> None:
@@ -307,7 +447,7 @@ def write_allocations(data: dict) -> None:
         df = pd.DataFrame(columns=['booking_id', 'date', 'member_id', 'rule',
                                    'item_year', 'item_kind', 'amount'])
     else:
-        kind_order = {"fee": 0, "event": 1, "return_fee": 2, "reminder_fee": 3, "credit": 4}
+        kind_order = {"fee": 0, "event": 1, "credit": 2, "return_fee": 3, "reminder_fee": 4}
         rows = []
         for a in allocations:
             # Skip allocations that have been returned
@@ -364,15 +504,16 @@ def write_unmatched(data: dict) -> None:
 
 def write_credits(data: dict) -> None:
     """Write credits.csv (F-22)."""
-    allocations = data.get("allocations", [])
+    credits_list = data.get("credits", [])
     output_dir = data['output_dirs']['output_dir']
 
     credit_totals = defaultdict(float)
-    for a in allocations:
-        if a.get("_returned"):
-            continue
-        if a.get("item_kind") == "credit":
-            credit_totals[a.get("member_id", "")] += a.get("amount", 0.0)
+    for c in credits_list:
+        if isinstance(c, dict):
+            member_id = c.get("member_id", "")
+            amount = c.get("amount", 0.0)
+            if amount > 0:
+                credit_totals[member_id] += amount
 
     credits = []
     for member_id, amount in sorted(credit_totals.items()):
