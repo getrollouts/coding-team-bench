@@ -247,7 +247,7 @@ def compute_fees(data: dict) -> list:
         })
 
     # Apply family cap (R-23)
-    # Passive members count with 0 towards family cap (same as honorary)
+    # Honorary members count with 0 towards family cap (same as R-23)
     family_groups = {}
     for rec in records:
         fid = rec.get('family_id', '')
@@ -278,8 +278,8 @@ def compute_fees(data: dict) -> list:
             for rec in group:
                 if remaining_excess <= 0:
                     break
-                # Skip honorary and passive members (count with 0)
-                if rec['status'] in ('honorary', 'passive'):
+                # Skip only honorary members (count with 0)
+                if rec['status'] == 'honorary':
                     continue
 
                 reduction = min(remaining_excess, rec['raw_year_fee'])
