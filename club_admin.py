@@ -157,7 +157,8 @@ def alloc_payment(remaining, line, mid, rule_label, open_items, all_allocations,
 
 def alloc_r45(line, member_ids, open_items, all_allocations, year):
     remaining = float(line["amount"])
-    for mid in sorted(member_ids):
+    # Allocate in the order members first appear in the reference
+    for mid in member_ids:
         if remaining <= 0:
             break
         for item in sort_items(open_items.get(mid, [])):
@@ -175,6 +176,7 @@ def alloc_r45(line, member_ids, open_items, all_allocations, year):
                 "item_kind": item["kind"], "amount": fmt(pay)
             })
     if remaining > 0:
+        # Rest goes to the last member in the reference order
         all_allocations.append({
             "booking_id": line["booking_id"], "date": line["date"],
             "member_id": member_ids[-1], "rule": "R-45",
@@ -183,20 +185,17 @@ def alloc_r45(line, member_ids, open_items, all_allocations, year):
         })
 
 def r43_match(line, members, changes_by_member, payment_date, allow_family=False):
-    """R-43: Name matching."""
-    if allow_family:
-        text = line["sender"]
-    else:
-        text = line["reference"]
+    """R-43: Name matching. Returns member_id if exactly one member matches.
+    R-43 is the fallback rule: it applies to ALL members (including those with family_id)
+    when R-40, R-41, R-42 all fail."""
+    reference = line["reference"]
+    sender = line["sender"]
+    ref_norm = normalize_name(reference)
+    ref_words = ref_norm.split() if ref_norm else []
+    sender_norm = normalize_name(sender)
+    sender_words = sender_norm.split() if sender_norm else []
     
-    text_norm = normalize_name(text)
-    text_words = text_norm.split() if text_norm else []
-    
-    # Find all members with distance <= 2
-    family_candidates = []
-    non_family_candidates = []
-    # Track non-family members with exact ln+fn match (even if best_dist > 2)
-    non_family_exact_lnfn = set()
+    best_per_member = {}  # mid -> (dist, len)
     
     for mid, member in members.items():
         first_norm = normalize_name(member.get("first_name", ""))
@@ -206,44 +205,60 @@ def r43_match(line, members, changes_by_member, payment_date, allow_family=False
         full_norm = first_norm + " " + last_norm
         lnfn_norm = last_norm + " " + first_norm
         
-        best_dist_for_member = 999
-        has_exact_lnfn = False
-        if text_words:
-            for i in range(len(text_words) - 1):
-                seq = " ".join(text_words[i:i+2])
-                if seq:
-                    dist1 = levenshtein(seq, full_norm)
-                    dist2 = levenshtein(seq, lnfn_norm)
-                    if not allow_family and dist2 == 0:
-                        has_exact_lnfn = True
-                        if dist1 < best_dist_for_member:
-                            best_dist_for_member = dist1
-                    else:
-                        if min(dist1, dist2) < best_dist_for_member:
-                            best_dist_for_member = min(dist1, dist2)
+        # Check reference match
+        ref_best_dist = 999
+        if ref_words:
+            for text_words in [ref_words]:
+                n_words = len(full_norm.split())
+                if n_words <= len(text_words):
+                    for i in range(len(text_words) - n_words + 1):
+                        ref_seq = " ".join(text_words[i:i+n_words])
+                        if ref_seq:
+                            dist1 = levenshtein(ref_seq, full_norm)
+                            dist2 = levenshtein(ref_seq, lnfn_norm)
+                            dist = min(dist1, dist2)
+                            if dist < ref_best_dist:
+                                ref_best_dist = dist
         
-        is_family = bool(member.get("family_id", ""))
+        # Check sender match
+        sender_best_dist = 999
+        if sender_words:
+            for text_words in [sender_words]:
+                n_words = len(full_norm.split())
+                if n_words <= len(text_words):
+                    for i in range(len(text_words) - n_words + 1):
+                        ref_seq = " ".join(text_words[i:i+n_words])
+                        if ref_seq:
+                            dist1 = levenshtein(ref_seq, full_norm)
+                            dist2 = levenshtein(ref_seq, lnfn_norm)
+                            dist = min(dist1, dist2)
+                            if dist < sender_best_dist:
+                                sender_best_dist = dist
         
-        # Track non-family members with exact ln+fn match
-        if has_exact_lnfn and not is_family:
-            non_family_exact_lnfn.add(mid)
+        # Combine reference and sender matches
+        best_dist = 999
+        if ref_best_dist <= 2:
+            best_dist = ref_best_dist
+        elif sender_best_dist <= 2:
+            best_dist = sender_best_dist
         
-        if best_dist_for_member <= 2:
-            if is_family:
-                family_candidates.append(mid)
+        if best_dist <= 2:
+            if mid in best_per_member:
+                old_dist, old_len = best_per_member[mid]
+                if best_dist < old_dist or (best_dist == old_dist and len(full_norm) > old_len):
+                    best_per_member[mid] = (best_dist, len(full_norm))
             else:
-                non_family_candidates.append(mid)
+                best_per_member[mid] = (best_dist, len(full_norm))
     
-    # R-43: skip family members when there are non-family candidates
-    # Also skip family members if there are non-family members with exact ln+fn match
-    if non_family_candidates or non_family_exact_lnfn:
-        candidates = non_family_candidates
-    else:
-        candidates = family_candidates
+    if not best_per_member:
+        return None
     
-    # R-43 requires exactly one member with distance <= 2
+    # R-43: Exactly one member with distance <= 2
+    # Count ALL members with distance <= 2
+    candidates = [(mid, dist, mlen) for mid, (dist, mlen) in best_per_member.items() if dist <= 2]
+    
     if len(candidates) == 1:
-        return candidates[0]
+        return candidates[0][0]
     return None
 
 def match_payment(line, members, open_items, changes_by_member, payment_date, year, amount):
@@ -477,20 +492,23 @@ def generate_pain008(collections, config, members, mandates_raw):
                     break
             sign_date = mand_info["signed"] if mand_info else ""
             lines.append('        <DrctDbtTxInf>')
+            lines.append('          <PmtId>')
+            lines.append(f'            <EndToEndId>{mid}-{config["year"]}</EndToEndId>')
+            lines.append('          </PmtId>')
             lines.append(f'          <InstdAmt Ccy="CHF">{amt}</InstdAmt>')
-            lines.append('          <MndtRqtdInf>')
-            lines.append(f'            <MndtId>{mand}</MndtId>')
-            lines.append(f'            <RmtInf>')
-            lines.append(f'              <Ref>{seq_name}</Ref>')
-            lines.append(f'            </RmtInf>')
-            lines.append(f'            <DtOfSgntr>{sign_date}</DtOfSgntr>')
-            lines.append('          </MndtRqtdInf>')
-            lines.append(f'          <EndToEndId>{mid}-{config["year"]}</EndToEndId>')
+            lines.append('          <DrctDbtTx>')
+            lines.append('            <MndtRltdInf>')
+            lines.append(f'              <MndtId>{mand}</MndtId>')
+            lines.append(f'              <DtOfSgntr>{sign_date}</DtOfSgntr>')
+            lines.append('            </MndtRltdInf>')
+            lines.append('          </DrctDbtTx>')
             lines.append('          <Dbtr>')
             lines.append(f'            <Nm>{members[mid].get("first_name", "")} {members[mid].get("last_name", "")}</Nm>')
             lines.append('          </Dbtr>')
             lines.append('          <DbtrAcct>')
-            lines.append(f'            <Id><IBAN>{members[mid].get("iban", "")}</IBAN></Id>')
+            lines.append('            <Id>')
+            lines.append(f'              <IBAN>{members[mid].get("iban", "")}</IBAN>')
+            lines.append('            </Id>')
             lines.append('          </DbtrAcct>')
             lines.append('          <DbtrAgt>')
             lines.append('            <FinInstnId><BIC>COBADEFFXXX</BIC></FinInstnId>')
@@ -1097,26 +1115,20 @@ def main():
                 payment_total_by_booking[alloc["booking_id"]] += float(alloc["amount"])
             else:
                 credit_total_by_booking[alloc["booking_id"]] += float(alloc["amount"])
-    for booking_id in sorted(payment_total_by_booking.keys()):
-        total_paid = payment_total_by_booking[booking_id]
-        entry_id += 1
+    # Create Payment and Credit entries for all bookings with allocations
+    all_booking_ids = sorted(set(list(payment_total_by_booking.keys()) + list(credit_total_by_booking.keys())))
+    for booking_id in all_booking_ids:
+        total_paid = payment_total_by_booking.get(booking_id, 0)
+        total_credit = credit_total_by_booking.get(booking_id, 0)
         bdate = ""
         if booking_id in bank_by_id:
             bdate = bank_by_id[booking_id]["date"]
-        journal_entries.append({"entry_id": entry_id, "date": bdate, "debit": "1020", "credit": "1100", "amount": fmt(total_paid), "text": f"Payment {booking_id}"})
-        if credit_total_by_booking.get(booking_id, 0) > 0:
+        if total_paid > 0:
             entry_id += 1
-            journal_entries.append({"entry_id": entry_id, "date": bdate, "debit": "1020", "credit": "2000", "amount": fmt(credit_total_by_booking[booking_id]), "text": f"Credit {booking_id}"})
-    # Also create Credit entries for bookings with only credit (no payment)
-    for booking_id in sorted(credit_total_by_booking.keys()):
-        if booking_id not in payment_total_by_booking or payment_total_by_booking[booking_id] == 0:
-            total_credit = credit_total_by_booking[booking_id]
-            if total_credit > 0:
-                entry_id += 1
-                bdate = ""
-                if booking_id in bank_by_id:
-                    bdate = bank_by_id[booking_id]["date"]
-                journal_entries.append({"entry_id": entry_id, "date": bdate, "debit": "1020", "credit": "2000", "amount": fmt(total_credit), "text": f"Credit {booking_id}"})
+            journal_entries.append({"entry_id": entry_id, "date": bdate, "debit": "1020", "credit": "1100", "amount": fmt(total_paid), "text": f"Payment {booking_id}"})
+        if total_credit > 0:
+            entry_id += 1
+            journal_entries.append({"entry_id": entry_id, "date": bdate, "debit": "1020", "credit": "2000", "amount": fmt(total_credit), "text": f"Credit {booking_id}"})
 
     # Credits used (event #7)
     credit_used_per_member = defaultdict(float)
@@ -1176,15 +1188,26 @@ def main():
         "Donation ": 8,
         "Return ": 9,
         "Receipt ": 10,
+        "Event ": 11,
     }
+    # Override: Event guest should come after Payment
+    event_type_order["Event "] = 4
+    # But "Event X guest" should come after Payment
+    def get_event_type_num(text):
+        if text.startswith("Event ") and "guest" in text:
+            return 11
+        for key, num in event_type_order.items():
+            if text.startswith(key):
+                return num
+        return 50
     def journal_sort_key(e):
         date_val = e["date"]
         text = e["text"]
-        type_num = 50
-        # Guest event entries should be type 11, not 4
-        if text.startswith("Event ") and " guest " in text:
+        # Check for Event guest first
+        if text.startswith("Event ") and "guest" in text:
             type_num = 11
         else:
+            type_num = 50
             for key, num in event_type_order.items():
                 if text.startswith(key):
                     type_num = num
@@ -1219,7 +1242,7 @@ def main():
     deleted_members = set()
     for pr in privacy_requests_raw:
         req_id, mid, req_type, req_date = pr["request_id"], pr["member_id"], pr["type"], pr["date"]
-        if mid in deleted_members or mid in done_members:
+        if mid in deleted_members:
             privacy_log.append({"request_id": req_id, "date": req_date, "member_id": mid, "type": req_type, "result": "deleted"})
             continue
         if mid not in members:
@@ -1335,14 +1358,8 @@ def main():
     members_by_class = defaultdict(int)
     members_total = 0
     joined_in_year, left_in_year = 0, 0
-    
-    # Members with privacy requests result="done" should be excluded from report
-    done_members = set()
-    for p in privacy_log:
-        if p.get("result") == "done":
-            done_members.add(p["member_id"])
-for mid, m in members.items():
-        if mid in deleted_members or mid in done_members:
+    for mid, m in members.items():
+        if mid in deleted_members:
             continue
         left = parse_date(m.get("left", ""))
         if not left or left > today:
