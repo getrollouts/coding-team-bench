@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """T03: Fee computation: classes, half-years, discounts, and family cap.
 
 Implements:
@@ -248,7 +247,7 @@ def compute_fees(data: dict) -> list:
 
     # Apply family cap (R-23)
     # Honorary members count with 0 (their fee is 0, so they can't be reduced anyway)
-    # Passive members are included in the family cap sum but skipped in the reduction distribution (same as honorary)
+    # Passive members are included in the family cap sum but skipped in the reduction distribution
     family_groups = {}
     for rec in records:
         fid = rec.get('family_id', '')
@@ -258,6 +257,7 @@ def compute_fees(data: dict) -> list:
             family_groups[fid].append(rec)
 
     for fid, group in family_groups.items():
+        # Include ALL members (including passive) in the family cap sum
         total_after_discount = sum(r['raw_year_fee'] for r in group)
 
         if total_after_discount > family_cap:
