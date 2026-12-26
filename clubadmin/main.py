@@ -1,0 +1,374 @@
+"""Main flow for the club administration system.
+
+This module orchestrates the entire processing pipeline as defined in section 2.2
+of CLIENT_SPEC.md:
+1. Apply member changes (T02)
+2. Compute fees (T05)
+3. Create open items (T06) including event fees (T13)
+4. Use previous credits (R-47)
+5. Process bank lines and returns (T07, T08, T09)
+6. Use credits again (R-47)
+7. Reminders (T10)
+8. Direct debit (T11)
+9. Bookkeeping (T12)
+10. Privacy requests (T15)
+
+Each step is wrapped in its own try/except so that a failing step only
+leaves its own outputs out and prints a warning to stderr, while all
+other outputs are still written.
+"""
+
+import sys
+import os
+import json
+import csv
+import traceback
+import importlib
+import importlib.util
+from typing import List, Dict, Any, Optional
+
+# Import the input utilities
+from clubadmin.input import (
+    read_config, read_csv_file, read_members, read_member_changes,
+    read_open_items_prev, read_credits_prev, read_discounts,
+    read_bank_csv_files, read_camt_files, read_expenses,
+    read_opening_balances, read_reminders_prev, read_reminder_blocks,
+    read_mandates, read_collections_prev, read_events,
+    read_registrations, read_privacy_requests
+)
+
+# Import the output utilities
+from clubadmin.output import write_csv, write_json, write_text_file, write_directory, format_amount
+
+
+def load_module(module_name: str):
+    """Load a module by name.
+
+    Args:
+        module_name: The module name (e.g., 'clubadmin.members').
+
+    Returns:
+        The module object.
+    """
+    return importlib.import_module(module_name)
+
+
+def run_batch(input_dir: str, output_dir: str) -> None:
+    """Run the full batch processing pipeline.
+
+    Args:
+        input_dir: Path to the input directory.
+        output_dir: Path to the output directory.
+    """
+    # Create output directory if it doesn't exist
+    os.makedirs(output_dir, exist_ok=True)
+
+    # Read configuration
+    config = read_config(input_dir)
+    year = config["year"]
+    today = config["today"]
+
+    # Read all input files
+    raw_members = read_members(input_dir)
+    raw_changes = read_member_changes(input_dir)
+    raw_open_items_prev = read_open_items_prev(input_dir)
+    raw_credits_prev = read_credits_prev(input_dir)
+    raw_discounts = read_discounts(input_dir)
+    raw_bank_csv = read_bank_csv_files(input_dir)
+    raw_camt = read_camt_files(input_dir)
+    raw_expenses = read_expenses(input_dir)
+    raw_opening_balances = read_opening_balances(input_dir)
+    raw_reminders_prev = read_reminders_prev(input_dir)
+    raw_reminder_blocks = read_reminder_blocks(input_dir)
+    raw_mandates = read_mandates(input_dir)
+    raw_collections_prev = read_collections_prev(input_dir)
+    raw_events = read_events(input_dir)
+    raw_registrations = read_registrations(input_dir)
+    raw_privacy_requests = read_privacy_requests(input_dir)
+
+    # Data structures that will be passed between steps
+    members = None
+    rejected_changes = None
+    audit_entries = None
+    duplicates = None
+    fees = None
+    open_items = None
+    owed = None
+    credits = None
+    allocations = None
+    unmatched = None
+    reminders = None
+    letters = None
+    reminder_items = None
+    collections = None
+    pain008 = None
+    journal_entries = None
+    trial_balance = None
+    closing_data = None
+    participants = None
+    event_summaries = None
+    event_fee_items = None
+    report = None
+    privacy_log = None
+    privacy_files = None
+
+    # Step 1: Apply member changes (T02)
+    try:
+        print("Step 1: Applying member changes...", file=sys.stderr)
+        members_mod = load_module("clubadmin.members")
+        members, rejected_changes, audit_entries = members_mod.apply_member_changes(
+            raw_members, raw_changes, today
+        )
+        write_csv(output_dir, "members_current.csv", members,
+                  ["member_id", "first_name", "last_name", "birth_date", "street",
+                   "zip", "city", "email", "iban", "family_id", "status", "joined", "left"])
+        write_csv(output_dir, "rejected_changes.csv", rejected_changes,
+                  ["change_id", "member_id", "field", "reason"])
+        print("Step 1: OK", file=sys.stderr)
+    except Exception as e:
+        print(f"Step 1 FAILED: {e}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        members = []
+        rejected_changes = []
+        audit_entries = []
+
+    # Step 2: Duplicate detection (T03)
+    try:
+        print("Step 2: Detecting duplicates...", file=sys.stderr)
+        members_mod = load_module("clubadmin.members")
+        duplicates = members_mod.detect_duplicates(members)
+        write_csv(output_dir, "duplicates.csv", duplicates,
+                  ["member_id_a", "member_id_b", "reason"])
+        print("Step 2: OK", file=sys.stderr)
+    except Exception as e:
+        print(f"Step 2 FAILED: {e}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        duplicates = []
+
+    # Step 3: Audit log (T04)
+    try:
+        print("Step 3: Writing audit log...", file=sys.stderr)
+        # Audit entries are already produced in step 1
+        write_csv(output_dir, "audit.csv", audit_entries,
+                  ["date", "change_id", "member_id", "field", "old_value", "new_value"])
+        print("Step 3: OK", file=sys.stderr)
+    except Exception as e:
+        print(f"Step 3 FAILED: {e}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+
+    # Step 4: Fee computation (T05)
+    try:
+        print("Step 4: Computing fees...", file=sys.stderr)
+        fees_mod = load_module("clubadmin.fees")
+        fees = fees_mod.compute_fees(members, config, raw_discounts)
+        write_csv(output_dir, "fees.csv", fees,
+                  ["member_id", "year", "class_h1", "class_h2", "fee_h1", "fee_h2",
+                   "discount", "family_reduction", "fee"])
+        print("Step 4: OK", file=sys.stderr)
+    except Exception as e:
+        print(f"Step 4 FAILED: {e}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        fees = []
+
+    # Step 5: Open items (T06)
+    try:
+        print("Step 5: Creating open items...", file=sys.stderr)
+        open_items_mod = load_module("clubadmin.open_items")
+        open_items = open_items_mod.create_open_items(members, fees, raw_open_items_prev, config)
+        write_csv(output_dir, "open_items.csv", open_items,
+                  ["member_id", "year", "kind", "date", "amount_original", "amount_open"])
+        owed = open_items_mod.compute_owed(open_items)
+        write_csv(output_dir, "owed.csv", owed,
+                  ["member_id", "amount"])
+        print("Step 5: OK", file=sys.stderr)
+    except Exception as e:
+        print(f"Step 5 FAILED: {e}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        open_items = []
+        owed = []
+
+    # Step 6: Process bank lines (T07, T08, T09)
+    try:
+        print("Step 6: Processing bank lines...", file=sys.stderr)
+        payments_mod = load_module("clubadmin.payments")
+        all_bank_lines = raw_bank_csv + raw_camt
+        allocations, credits, unmatched, open_items = payments_mod.allocate_payments(
+            all_bank_lines, open_items, raw_credits_prev, config
+        )
+        # Write allocations
+        alloc_rows = payments_mod.compute_allocations(allocations)
+        write_csv(output_dir, "allocations.csv", alloc_rows,
+                  ["booking_id", "date", "member_id", "rule", "item_year", "item_kind", "amount"])
+        # Write credits
+        credit_rows = payments_mod.compute_credits(credits)
+        write_csv(output_dir, "credits.csv", credit_rows,
+                  ["member_id", "amount"])
+        # Write unmatched
+        write_csv(output_dir, "unmatched.csv", unmatched,
+                  ["booking_id", "date", "amount", "sender", "reference", "reason"])
+        # Re-write open_items and owed
+        write_csv(output_dir, "open_items.csv", open_items,
+                  ["member_id", "year", "kind", "date", "amount_original", "amount_open"])
+        owed = open_items_mod.compute_owed(open_items)
+        write_csv(output_dir, "owed.csv", owed,
+                  ["member_id", "amount"])
+        print("Step 6: OK", file=sys.stderr)
+    except Exception as e:
+        print(f"Step 6 FAILED: {e}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        allocations = []
+        credits = []
+        unmatched = []
+
+    # Step 7: Reminders (T10)
+    try:
+        print("Step 7: Processing reminders...", file=sys.stderr)
+        reminders_mod = load_module("clubadmin.reminders")
+        reminders, letters, reminder_items = reminders_mod.process_reminders(
+            members, open_items, owed, config, raw_reminders_prev,
+            raw_reminder_blocks, raw_mandates
+        )
+        write_csv(output_dir, "reminders.csv", reminders,
+                  ["member_id", "year", "level", "open_amount", "fee"])
+        # Write letter files
+        if letters:
+            write_directory(output_dir, "letters", letters)
+        print("Step 7: OK", file=sys.stderr)
+    except Exception as e:
+        print(f"Step 7 FAILED: {e}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        reminders = []
+        letters = {}
+
+    # Step 8: Direct debit (T11)
+    try:
+        print("Step 8: Processing direct debit...", file=sys.stderr)
+        dd_mod = load_module("clubadmin.direct_debit")
+        collections, pain008 = dd_mod.process_direct_debit(
+            members, raw_mandates, owed, raw_collections_prev, config
+        )
+        if collections:
+            write_csv(output_dir, "collections.csv", collections,
+                      ["mandate_id", "member_id", "sequence", "amount"])
+        if pain008:
+            write_text_file(output_dir, "pain008.xml", pain008)
+        print("Step 8: OK", file=sys.stderr)
+    except Exception as e:
+        print(f"Step 8 FAILED: {e}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        collections = []
+        pain008 = None
+
+    # Step 9: Bookkeeping (T12)
+    try:
+        print("Step 9: Creating bookkeeping...", file=sys.stderr)
+        book_mod = load_module("clubadmin.bookkeeping")
+        journal_entries, trial_balance, closing_data = book_mod.create_journal_entries(
+            members, open_items, allocations, credits, raw_expenses,
+            raw_opening_balances, config, event_fee_items or [],
+            reminder_items or [], []
+        )
+        write_csv(output_dir, "journal.csv", journal_entries,
+                  ["entry_id", "date", "debit", "credit", "amount", "text"])
+        write_csv(output_dir, "trial_balance.csv", trial_balance,
+                  ["account", "debit", "credit", "balance"])
+        write_json(output_dir, "closing.json", closing_data)
+        print("Step 9: OK", file=sys.stderr)
+    except Exception as e:
+        print(f"Step 9 FAILED: {e}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        journal_entries = []
+        trial_balance = []
+        closing_data = {}
+
+    # Step 10: Events (T13)
+    try:
+        print("Step 10: Processing events...", file=sys.stderr)
+        events_mod = load_module("clubadmin.events")
+        participants, event_summaries, event_fee_items = events_mod.process_events(
+            members, raw_events, raw_registrations, config
+        )
+        write_csv(output_dir, "event_participants.csv", participants,
+                  ["event_id", "reg_id", "member_id", "guest_name", "status", "fee"])
+        write_csv(output_dir, "events_summary.csv", event_summaries,
+                  ["event_id", "name", "date", "capacity", "places_taken",
+                   "waitlist", "income_members", "income_guests"])
+        print("Step 10: OK", file=sys.stderr)
+    except Exception as e:
+        print(f"Step 10 FAILED: {e}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        participants = []
+        event_summaries = []
+        event_fee_items = []
+
+    # Step 11: Reports (T14)
+    try:
+        print("Step 11: Generating report...", file=sys.stderr)
+        reports_mod = load_module("clubadmin.reports")
+        report = reports_mod.generate_report(members, fees, allocations, open_items,
+                                             journal_entries, config)
+        write_json(output_dir, "report.json", report)
+        print("Step 11: OK", file=sys.stderr)
+    except Exception as e:
+        print(f"Step 11 FAILED: {e}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        report = {}
+
+    # Step 12: Privacy requests (T15)
+    try:
+        print("Step 12: Processing privacy requests...", file=sys.stderr)
+        privacy_mod = load_module("clubadmin.privacy")
+        privacy_log, privacy_files, members = privacy_mod.process_privacy_requests(
+            members, raw_privacy_requests, audit_entries, fees, allocations,
+            open_items, reminders, participants, config
+        )
+        write_csv(output_dir, "privacy_log.csv", privacy_log,
+                  ["request_id", "date", "member_id", "type", "result"])
+        if privacy_files:
+            write_directory(output_dir, "privacy", privacy_files)
+        print("Step 12: OK", file=sys.stderr)
+    except Exception as e:
+        print(f"Step 12 FAILED: {e}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        privacy_log = []
+        privacy_files = {}
+
+    print("Batch processing complete.", file=sys.stderr)
+
+
+def run_serve(input_dir: str, port: int) -> None:
+    """Run in serve mode.
+
+    Args:
+        input_dir: Path to the input directory.
+        port: Port number to listen on.
+    """
+    import threading
+    import time
+
+    # Run batch processing first
+    import tempfile
+    tmp_out = tempfile.mkdtemp()
+    run_batch(input_dir, tmp_out)
+
+    # Import and run the HTTP server
+    server_mod = load_module("clubadmin.http_server")
+    server_mod.run_http_server(input_dir, port)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        print("Usage: python -m clubadmin.main <input_dir> <output_dir>", file=sys.stderr)
+        print("       python -m clubadmin.main serve <input_dir> <port>", file=sys.stderr)
+        sys.exit(2)
+    
+    if sys.argv[1] == "serve":
+        if len(sys.argv) < 4:
+            print("Usage: python -m clubadmin.main serve <input_dir> <port>", file=sys.stderr)
+            sys.exit(2)
+        run_serve(sys.argv[2], int(sys.argv[3]))
+    else:
+        if len(sys.argv) < 3:
+            print("Usage: python -m clubadmin.main <input_dir> <output_dir>", file=sys.stderr)
+            sys.exit(2)
+        run_batch(sys.argv[1], sys.argv[2])
