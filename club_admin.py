@@ -167,9 +167,9 @@ def is_family_reference(reference):
 def is_donation(reference, sender):
     ref_lower = reference.lower() if reference else ""
     sender_lower = sender.lower() if sender else ""
-    if re.search(r'\bspende\b', ref_lower) or re.search(r'\bdonat\b', ref_lower):
+    if re.search(r'\bspende\b', ref_lower) or re.search(r'\bdonation\b', ref_lower) or re.search(r'\bdonat\b', ref_lower):
         return True
-    if re.search(r'\bspende\b', sender_lower) or re.search(r'\bdonat\b', sender_lower):
+    if re.search(r'\bspende\b', sender_lower) or re.search(r'\bdonation\b', sender_lower) or re.search(r'\bdonat\b', sender_lower):
         return True
     return False
 
@@ -465,7 +465,7 @@ def main(input_dir, output_dir):
                     p["fee"] = fee_member
                     if fee_member > 0:
                         item = {"member_id":mid,"year":year,"kind":"event","date":edate.isoformat(),
-                                "amount_original":fee_member,"amount_open":fee_member}
+                                "amount_original":fee_member,"amount_open":fee_member, "event_id":eid}
                         open_items.append(item)
                         items_by_member[mid].append(item)
             elif p["guest_name"]:
@@ -500,9 +500,9 @@ def main(input_dir, output_dir):
                 allocs.append({"booking_id":"","date":f"{year}-01-01","member_id":mid,"rule":"R-47",
                               "item_year":other["year"],"item_kind":other["kind"],"amount":alloc})
         if credit_amt > 0:
+            # Don't add to open_items - credit items are tracked separately for credits.csv
             item = {"member_id":mid,"year":year,"kind":"credit","date":f"{year}-01-01",
                     "amount_original":credit_amt,"amount_open":credit_amt}
-            open_items.append(item)
             items_by_member[mid].append(item)
 
     # Process bank lines
@@ -605,9 +605,6 @@ def main(input_dir, output_dir):
                 for item in items_by_member[mem_id]:
                     if remaining <= 0: break
                     if item["kind"] != "credit" and item["amount_open"] > 0:
-                        # For family matching (R-41), only allocate to fee items
-                        if rule == "R-41" and item["kind"] != "fee":
-                            continue
                         alloc = min(remaining, item["amount_open"])
                         item["amount_open"] = round2(item["amount_open"] - alloc)
                         remaining = round2(remaining - alloc)
@@ -888,6 +885,9 @@ def main(input_dir, output_dir):
         items_for_member = [i for i in items_by_member.get(mid, []) if i["amount_open"] > 0 and i["kind"] not in ("credit",)]
         items_for_member.sort(key=item_sort_key)
         for item in items_for_member:
+            # Skip reminder_fee if we're adding it explicitly below
+            if fee > 0 and item["kind"] == "reminder_fee" and item["year"] == year:
+                continue
             ll.append(f"  {item['year']} {item['kind']} {fmt(item['amount_open'])}")
         if fee > 0:
             ll.append(f"  {year} reminder_fee {fmt(fee)}")
@@ -929,7 +929,7 @@ def main(input_dir, output_dir):
 
     rem_ret_entries = []
     for item in open_items:
-        if item["kind"] in ("reminder_fee","return_fee") and item["amount_original"] > 0:
+        if item["kind"] in ("reminder_fee","return_fee") and item["amount_original"] > 0 and item["year"] == year:
             kind_label = "Reminder" if item["kind"] == "reminder_fee" else "Return"
             rem_ret_entries.append((item["date"], "1100", "3100", item["amount_original"],
                                     f"{kind_label} fee {item['member_id']}"))
@@ -941,23 +941,32 @@ def main(input_dir, output_dir):
     for item in open_items:
         if item["kind"] == "event" and item["amount_original"] > 0 and item["year"] == year:
             event_entries.append((item["date"], "1100", "3200", item["amount_original"],
-                                  f"Event {item['member_id']}"))
+                                  f"Event {item.get('event_id', '')} {item['member_id']}"))
     event_entries.sort(key=lambda x: (x[0], x[4]))
     for d, dr, cr, amt, txt in event_entries:
         add_entry(d, dr, cr, amt, txt)
 
-    payment_groups = defaultdict(float)
-    credit_groups = defaultdict(float)
+    # Track payment dates and amounts per booking_id
+    payment_dates = {}
+    payment_amounts = defaultdict(float)
+    credit_dates = {}
+    credit_amounts = defaultdict(float)
     for a in allocs:
-        if a["item_kind"] == "credit" and a["booking_id"]:
-            credit_groups[a["booking_id"]] += a["amount"]
-        elif a["booking_id"]:
-            payment_groups[a["booking_id"]] += a["amount"]
-    for bid, total in sorted(payment_groups.items()):
-        add_entry("", "1020", "1100", total, f"Payment {bid}")
-    for bid, amt in sorted(credit_groups.items()):
-        if amt > 0:
-            add_entry("", "1020", "2000", amt, f"Credit {bid}")
+        bid = a["booking_id"]
+        if bid:
+            if a["item_kind"] == "credit":
+                credit_amounts[bid] += a["amount"]
+                if bid not in credit_dates:
+                    credit_dates[bid] = a["date"]
+            else:
+                payment_amounts[bid] += a["amount"]
+                if bid not in payment_dates:
+                    payment_dates[bid] = a["date"]
+    for bid in sorted(payment_dates.keys()):
+        add_entry(payment_dates[bid], "1020", "1100", payment_amounts[bid], f"Payment {bid}")
+    for bid in sorted(credit_dates.keys()):
+        if credit_amounts[bid] > 0:
+            add_entry(credit_dates[bid], "1020", "2000", credit_amounts[bid], f"Credit {bid}")
 
     for cu in credit_used_list:
         add_entry(cu["date"], "2000", "1100", cu["amount"], f"Credit used {cu['member_id']}")
@@ -983,35 +992,57 @@ def main(input_dir, output_dir):
         for d in donations_list:
             add_entry(d["date"], "1020", "3300", d["amount"], f"Donation {d['booking_id']}")
 
-    # Re-sort journal
-    opening_entries = [e for e in journal if "Opening balance" in e["text"]]
-    opening_entries.sort(key=lambda x: (x["text"]))
-    fee_entries2 = [e for e in journal if e["text"].startswith("Fee ")]
-    fee_entries2.sort(key=lambda x: (x["date"], x["text"]))
-    rem_ret2 = [e for e in journal if "Reminder fee" in e["text"] or "Return fee" in e["text"]]
-    rem_ret2.sort(key=lambda x: (x["date"], x["text"]))
-    event_entries2 = [e for e in journal if e["text"].startswith("Event ") and "guest" not in e["text"]]
-    event_entries2.sort(key=lambda x: (x["date"], x["text"]))
-    payment_entries2 = [e for e in journal if "Payment " in e["text"]]
-    payment_entries2.sort(key=lambda x: re.search(r'Payment (\S+)', x["text"]).group(1) if re.search(r'Payment (\S+)', x["text"]) else "")
-    credit_entries2 = [e for e in journal if re.match(r'^Credit ', e["text"])]
-    credit_entries2.sort(key=lambda x: re.search(r'Credit (\S+)', x["text"]).group(1) if re.search(r'Credit (\S+)', x["text"]) else "")
-    credit_used2 = [e for e in journal if "Credit used" in e["text"]]
-    credit_used2.sort(key=lambda x: re.search(r'Credit used (M\d+)', x["text"]).group(1) if re.search(r'Credit used (M\d+)', x["text"]) else "")
-    expense_entries2 = [e for e in journal if "Receipt " in e["text"]]
-    expense_entries2.sort(key=lambda x: (x["date"], x["text"]))
-    guest_entries2 = [e for e in journal if "guest" in e["text"]]
-    guest_entries2.sort(key=lambda x: (x["date"], x["text"]))
-    unassigned2 = [e for e in journal if "Unassigned " in e["text"]]
-    unassigned2.sort(key=lambda x: re.search(r'Unassigned (\S+)', x["text"]).group(1) if re.search(r'Unassigned (\S+)', x["text"]) else "")
-    donation_entries2 = [e for e in journal if "Donation " in e["text"]]
-    donation_entries2.sort(key=lambda x: (x["date"], x["text"]))
-    return_entries2 = [e for e in journal if "Return " in e["text"]]
-    return_entries2.sort(key=lambda x: re.search(r'Return (\S+)', x["text"]).group(1) if re.search(r'Return (\S+)', x["text"]) else "")
-
-    journal = (opening_entries + fee_entries2 + rem_ret2 + event_entries2 +
-               payment_entries2 + credit_entries2 + credit_used2 +
-               expense_entries2 + guest_entries2 + unassigned2 + donation_entries2 + return_entries2)
+    # Re-sort journal by date, then by R-51 type number
+    def journal_sort_key(e):
+        text = e["text"]
+        if "Opening balance" in text: return_type = 1
+        elif text.startswith("Fee "): return_type = 2
+        elif "Reminder fee" in text or "Return fee" in text: return_type = 3
+        elif text.startswith("Event ") and "guest" not in text: return_type = 4
+        elif "Payment " in text: return_type = 5
+        elif "Credit used" in text: return_type = 7
+        elif re.match(r'^Credit ', text): return_type = 6
+        elif "Unassigned " in text: return_type = 8
+        elif "Return " in text: return_type = 9
+        elif "Receipt " in text: return_type = 10
+        elif "guest" in text: return_type = 11
+        elif "Donation " in text: return_type = 8
+        else: return_type = 99
+        
+        # For payment/credit/unassigned/return entries, sort by ID
+        if return_type == 5:
+            m = re.search(r'Payment (\S+)', text)
+            sort_id = m.group(1) if m else ""
+        elif return_type == 6:
+            m = re.search(r'Credit (\S+)', text)
+            sort_id = m.group(1) if m else ""
+        elif return_type == 7:
+            m = re.search(r'Credit used (M\d+)', text)
+            sort_id = m.group(1) if m else ""
+        elif return_type == 8:
+            m = re.search(r'Unassigned (\S+)', text)
+            sort_id = m.group(1) if m else ""
+        elif return_type == 9:
+            m = re.search(r'Return (\S+)', text)
+            sort_id = m.group(1) if m else ""
+        elif return_type == 4:
+            sort_id = text  # Event entries (includes event_id and member_id)
+        elif return_type == 11:  # guest entries
+            # Extract event_id and reg_id for sorting
+            m = re.search(r'Event (\S+) guest (\S+)', text)
+            if m:
+                sort_id = f"{m.group(1)} {m.group(2)}"
+            else:
+                sort_id = text
+        elif return_type == 2:
+            sort_id = text  # Fee entries
+        else:
+            sort_id = ""
+        
+        date_val = e["date"] if e["date"] else "0000-00-00"
+        return (date_val, return_type, sort_id)
+    
+    journal.sort(key=journal_sort_key)
     for i, e in enumerate(journal, 1): e["entry_id"] = i
 
     income = sum(tb["credit"] - tb["debit"] for acc, tb in account_balances.items()
@@ -1066,6 +1097,7 @@ def main(input_dir, output_dir):
                 has_prev = True; break
         seq = "RCUR" if has_prev else "FRST"
         collections.append({"mandate_id":mand["mandate_id"],"member_id":mid,"sequence":seq,"amount":owed})
+    collections.sort(key=lambda c: c["member_id"])
 
     # Generate pain008
     def generate_pain008():
@@ -1170,7 +1202,7 @@ def main(input_dir, output_dir):
                       if (pd(m["joined"]) is None or pd(m["joined"]) <= today) and
                          (pd(m["left"]) is None or pd(m["left"]) > today)}
     by_class = defaultdict(int)
-    for m in active_members.values():
+    for mid, m in active_members.items():
         c = get_fee_class_on_date(m, today, status_changes_map, {})
         by_class[c] += 1
     joined_year = sum(1 for m in members.values()
@@ -1187,8 +1219,8 @@ def main(input_dir, output_dir):
     open_total, open_prev = 0.0, 0.0
     for item in open_items:
         if item["kind"] not in ("credit","return_fee") and item["amount_open"] > 0:
-            if item["year"] == year: open_total += item["amount_open"]
-            else: open_prev += item["amount_open"]
+            open_total += item["amount_open"]
+            if item["year"] != year: open_prev += item["amount_open"]
     event_income = 0.0
     if "3200" in account_balances:
         event_income = round2(account_balances["3200"]["credit"] - account_balances["3200"]["debit"])
