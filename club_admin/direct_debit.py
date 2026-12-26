@@ -16,7 +16,7 @@ from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
 from club_admin.datatypes import CollectionRecord
-from club_admin.io import write_csv_file, write_xml_file
+from club_admin.io import write_csv_file, write_text_file
 
 
 def _round2(value: float) -> float:
@@ -26,35 +26,66 @@ def _round2(value: float) -> float:
 
 
 def process_direct_debit(data: dict) -> list[CollectionRecord]:
-    """Process direct debit per R-80 to R-82."""
+    """Process direct debit per R-80 to R-82.
+
+    Returns a list of CollectionRecord sorted by member_id (R-02).
+    """
     config = data.get('config', {})
     year = config.get('year', 2026)
     today_str = config.get('today', f'{year}-12-15')
     collection_date_str = config.get('collection_date', f'{year+1}-01-15')
-    
+
     today = date.fromisoformat(today_str)
     collection_date = date.fromisoformat(collection_date_str)
-    
+
     mandates_df = data.get('mandates', pd.DataFrame())
     collections_prev_df = data.get('collections_prev', pd.DataFrame())
-    members_current = data.get('members_current', [])
-    open_items = data.get('open_items', [])
+    members_current = data.get('members_current', pd.DataFrame())
+    owed_df = data.get('owed', pd.DataFrame())
     allocations = data.get('allocations', [])
-    
-    # Find members who had payments returned (R-48)
+
+    # Find members who were in a returned payment (R-48)
     returned_members = set()
     if allocations:
         for alloc in allocations:
-            if alloc.get('rule') == 'R-48':
+            if isinstance(alloc, dict) and alloc.get('rule') == 'R-48':
                 returned_members.add(alloc.get('member_id', ''))
-    
-    # Find members with active mandates (R-80)
-    active_mandates = {}
+            elif hasattr(alloc, 'rule') and alloc.rule == 'R-48':
+                returned_members.add(alloc.member_id)
+
+    # Build member lookup from members_current
+    member_lookup = {}
+    if isinstance(members_current, pd.DataFrame) and not members_current.empty:
+        for _, row in members_current.iterrows():
+            mid = str(row.get('member_id', '')).strip()
+            if mid:
+                member_lookup[mid] = row
+
+    # Build owed amount per member from F-23 (owed.csv)
+    member_owed = {}
+    if isinstance(owed_df, pd.DataFrame) and not owed_df.empty:
+        for _, row in owed_df.iterrows():
+            mid = str(row.get('member_id', '')).strip()
+            amt = float(row.get('amount', 0))
+            if mid and amt > 0:
+                member_owed[mid] = _round2(amt)
+
+    # Build set of mandate_ids that have previous collections (R-82)
+    collections_prev_ids = set()
+    if isinstance(collections_prev_df, pd.DataFrame) and not collections_prev_df.empty:
+        for _, row in collections_prev_df.iterrows():
+            mid = str(row.get('mandate_id', '')).strip()
+            if mid:
+                collections_prev_ids.add(mid)
+
+    # Find active mandates per member (R-80)
+    active_mandates = {}  # member_id -> mandate_info
     if isinstance(mandates_df, pd.DataFrame) and not mandates_df.empty:
         for _, row in mandates_df.iterrows():
             status = str(row.get('status', '')).strip()
             if status != 'active':
                 continue
+
             signed_str = str(row.get('signed', '')).strip()
             if not signed_str:
                 continue
@@ -64,80 +95,66 @@ def process_direct_debit(data: dict) -> list[CollectionRecord]:
                 continue
             if signed_date > today:
                 continue
-            
+
             member_id = str(row.get('member_id', '')).strip()
             mandate_id = str(row.get('mandate_id', '')).strip()
             if not member_id or not mandate_id:
                 continue
-            
+
             # Check if member has left before collection_date
+            if member_id in member_lookup:
+                left_val = str(member_lookup[member_id].get('left', '')).strip()
+                if left_val and left_val < collection_date_str:
+                    continue
+            elif member_id not in member_lookup:
+                continue
+
+            # Check if this is a better mandate for this member
             if member_id not in active_mandates:
                 active_mandates[member_id] = {
                     'mandate_id': mandate_id,
                     'signed': signed_date,
+                    'signed_str': signed_str,
                     'iban': str(row.get('iban', '')),
                 }
             else:
-                # Use the one with latest signed date, then highest mandate_id
                 existing = active_mandates[member_id]
-                if signed_date > existing['signed'] or (
-                    signed_date == existing['signed'] and mandate_id > existing['mandate_id']
-                ):
+                if (signed_date > existing['signed'] or
+                    (signed_date == existing['signed'] and mandate_id > existing['mandate_id'])):
                     active_mandates[member_id] = {
                         'mandate_id': mandate_id,
                         'signed': signed_date,
+                        'signed_str': signed_str,
                         'iban': str(row.get('iban', '')),
                     }
-    
-    # Build open items per member
-    member_open = {}
-    for item in open_items:
-        if item.amount_open > 0:
-            mid = item.member_id
-            member_open[mid] = _round2(member_open.get(mid, 0.0) + item.amount_open)
-    
-    # Build set of collections_prev mandate_ids
-    collections_prev_ids = set()
-    if isinstance(collections_prev_df, pd.DataFrame) and not collections_prev_df.empty:
-        for _, row in collections_prev_df.iterrows():
-            mid = str(row.get('mandate_id', '')).strip()
-            if mid:
-                collections_prev_ids.add(mid)
-    
-    # Build member lookup
-    member_lookup = {}
-    if isinstance(members_current, pd.DataFrame) and not members_current.empty:
-        for _, row in members_current.iterrows():
-            mid = str(row.get('member_id', '')).strip()
-            if mid:
-                member_lookup[mid] = row
-    elif isinstance(members_current, list):
-        for m in members_current:
-            if hasattr(m, 'member_id'):
-                member_lookup[m.member_id] = m
-    
+
+    # Build collections (R-81, R-82)
     collections = []
-    for member_id, mandate_info in sorted(active_mandates.items()):
+    for member_id in sorted(active_mandates.keys()):
         # Skip if member was returned
         if member_id in returned_members:
             continue
-        
-        # Skip if no open amount
-        open_amount = member_open.get(member_id, 0.0)
+
+        # Skip if no owed amount
+        open_amount = member_owed.get(member_id, 0.0)
         if open_amount <= 0:
             continue
-        
-        # Determine sequence type
+
+        mandate_info = active_mandates[member_id]
+
+        # Determine sequence type (R-82)
         sequence = 'RCUR' if mandate_info['mandate_id'] in collections_prev_ids else 'FRST'
-        
+
         collections.append(CollectionRecord(
             mandate_id=mandate_info['mandate_id'],
             member_id=member_id,
             sequence=sequence,
             amount=_round2(open_amount),
-            
         ))
-    
+
+    # Sort by member_id (R-02)
+    collections.sort(key=lambda c: c.member_id)
+
     data['collections'] = collections
     return collections
 
@@ -146,7 +163,7 @@ def write_collections(data: dict) -> None:
     """Write collections.csv (F-51)."""
     collections = data.get('collections', [])
     output_dir = data['output_dirs']['output_dir']
-    
+
     if not collections:
         df = pd.DataFrame(columns=['mandate_id', 'member_id', 'sequence', 'amount'])
     else:
@@ -159,7 +176,7 @@ def write_collections(data: dict) -> None:
             }
             for c in collections
         ])
-    
+
     write_csv_file(output_dir, 'collections.csv', df)
 
 
@@ -168,96 +185,202 @@ def write_pain008(data: dict) -> None:
     collections = data.get('collections', [])
     config = data.get('config', {})
     creditor = config.get('creditor', {})
-    
+
     if not collections:
         return
-    
+
     today_str = config.get('today', '2026-12-15')
-    
-    xml_content = f"""<?xml version="1.0" encoding="UTF-8"?>
-<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.03">
-  <CstmrPmtInitn>
-    <GrpId>GROUP001</GrpId>
-    <CreDtTm>{today_str}T00:00:00</CreDtTm>
-    <NbOfTxs>{len(collections)}</NbOfTxs>
-    <CtrlSum>{sum(c.amount for c in collections):.2f}</CtrlSum>
-    <InitgPty>
-      <Nm>{creditor.get('name', 'SC Example')}</Nm>
-    </InitgPty>
-    <PmtInf>
-      <PmtInfId>INF001</PmtInfId>
-      <PmtMtd>DD</PmtMtd>
-      <BtchBookg>true</BtchBookg>
-      <NbOfTxs>{len(collections)}</NbOfTxs>
-      <CtrlSum>{sum(c.amount for c in collections):.2f}</CtrlSum>
-      <PmtTpInf>
-        <SvcLvl>
-          <Cd>SEPA</Cd>
-        </SvcLvl>
-        <LclInstrm>
-          <Cd>CCRD</Cd>
-        </LclInstrm>
-        <SeqTp>{collections[0].sequence}</SeqTp>
-      </PmtTpInf>
-      <ReqdColltnDt>{today_str}</ReqdColltnDt>
-      <Cdtr>
-        <Nm>{creditor.get('name', 'SC Example')}</Nm>
-      </Cdtr>
-      <CdtrAcct>
-        <Id>
-          <IBAN>{creditor.get('iban', 'CH00000000000000000')}</IBAN>
-        </Id>
-      </CdtrAcct>
-      <CdtrAgt>
-        <FinInstnId>
-          <BIC>COBACHZZ80A</BIC>
-        </FinInstnId>
-      </CdtrAgt>
-      <CdtrSchmeId>
-        <Id>
-          <PrvtId>
-            <Id>
-              <CdtrSchmeId>{creditor.get('creditor_id', 'CH00ZZZ00000000000')}</CdtrSchmeId>
-            </Id>
-          </PrvtId>
-        </Id>
-      </CdtrSchmeId>
-"""
-    
-    for i, col in enumerate(collections, 1):
-        xml_content += f"""      <PmtInf>
-        <PmtId>
-          <EndToEndId>E2E{col.mandate_id}</EndToEndId>
-        </PmtId>
-        <Amt>
-          <InstdAmt Ccy="CHF">{col.amount:.2f}</InstdAmt>
-        </Amt>
-        <DrctDbtDbtrInf>
-          <MndtRltdInf>
-            <MndtId>{col.mandate_id}</MndtId>
-            <DtOfSgntr>{today_str}</DtOfSgntr>
-            <SeqTp>{col.sequence}</SeqTp>
-          </MndtRltdInf>
-        </DrctDbtDbtrInf>
-        <Dbtr>
-          <Nm>{col.member_id}</Nm>
-        </Dbtr>
-        <DbtrAcct>
-          <Id>
-            <IBAN>{"CH00000000000000000"}</IBAN>
-          </Id>
-        </DbtrAcct>
-        <DbtrAgt>
-          <FinInstnId>
-            <BIC>COBACHZZ80A</BIC>
-          </FinInstnId>
-        </DbtrAgt>
-      </PmtInf>
-"""
-    
-    xml_content += """    </PmtInf>
-  </CstmrPmtInitn>
-</Document>
-"""
-    
-    write_xml_file(data['output_dirs']['output_dir'], 'pain008.xml', xml_content)
+    year = config.get('year', 2026)
+    collection_date_str = config.get('collection_date', '2027-01-15')
+
+    creditor_name = creditor.get('name', 'SC Example')
+    creditor_iban = creditor.get('iban', '')
+    creditor_id = creditor.get('creditor_id', '')
+
+    # Build member lookup for names and IBANs
+    members_current = data.get('members_current', pd.DataFrame())
+    member_lookup = {}
+    if isinstance(members_current, pd.DataFrame) and not members_current.empty:
+        for _, row in members_current.iterrows():
+            mid = str(row.get('member_id', '')).strip()
+            if mid:
+                member_lookup[mid] = row
+
+    # Build mandate lookup for IBANs
+    mandates_df = data.get('mandates', pd.DataFrame())
+    mandate_lookup = {}
+    if isinstance(mandates_df, pd.DataFrame) and not mandates_df.empty:
+        for _, row in mandates_df.iterrows():
+            mid = str(row.get('mandate_id', '')).strip()
+            if mid:
+                mandate_lookup[mid] = row
+
+    # Group collections by sequence type
+    frst_collections = []
+    rcurl_collections = []
+    for c in collections:
+        if c.sequence == 'FRST':
+            frst_collections.append(c)
+        else:
+            rcurl_collections.append(c)
+
+    frst_collections.sort(key=lambda c: c.member_id)
+    rcurl_collections.sort(key=lambda c: c.member_id)
+
+    total_txs = len(collections)
+    ctrl_sum = _round2(sum(c.amount for c in collections))
+
+    xml_lines = []
+    xml_lines.append('<?xml version="1.0" encoding="UTF-8"?>')
+    xml_lines.append('<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.008.001.08">')
+    xml_lines.append('  <CstmrDrctDbtInitn>')
+    xml_lines.append('    <GrpHdr>')
+    xml_lines.append(f'      <MsgId>DD-{year}-{collection_date_str}</MsgId>')
+    xml_lines.append(f'      <CreDtTm>{today_str}T00:00:00</CreDtTm>')
+    xml_lines.append(f'      <NbOfTxs>{total_txs}</NbOfTxs>')
+    xml_lines.append(f'      <CtrlSum>{ctrl_sum:.2f}</CtrlSum>')
+    xml_lines.append('      <InitgPty>')
+    xml_lines.append(f'        <Nm>{creditor_name}</Nm>')
+    xml_lines.append('      </InitgPty>')
+    xml_lines.append('    </GrpHdr>')
+
+    # Write PmtInf for FRST first
+    if frst_collections:
+        frst_total = _round2(sum(c.amount for c in frst_collections))
+        xml_lines.append('    <PmtInf>')
+        xml_lines.append(f'      <PmtInfId>DD-{year}-FRST</PmtInfId>')
+        xml_lines.append('      <PmtMtd>DD</PmtMtd>')
+        xml_lines.append(f'      <NbOfTxs>{len(frst_collections)}</NbOfTxs>')
+        xml_lines.append(f'      <CtrlSum>{frst_total:.2f}</CtrlSum>')
+        xml_lines.append('      <PmtTpInf>')
+        xml_lines.append('        <SvcLvl>')
+        xml_lines.append('          <Cd>SEPA</Cd>')
+        xml_lines.append('        </SvcLvl>')
+        xml_lines.append('        <LclInstrm>')
+        xml_lines.append('          <Cd>CORE</Cd>')
+        xml_lines.append('        </LclInstrm>')
+        xml_lines.append('        <SeqTp>FRST</SeqTp>')
+        xml_lines.append('      </PmtTpInf>')
+        xml_lines.append(f'      <ReqdColltnDt>{collection_date_str}</ReqdColltnDt>')
+        xml_lines.append('      <Cdtr>')
+        xml_lines.append(f'        <Nm>{creditor_name}</Nm>')
+        xml_lines.append('      </Cdtr>')
+        xml_lines.append('      <CdtrAcct>')
+        xml_lines.append('        <Id>')
+        xml_lines.append(f'          <IBAN>{creditor_iban}</IBAN>')
+        xml_lines.append('        </Id>')
+        xml_lines.append('      </CdtrAcct>')
+        xml_lines.append('      <CdtrSchmeId>')
+        xml_lines.append('        <Id>')
+        xml_lines.append('          <PrvtId>')
+        xml_lines.append('            <Othr>')
+        xml_lines.append(f'              <Id>{creditor_id}</Id>')
+        xml_lines.append('            </Othr>')
+        xml_lines.append('          </PrvtId>')
+        xml_lines.append('        </Id>')
+        xml_lines.append('      </CdtrSchmeId>')
+
+        for c in frst_collections:
+            _add_tx_inf(xml_lines, c, member_lookup, mandate_lookup, year, today_str)
+
+        xml_lines.append('    </PmtInf>')
+
+    # Write PmtInf for RCUR
+    if rcurl_collections:
+        rcurl_total = _round2(sum(c.amount for c in rcurl_collections))
+        xml_lines.append('    <PmtInf>')
+        xml_lines.append(f'      <PmtInfId>DD-{year}-RCUR</PmtInfId>')
+        xml_lines.append('      <PmtMtd>DD</PmtMtd>')
+        xml_lines.append(f'      <NbOfTxs>{len(rcurl_collections)}</NbOfTxs>')
+        xml_lines.append(f'      <CtrlSum>{rcurl_total:.2f}</CtrlSum>')
+        xml_lines.append('      <PmtTpInf>')
+        xml_lines.append('        <SvcLvl>')
+        xml_lines.append('          <Cd>SEPA</Cd>')
+        xml_lines.append('        </SvcLvl>')
+        xml_lines.append('        <LclInstrm>')
+        xml_lines.append('          <Cd>CORE</Cd>')
+        xml_lines.append('        </LclInstrm>')
+        xml_lines.append('        <SeqTp>RCUR</SeqTp>')
+        xml_lines.append('      </PmtTpInf>')
+        xml_lines.append(f'      <ReqdColltnDt>{collection_date_str}</ReqdColltnDt>')
+        xml_lines.append('      <Cdtr>')
+        xml_lines.append(f'        <Nm>{creditor_name}</Nm>')
+        xml_lines.append('      </Cdtr>')
+        xml_lines.append('      <CdtrAcct>')
+        xml_lines.append('        <Id>')
+        xml_lines.append(f'          <IBAN>{creditor_iban}</IBAN>')
+        xml_lines.append('        </Id>')
+        xml_lines.append('      </CdtrAcct>')
+        xml_lines.append('      <CdtrSchmeId>')
+        xml_lines.append('        <Id>')
+        xml_lines.append('          <PrvtId>')
+        xml_lines.append('            <Othr>')
+        xml_lines.append(f'              <Id>{creditor_id}</Id>')
+        xml_lines.append('            </Othr>')
+        xml_lines.append('          </PrvtId>')
+        xml_lines.append('        </Id>')
+        xml_lines.append('      </CdtrSchmeId>')
+
+        for c in rcurl_collections:
+            _add_tx_inf(xml_lines, c, member_lookup, mandate_lookup, year, today_str)
+
+        xml_lines.append('    </PmtInf>')
+
+    xml_lines.append('  </CstmrDrctDbtInitn>')
+    xml_lines.append('</Document>')
+
+    xml_content = '\n'.join(xml_lines) + '\n'
+
+    output_dir = data['output_dirs']['output_dir']
+    write_text_file(output_dir, 'pain008.xml', xml_content)
+
+
+def _add_tx_inf(xml_lines, col, member_lookup, mandate_lookup, year, today_str):
+    """Add a DrctDbtTxInf element to the XML lines."""
+    member_id = col.member_id
+    mandate_id = col.mandate_id
+    amount = col.amount
+
+    # Get member name
+    member_name = member_id
+    if member_id in member_lookup:
+        row = member_lookup[member_id]
+        fn = str(row.get('first_name', '')).strip()
+        ln = str(row.get('last_name', '')).strip()
+        if fn or ln:
+            member_name = f"{fn} {ln}".strip()
+
+    # Get mandate IBAN
+    member_iban = ""
+    if mandate_id in mandate_lookup:
+        member_iban = str(mandate_lookup[mandate_id].get('iban', '')).strip()
+    elif member_id in member_lookup:
+        member_iban = str(member_lookup[member_id].get('iban', '')).strip()
+
+    # Get signed date from mandate
+    dt_of_sgntr = today_str
+    if mandate_id in mandate_lookup:
+        signed_str = str(mandate_lookup[mandate_id].get('signed', '')).strip()
+        if signed_str:
+            dt_of_sgntr = signed_str
+
+    xml_lines.append('      <DrctDbtTxInf>')
+    xml_lines.append('        <PmtId>')
+    xml_lines.append(f'          <EndToEndId>{member_id}-{year}</EndToEndId>')
+    xml_lines.append('        </PmtId>')
+    xml_lines.append(f'        <InstdAmt Ccy="CHF">{amount:.2f}</InstdAmt>')
+    xml_lines.append('        <DrctDbtTx>')
+    xml_lines.append('          <MndtRltdInf>')
+    xml_lines.append(f'            <MndtId>{mandate_id}</MndtId>')
+    xml_lines.append(f'            <DtOfSgntr>{dt_of_sgntr}</DtOfSgntr>')
+    xml_lines.append('          </MndtRltdInf>')
+    xml_lines.append('        </DrctDbtTx>')
+    xml_lines.append('        <Dbtr>')
+    xml_lines.append(f'          <Nm>{member_name}</Nm>')
+    xml_lines.append('        </Dbtr>')
+    xml_lines.append('        <DbtrAcct>')
+    xml_lines.append('          <Id>')
+    xml_lines.append(f'            <IBAN>{member_iban}</IBAN>')
+    xml_lines.append('          </Id>')
+    xml_lines.append('        </DbtrAcct>')
+    xml_lines.append('      </DrctDbtTxInf>')
