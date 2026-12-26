@@ -540,10 +540,11 @@ def _allocate_r45(line, members, allocations, open_items_by_member):
         })
 
 
-def _handle_return(line, bank_lines, allocations, open_items_by_member, config, unmatched):
+def _handle_return(line, bank_lines, allocations, open_items_by_member, config, unmatched, donations=None):
     """Handle a return (R-48) - just mark for payments.py to process.
     
     Returns are handled by the payments module which has access to open_items.
+    For donations, the donation is removed and no return fee is charged.
     """
     # Check if reference contains RETURN followed by a booking_id
     reference = line.reference or ""
@@ -557,6 +558,25 @@ def _handle_return(line, bank_lines, allocations, open_items_by_member, config, 
         return
 
     returned_booking_id = match.group(1).strip()
+
+    # Check if it's a donation return first
+    if donations is not None:
+        donation_found = None
+        for d in donations:
+            if d["booking_id"] == returned_booking_id:
+                donation_found = d
+                break
+        if donation_found is not None:
+            # Mark for donation return processing in payments.py
+            config.setdefault("_returns", []).append({
+                "return_line": line,
+                "returned_booking_id": returned_booking_id,
+                "returned_allocations": [],
+                "member_ids": set(),
+                "lowest_member_id": "",
+                "is_donation": True,
+            })
+            return
 
     # Find the returned payment
     returned_line = None
@@ -725,7 +745,7 @@ def match_payments(data: dict) -> dict:
         # Process returns: negative bank lines or CAMT entries with RvslInd=true
         if line.amount > 0 and not getattr(line, 'is_return', False):
             continue
-        _handle_return(line, bank_lines, allocations, open_items_by_member, config, unmatched)
+        _handle_return(line, bank_lines, allocations, open_items_by_member, config, unmatched, donations)
 
     # Calculate credits: extract credit allocations (item_kind="credit")
     credits = []

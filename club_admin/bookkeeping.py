@@ -183,6 +183,19 @@ def create_journal(data: dict) -> list[JournalEntry]:
                 debit='1100', credit='1020',
                 amount=amount, text=f'Return {alloc.get("booking_id", "")}')))
 
+    # Group 9b: Return of donation (R-51 #9): reverses entry 8 (debit 3300, credit 1020)
+    return_donations = data.get('return_donations', [])
+    if return_donations:
+        return_donations_sorted = sorted(return_donations, key=lambda d: (d.get('date', ''), d.get('return_booking_id', '')))
+        for rd in return_donations_sorted:
+            amount = _round2(rd.get('amount', 0))
+            if amount <= 0:
+                continue
+            raw_entries.append((rd.get('date', ''), 9, f'Return {rd.get("return_booking_id", "")}', JournalEntry(
+                entry_id=0, date=rd.get('date', ''),
+                debit='3300', credit='1020',
+                amount=amount, text=f'Return {rd.get("return_booking_id", "")}')))
+
     # Group 10: Expense (R-51 #10): debit expense account, credit 1000 or 1020
     if isinstance(expenses_df, pd.DataFrame) and not expenses_df.empty:
         for _, row in expenses_df.iterrows():
