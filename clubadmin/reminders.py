@@ -182,7 +182,7 @@ def process_reminders(members: List[Dict[str, str]], open_items: List[Dict[str, 
         lines_list.append("SC Example, treasurer")
 
         letter = "\n".join(lines_list) + "\n"
-        letters[member_id] = letter
+        letters[member_id + ".txt"] = letter
 
     reminders.sort(key=lambda x: x["member_id"])
     return reminders, letters, reminder_fee_items
