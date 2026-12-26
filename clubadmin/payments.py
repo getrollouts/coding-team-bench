@@ -195,8 +195,14 @@ def _levenshtein_distance(s1: str, s2: str) -> int:
 
 
 
-def _try_family_match_all(bank_line, members, ref_lower, sender_lower):
-    """Try R-41 family matching. Returns list of member_ids or None."""
+def _try_family_match_all(bank_line, members, ref_lower, sender_lower, open_items):
+    """Try R-41 family matching. Returns list of member_ids or None.
+    
+    R-41: If the reference or sender contains 'familie'/'family'/'fam' followed by
+    a last name, find all members with that last name who have a family_id.
+    If they all belong to the same family, return all of them.
+    If they belong to different families, use R-42/R-43 to disambiguate.
+    """
     family_words = ['familie', 'family', 'fam']
     family_matches = []
     for text in [ref_lower, sender_lower]:
@@ -213,18 +219,53 @@ def _try_family_match_all(bank_line, members, ref_lower, sender_lower):
                     if mid not in family_matches:
                         family_matches.append(mid)
 
+    if not family_matches:
+        return None
+
     if len(family_matches) == 1:
-        return family_matches
+        # Single match - check if they have open items
+        open_item_members = {item['member_id'] for item in open_items}
+        if family_matches[0] in open_item_members:
+            return family_matches
+        return None
 
     if len(family_matches) > 1:
+        # Group by family_id
+        family_groups = {}
+        for mid in family_matches:
+            for mem in members:
+                if mem['member_id'] == mid and mem.get('family_id', ''):
+                    fid = mem['family_id']
+                    if fid not in family_groups:
+                        family_groups[fid] = []
+                    family_groups[fid].append(mid)
+                    break
+        
+        if len(family_groups) == 1:
+            # All members belong to the same family - return those with open items
+            open_item_members = {item['member_id'] for item in open_items}
+            result = [mid for mid in family_matches if mid in open_item_members]
+            return result if result else None
+        
+        # Multiple families: disambiguate using R-42 or R-43
         sender_iban = bank_line.get('sender_iban', '').replace(' ', '').upper()
         if sender_iban:
             iban_members = [m for m in members if m.get('iban', '').replace(' ', '').upper() == sender_iban]
             if len(iban_members) == 1:
-                mid = iban_members[0]['member_id']
-                if mid in family_matches:
-                    return [mid]
-
+                matched_mid = iban_members[0]['member_id']
+                if matched_mid in family_matches:
+                    # Find the family_id of the matched member
+                    for mem in members:
+                        if mem['member_id'] == matched_mid and mem.get('family_id', ''):
+                            target_family = mem['family_id']
+                            if target_family in family_groups:
+                                # Return all members of that family who have open items
+                                open_item_members = {item['member_id'] for item in open_items}
+                                result = [mid for mid in family_groups[target_family] if mid in open_item_members]
+                                return result if result else None
+                            break
+        
+        # R-43: Name matching on sender
         sender = bank_line.get('sender', '')
         if sender:
             norm_sender = normalize_name(sender)
@@ -239,17 +280,27 @@ def _try_family_match_all(bank_line, members, ref_lower, sender_lower):
                         name_words = norm_name.split()
                         for i in range(len(name_words)):
                             for j in range(i, len(name_words)):
-                                seq = ' '.join(name_words[i:j+1])
-                                if len(seq.split()) == len(words):
-                                    dist = _levenshtein_distance(seq, " ".join(words))
-                                    if dist < best_distance:
-                                        best_distance = dist
-                                        best_match = mem['member_id']
+                                    seq = ' '.join(name_words[i:j+1])
+                                    if len(seq.split()) == len(words):
+                                        dist = _levenshtein_distance(seq, " ".join(words))
+                                        if dist < best_distance:
+                                            best_distance = dist
+                                            best_match = mem['member_id']
             if best_match and best_distance <= 2:
-                return [best_match]
+                # Find the family_id of the matched member
+                for mem in members:
+                    if mem['member_id'] == best_match and mem.get('family_id', ''):
+                        target_family = mem['family_id']
+                        if target_family in family_groups:
+                            open_item_members = {item['member_id'] for item in open_items}
+                            result = [mid for mid in family_groups[target_family] if mid in open_item_members]
+                            return result if result else None
+                        break
 
-    return family_matches if family_matches else None
-def _try_family_match(bank_line, members, ref_lower, sender_lower):
+    return None
+
+
+def _try_family_match(bank_line, members, ref_lower, sender_lower, open_items):
     """Try R-41 family matching. Returns member_id or None."""
     family_words = ['familie', 'family', 'fam']
     family_matches = []
@@ -392,7 +443,7 @@ def match_payment(bank_line: Dict[str, str], members: List[Dict[str, str]],
     sender_lower = sender.lower()
     
     # R-41: Family matching
-    family_mids = _try_family_match_all(bank_line, members, ref_lower, sender_lower)
+    family_mids = _try_family_match_all(bank_line, members, ref_lower, sender_lower, open_items)
     if family_mids:
         return [{
             'booking_id': booking_id,

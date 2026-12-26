@@ -164,6 +164,39 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         write_csv(output_dir, "owed.csv", [],
                   ["member_id", "amount"])
     try:
+        print("Step 10: Processing events...", file=sys.stderr)
+        events_mod = load_module("clubadmin.events")
+        participants, event_summaries, event_fee_items = events_mod.process_events(
+            members, raw_events, raw_registrations, config
+        )
+        write_csv(output_dir, "event_participants.csv", participants,
+                  ["event_id", "reg_id", "member_id", "guest_name", "status", "fee"])
+        write_csv(output_dir, "events_summary.csv", event_summaries,
+                  ["event_id", "name", "date", "capacity", "places_taken",
+                   "waitlist", "income_members", "income_guests"])
+        # Merge event_fee_items into open_items
+        if event_fee_items and open_items:
+            open_items = open_items_mod.add_event_items(open_items, event_fee_items)
+            owed = open_items_mod.compute_owed(open_items)
+            open_items_formatted = open_items_mod.format_open_items_for_output(open_items)
+            owed_formatted = open_items_mod.format_owed_for_output(owed)
+            write_csv(output_dir, "open_items.csv", open_items_formatted,
+                      ["member_id", "year", "kind", "date", "amount_original", "amount_open"])
+            write_csv(output_dir, "owed.csv", owed_formatted,
+                      ["member_id", "amount"])
+        print("Step 10: OK", file=sys.stderr)
+    except Exception as e:
+        print(f"Step 10 FAILED: {e}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        participants = []
+        event_summaries = []
+        event_fee_items = []
+        write_csv(output_dir, "event_participants.csv", [],
+                  ["event_id", "reg_id", "member_id", "guest_name", "status", "fee"])
+        write_csv(output_dir, "events_summary.csv", [],
+                  ["event_id", "name", "date", "capacity", "places_taken",
+                   "waitlist", "income_members", "income_guests"])
+    try:
         print("Step 6: Processing bank lines...", file=sys.stderr)
         payments_mod = load_module("clubadmin.payments")
         all_bank_lines = raw_bank_csv + raw_camt
@@ -271,39 +304,6 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         write_csv(output_dir, "trial_balance.csv", [],
                   ["account", "debit", "credit", "balance"])
         write_json(output_dir, "closing.json", {})
-    try:
-        print("Step 10: Processing events...", file=sys.stderr)
-        events_mod = load_module("clubadmin.events")
-        participants, event_summaries, event_fee_items = events_mod.process_events(
-            members, raw_events, raw_registrations, config
-        )
-        write_csv(output_dir, "event_participants.csv", participants,
-                  ["event_id", "reg_id", "member_id", "guest_name", "status", "fee"])
-        write_csv(output_dir, "events_summary.csv", event_summaries,
-                  ["event_id", "name", "date", "capacity", "places_taken",
-                   "waitlist", "income_members", "income_guests"])
-        # Merge event_fee_items into open_items
-        if event_fee_items and open_items:
-            open_items = open_items_mod.add_event_items(open_items, event_fee_items)
-            owed = open_items_mod.compute_owed(open_items)
-            open_items_formatted = open_items_mod.format_open_items_for_output(open_items)
-            owed_formatted = open_items_mod.format_owed_for_output(owed)
-            write_csv(output_dir, "open_items.csv", open_items_formatted,
-                      ["member_id", "year", "kind", "date", "amount_original", "amount_open"])
-            write_csv(output_dir, "owed.csv", owed_formatted,
-                      ["member_id", "amount"])
-        print("Step 10: OK", file=sys.stderr)
-    except Exception as e:
-        print(f"Step 10 FAILED: {e}", file=sys.stderr)
-        traceback.print_exc(file=sys.stderr)
-        participants = []
-        event_summaries = []
-        event_fee_items = []
-        write_csv(output_dir, "event_participants.csv", [],
-                  ["event_id", "reg_id", "member_id", "guest_name", "status", "fee"])
-        write_csv(output_dir, "events_summary.csv", [],
-                  ["event_id", "name", "date", "capacity", "places_taken",
-                   "waitlist", "income_members", "income_guests"])
     try:
         print("Step 11: Generating report...", file=sys.stderr)
         reports_mod = load_module("clubadmin.reports")
