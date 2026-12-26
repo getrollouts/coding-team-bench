@@ -278,8 +278,8 @@ def compute_fees(data: dict) -> list:
             for rec in group:
                 if remaining_excess <= 0:
                     break
-                # Skip honorary members (count with 0); passive members are included
-                if rec['status'] == 'honorary':
+                # Skip honorary and passive members (count with 0)
+                if rec['status'] in ('honorary', 'passive'):
                     continue
 
                 reduction = min(remaining_excess, rec['raw_year_fee'])
