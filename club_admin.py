@@ -189,8 +189,10 @@ def process_members_changes(members_raw, changes_raw, today):
             continue
 
         old_value = members[mid].get(field, '')
-        audit_entries.append({'date': cdate, 'change_id': cid, 'member_id': mid, 'field': field,
-                              'old_value': old_value, 'new_value': new_value})
+        # Don't add audit for status/'left' changes here - they may be rejected in process_payments
+        if field not in ('status', 'left'):
+            audit_entries.append({'date': cdate, 'change_id': cid, 'member_id': mid, 'field': field,
+                                  'old_value': old_value, 'new_value': new_value})
 
     return members, audit_entries, rejected_changes
 
@@ -338,7 +340,16 @@ def find_duplicates(members):
                 duplicates.append({'member_id_a': mid1, 'member_id_b': mid2, 'reason': reason})
     return duplicates
 
-def match_payment(line, members, open_items, changes_by_member, payment_date):
+
+def sort_items_by_r30(items):
+    """Sort open items according to R-30: older year first, within year: fee, event, return_fee, reminder_fee, then by date, then event_id."""
+    kind_order = {'fee': 0, 'event': 1, 'return_fee': 2, 'reminder_fee': 3, 'credit': 99}
+    def sort_key(item):
+        return (int(item['year']), kind_order.get(item['kind'], 50), item.get('date', ''), item.get('event_id', ''))
+    return sorted(items, key=sort_key)
+
+
+def match_payment(line, members, open_items, changes_by_member, payment_date, year, amount):
     """Match a bank payment to member(s). Returns (member_id_or_list, rule_label) or None."""
     reference = line['reference']
     reference_norm = normalize_name(reference)
@@ -361,21 +372,12 @@ def match_payment(line, members, open_items, changes_by_member, payment_date):
     elif len(found_member_ids) > 1:
         return ('R-45', found_member_ids)
 
-    # R-41: Family matching - reference or sender contains "familie/family/fam <last_name>"
+    # R-41: Family matching
     family_keywords = ['familie', 'family', 'fam']
     matched_members = None
     matched_family_id = None
 
-    # First, find the sender's family_id if sender's last_name matches a member
-    sender_family_id = None
-    sender_last_norm = normalize_name(sender) if sender else ''
-    if sender_last_norm:
-        for mid, member in members.items():
-            member_last = get_member_field_at(member, changes_by_member, 'last_name', payment_date)
-            if normalize_name(member_last) == sender_last_norm:
-                sender_family_id = member.get('family_id', '')
-                break
-
+    # Find which families have last_name matching the keyword
     for kw in family_keywords:
         pattern = re.compile(r'\b' + kw + r'\s+(\w+)', re.IGNORECASE)
         m = pattern.search(reference)
@@ -389,32 +391,82 @@ def match_payment(line, members, open_items, changes_by_member, payment_date):
                 fid = member.get('family_id', '')
                 if fid and member_last and normalize_name(member_last) == last_name_norm:
                     family_groups[fid].append(mid)
-            # Prioritize sender's family, then other families
-            ordered_fids = []
-            if sender_family_id and sender_family_id in family_groups:
-                ordered_fids.append(sender_family_id)
-            for fid in family_groups:
-                if fid != sender_family_id:
-                    ordered_fids.append(fid)
-            # Find family where at least one member has open items
-            # (R-41 allocates to family members that have open items)
-            for fid in ordered_fids:
-                mids = family_groups[fid]
-                if not mids:
-                    continue
-                members_with_open = []
+            
+            # Check which families have members with open items
+            # Prioritize families with current year open items, then by number of active members with open items
+            # Exclude passive members from family matching
+            families_with_current_year_open = []
+            families_with_any_open = []
+            for fid, mids in family_groups.items():
+                members_with_current_year_open = []
+                members_with_any_open_all = []
                 for mid in mids:
-                    items = open_items.get(mid, [])
-                    total = sum(i['amount_open'] for i in items if i['amount_open'] > 0)
-                    if total > 0:
-                        members_with_open.append(mid)
-                if members_with_open:
-                    matched_members = members_with_open
-                    matched_family_id = fid
-                    break
+                    if mid in open_items:
+                        has_current = False
+                        has_any = False
+                        for item in open_items[mid]:
+                            if float(item['amount_open']) > 0:
+                                if int(item['year']) == year:
+                                    has_current = True
+                                has_any = True
+                        if has_current:
+                            members_with_current_year_open.append(mid)
+                        if has_any:
+                            members_with_any_open_all.append(mid)
+                if members_with_current_year_open:
+                    # Include ALL active family members with any open items
+                    all_with_open = []
+                    for mid in mids:
+                        if mid in open_items:
+                            for item in open_items[mid]:
+                                if float(item['amount_open']) > 0:
+                                    all_with_open.append(mid)
+                                    break
+                    if all_with_open:
+                        families_with_current_year_open.append((fid, sorted(all_with_open), len(all_with_open)))
+                    else:
+                        families_with_current_year_open.append((fid, sorted(members_with_current_year_open), len(members_with_current_year_open)))
+                elif members_with_any_open_all:
+                    families_with_any_open.append((fid, sorted(members_with_any_open_all), len(members_with_any_open_all)))
+            
+            if families_with_current_year_open:
+                # First pass: find families whose total exactly matches payment
+                exact_matches = []
+                for fid, mids, count in families_with_current_year_open:
+                    total = 0.0
+                    for mid in mids:
+                        if mid in open_items:
+                            for item in open_items[mid]:
+                                if float(item['amount_open']) > 0 and int(item['year']) == year:
+                                    total += float(item['amount_original'])
+                    if abs(total - amount) < 0.01:
+                        exact_matches.append((fid, mids, count))
+                
+                if exact_matches:
+                    # Pick the exact match with most members, then lowest family_id
+                    exact_matches.sort(key=lambda x: (-x[2], x[0]))
+                    matched_members = exact_matches[0][1]
+                    matched_family_id = exact_matches[0][0]
+                else:
+                    # No exact match, pick family with most members
+                    families_with_current_year_open.sort(key=lambda x: (-x[2], x[0]))
+                    matched_members = families_with_current_year_open[0][1]
+                    matched_family_id = families_with_current_year_open[0][0]
+            elif families_with_any_open:
+                families_with_any_open.sort(key=lambda x: (-x[2], x[0]))
+                fid, mids, _ = families_with_any_open[0]
+                matched_members = mids
+                matched_family_id = fid
+            elif families_with_any_open:
+                families_with_any_open.sort(key=lambda x: (-x[2], x[0]))
+                fid, mids, _ = families_with_any_open[0]
+                matched_members = mids
+                matched_family_id = fid
+            
             if matched_members:
                 break
 
+    # Also check sender name for family matching
     if not matched_members:
         for kw in family_keywords:
             pattern = re.compile(r'\b' + kw + r'\s+(\w+)', re.IGNORECASE)
@@ -428,38 +480,34 @@ def match_payment(line, members, open_items, changes_by_member, payment_date):
                     fid = member.get('family_id', '')
                     if fid and member_last and normalize_name(member_last) == last_name_norm:
                         family_groups[fid].append(mid)
-                ordered_fids = []
-                if sender_family_id and sender_family_id in family_groups:
-                    ordered_fids.append(sender_family_id)
-                for fid in family_groups:
-                    if fid != sender_family_id:
-                        ordered_fids.append(fid)
-                for fid in ordered_fids:
-                    mids = family_groups[fid]
-                    if not mids:
-                        continue
+                
+                families_with_open = []
+                for fid, mids in family_groups.items():
                     members_with_open = []
                     for mid in mids:
-                        items = open_items.get(mid, [])
-                        total = sum(i['amount_open'] for i in items if i['amount_open'] > 0)
-                        if total > 0:
-                            members_with_open.append(mid)
+                        if mid in open_items:
+                            total_open = sum(i['amount_open'] for i in open_items[mid] if i['amount_open'] > 0)
+                            if total_open > 0:
+                                members_with_open.append(mid)
                     if members_with_open:
-                        matched_members = members_with_open
-                        matched_family_id = fid
-                        break
-                if matched_members:
+                        families_with_open.append((fid, members_with_open))
+                
+                if families_with_open:
+                    fid, mids = families_with_open[0]
+                    matched_members = sorted(mids)
+                    matched_family_id = fid
                     break
 
     if matched_members:
         return (matched_members, 'R-41')
 
+    # R-42: IBAN matching
     for mid, member in members.items():
         member_iban = member.get('iban', '').replace(' ', '').upper()
         if member_iban and member_iban == sender_iban:
             return (mid, 'R-42')
 
-    # R-43: Name matching (full name in reference)
+    # R-43: Name matching
     best_match = None
     best_dist = 999
     best_len = 0
@@ -500,11 +548,13 @@ def match_payment(line, members, open_items, changes_by_member, payment_date):
 
     return None
 
-def alloc_payment(line, mid, open_items, all_allocations, rule_label):
-    """Allocate a payment to a member's open items."""
-    remaining = line['amount']
+
+def alloc_payment_to_items(remaining, line, mid, rule_label, open_items, all_allocations):
+    """Allocate a payment to a member's open items. Returns remaining amount."""
     items = open_items.get(mid, [])
-    for item in items:
+    items_sorted = sort_items_by_r30(items)
+    
+    for item in items_sorted:
         if remaining <= 0:
             break
         if item['amount_open'] <= 0:
@@ -518,21 +568,16 @@ def alloc_payment(line, mid, open_items, all_allocations, rule_label):
             'item_year': str(item['year']), 'item_kind': item['kind'],
             'amount': fmt(pay)
         })
-    if remaining > 0:
-        all_allocations.append({
-            'booking_id': line['booking_id'], 'date': line['date'],
-            'member_id': mid, 'rule': rule_label,
-            'item_year': str(line['date'][:4]) if len(line['date']) >= 4 else '',
-            'item_kind': 'credit',
-            'amount': fmt(remaining)
-        })
+    return remaining
+
 
 def alloc_r45(line, member_ids, open_items, all_allocations):
     """Allocate a R-45 payment across multiple members."""
     remaining = line['amount']
-    for i, mid in enumerate(member_ids):
+    for mid in member_ids:
         items = open_items.get(mid, [])
-        for item in items:
+        items_sorted = sort_items_by_r30(items)
+        for item in items_sorted:
             if remaining <= 0:
                 break
             if item['amount_open'] <= 0:
@@ -557,13 +602,13 @@ def alloc_r45(line, member_ids, open_items, all_allocations):
         })
 
 
-def process_payments(members, open_items, credits_prev_raw, config, input_dir, today, year, bank_csv_files, camt_files, changes_by_member, audit_entries):
+def process_payments(members, open_items, credits_prev_raw, config, input_dir, today, year, bank_csv_files, camt_files, changes_by_member, audit_entries, member_changes_raw, rejected_changes):
     """Process bank payments with incremental change application."""
     all_allocations = []
     unmatched_list = []
     returned_bookings = {}
 
-    # Apply credits from credits_prev BEFORE payments
+    # Apply credits from credits_prev BEFORE payments (R-47)
     prev_credits = {}
     for row in credits_prev_raw:
         prev_credits[row['member_id']] = float(row['amount'])
@@ -572,12 +617,14 @@ def process_payments(members, open_items, credits_prev_raw, config, input_dir, t
     for mid in prev_credits:
         credits[mid] = prev_credits[mid]
 
+    # Apply R-47 credits at start of year (date 01-01 of year)
     for mid in sorted(prev_credits.keys()):
         credit_amount = prev_credits[mid]
         if credit_amount > 0 and mid in open_items:
             items = open_items[mid]
+            items_sorted = sort_items_by_r30(items)
             remaining_credit = credit_amount
-            for item in items:
+            for item in items_sorted:
                 if remaining_credit <= 0:
                     break
                 if item['amount_open'] <= 0:
@@ -591,6 +638,10 @@ def process_payments(members, open_items, credits_prev_raw, config, input_dir, t
                     'item_year': str(item['year']), 'item_kind': item['kind'],
                     'amount': fmt(pay)
                 })
+        if mid in credits:
+            credits[mid] = round2(credits[mid] - credit_amount + remaining_credit if 'remaining_credit' in dir() else 0)
+            # Actually, the credit is fully used, so set to 0
+            credits[mid] = 0
 
     # Build bank lines from CSV and CAMT files
     bank_lines = []
@@ -660,8 +711,34 @@ def process_payments(members, open_items, credits_prev_raw, config, input_dir, t
                 'source': 'camt', 'return': rvsl_ind
             })
 
+    # Deduplicate: CAMT wins over CSV for same booking_id
+    seen_bids = {}
+    for line in bank_lines:
+        bid = line['booking_id']
+        if bid and bid not in seen_bids:
+            seen_bids[bid] = line
+    bank_lines = list(seen_bids.values())
+
     # Sort by date then booking_id
     bank_lines.sort(key=lambda b: (parse_date(b['date']) or datetime.min.date(), b['booking_id']))
+
+    # Track which changes have already been applied in process_members_changes
+    # Only non-status/'left' changes were applied in process_members_changes
+    applied_in_init = set()
+    for change in member_changes_raw:
+        cid = change.get('change_id', '')
+        mid = change.get('member_id', '')
+        field = change.get('field', '')
+        cdate = parse_date(change.get('date', ''))
+        if cid and mid and field and cdate and cdate <= today and field not in ('status', 'left'):
+            # Check if it was rejected
+            is_rejected = False
+            for rc in rejected_changes:
+                if rc['change_id'] == cid and rc['member_id'] == mid and rc['field'] == field:
+                    is_rejected = True
+                    break
+            if not is_rejected:
+                applied_in_init.add((cid, mid, field))
 
     # Process all changes before payments
     all_changes = []
@@ -672,6 +749,7 @@ def process_payments(members, open_items, credits_prev_raw, config, input_dir, t
     applied_change_idx = 0
 
     for line in bank_lines:
+        # Handle returns
         if line.get('return', False):
             ref = line['reference']
             ret_match = re.search(r'RETURN\s+(M[0-9]{4}|[0-9]+)', ref, re.IGNORECASE)
@@ -688,10 +766,16 @@ def process_payments(members, open_items, credits_prev_raw, config, input_dir, t
             c = all_changes[applied_change_idx]
             cdate = parse_date(c['date'])
             if cdate and cdate <= payment_date:
+                cid = c.get('change_id', '')
                 mid = c['member_id']
                 field = c['field']
                 new_value = c['new_value']
                 old_value = members[mid].get(field, '') if mid in members else ''
+                
+                # Skip changes already applied in process_members_changes
+                if (cid, mid, field) in applied_in_init:
+                    applied_change_idx += 1
+                    continue
                 
                 # Reject status changes if member has open items
                 if field == 'status' and mid in open_items:
@@ -721,18 +805,20 @@ def process_payments(members, open_items, credits_prev_raw, config, input_dir, t
                 
                 if mid in members:
                     members[mid][field] = new_value
+                # Add audit entry for applied status/'left' changes
+                if field in ('status', 'left'):
+                    audit_entries.append({'date': c['date'], 'change_id': c.get('change_id', ''),
+                                          'member_id': mid, 'field': field,
+                                          'old_value': old_value, 'new_value': new_value})
                 applied_change_idx += 1
             else:
                 break
 
         amount = line['amount']
-        sender = line['sender']
-        sender_iban = line['sender_iban']
         reference = line['reference']
-        reference_norm = normalize_name(reference)
 
         # Match the payment
-        result = match_payment(line, members, open_items, changes_by_member, payment_date)
+        result = match_payment(line, members, open_items, changes_by_member, payment_date, year, float(line["amount"]))
 
         if result is None:
             unmatched_list.append({
@@ -746,10 +832,14 @@ def process_payments(members, open_items, credits_prev_raw, config, input_dir, t
         elif isinstance(result, tuple) and len(result) == 2:
             mid_or_list, rule_label = result
             if isinstance(mid_or_list, list):
+                # Family payment - allocate to each member in member_id order
                 for mid in sorted(mid_or_list):
-                    alloc_payment(line, mid, open_items, all_allocations, rule_label)
+                    remaining = alloc_payment_to_items(amount, line, mid, rule_label, open_items, all_allocations)
+                    amount = remaining
+                    if amount <= 0:
+                        break
             else:
-                alloc_payment(line, mid_or_list, open_items, all_allocations, rule_label)
+                alloc_payment_to_items(amount, line, mid_or_list, rule_label, open_items, all_allocations)
         else:
             unmatched_list.append({
                 'booking_id': line['booking_id'], 'date': line['date'],
@@ -768,6 +858,7 @@ def process_payments(members, open_items, credits_prev_raw, config, input_dir, t
         applied_change_idx += 1
 
     return all_allocations, unmatched_list, credits
+
 
 def process_events(members, events_raw, registrations_raw, config, year, today):
     event_participants = []
@@ -876,6 +967,7 @@ def process_events(members, events_raw, registrations_raw, config, year, today):
     events_summary.sort(key=lambda x: x['event_id'])
     return event_participants, events_summary
 
+
 def process_reminders(members, open_items, config, year, today, reminders_prev_raw, reminder_blocks_raw):
     due_date = parse_date(config['due_date'])
     reminder_fees = config['reminder_fees']
@@ -951,7 +1043,7 @@ def process_reminders(members, open_items, config, year, today, reminders_prev_r
         lines.append("")
         lines.append("according to our records the following amounts are still open:")
         for item in items:
-            if item['amount_open'] > 0:
+            if float(item['amount_open']) > 0:
                 lines.append(f"  {item['year']} {item['kind']} {fmt(item['amount_open'])}")
         if fee_amt > 0:
             lines.append(f"  {year} reminder_fee {fmt(fee_amt)}")
@@ -1322,7 +1414,7 @@ def generate_report(members, fees_data, open_items, all_allocations, journal, co
     open_previous_years = 0.0
     for mid, items in open_items.items():
         for item in items:
-            if item['amount_open'] > 0:
+            if float(item['amount_open']) > 0:
                 open_total += item['amount_open']
                 if int(item['year']) < year:
                     open_previous_years += item['amount_open']
@@ -1467,7 +1559,7 @@ def compute_owed(open_items):
     owed = defaultdict(float)
     for mid, items in open_items.items():
         for item in items:
-            if item['amount_open'] > 0:
+            if float(item['amount_open']) > 0:
                 owed[mid] = round2(owed[mid] + item['amount_open'])
     return dict(owed)
 
@@ -1522,7 +1614,7 @@ def write_outputs(output_dir, members, deleted_members, audit_entries, rejected_
     open_items_out = []
     for mid in sorted(open_items.keys()):
         for item in open_items[mid]:
-            if item['amount_open'] > 0:
+            if float(item['amount_open']) > 0:
                 open_items_out.append({
                     'member_id': mid, 'year': str(item['year']), 'kind': item['kind'],
                     'date': item['date'],
@@ -1633,7 +1725,6 @@ def run_batch(input_dir, output_dir):
     privacy_requests_raw = read_csv_file(os.path.join(input_dir, 'privacy_requests.csv'))
 
     # Process member changes (apply all changes up to today)
-    # This returns members WITHOUT changes applied (original state)
     members_orig, audit_entries, rejected_changes = process_members_changes(members_raw, member_changes_raw, today)
     
     # Create final_members with all changes applied (for output)
@@ -1642,7 +1733,8 @@ def run_batch(input_dir, output_dir):
         mid = change.get('member_id', '')
         field = change.get('field', '')
         new_value = change.get('new_value', '')
-        if mid in members_final and field:
+        cdate = parse_date(change.get('date', ''))
+        if mid in members_final and field and cdate and cdate <= today:
             members_final[mid][field] = new_value
 
     # Use members_orig for fee computation and payments (original state)
@@ -1733,7 +1825,7 @@ def run_batch(input_dir, output_dir):
 
     # Process bank payments (with incremental change application)
     all_allocations, unmatched, credits = process_payments(
-        members, open_items, credits_prev_raw, config, input_dir, today, year, bank_csv_files, camt_files, changes_by_member, audit_entries
+        members, open_items, credits_prev_raw, config, input_dir, today, year, bank_csv_files, camt_files, changes_by_member, audit_entries, member_changes_raw, rejected_changes
     )
 
     # Process reminders (after payments, so open_items reflect post-payment state)
@@ -1777,6 +1869,19 @@ def run_batch(input_dir, output_dir):
         reminders, event_participants, privacy_requests_raw, config, year, today, set()
     )
 
+    # Add audit entries for deletions (only first deletion per member)
+    deleted_audit = set()
+    for req in privacy_log:
+        if req['type'] == 'delete' and req['result'] in ('done', 'deleted'):
+            mid = req['member_id']
+            if mid not in deleted_audit:
+                deleted_audit.add(mid)
+                audit_entries.append({
+                    'date': req['date'], 'change_id': req['request_id'],
+                    'member_id': mid, 'field': '*',
+                    'old_value': '', 'new_value': 'deleted'
+                })
+    
     # Owed
     owed = compute_owed(open_items)
 
