@@ -1,9 +1,9 @@
-# Check (after 15 merges)
+# Check (after 20 merges)
 
-Acceptance: 0 of 3 data sets exact, mean 0.8214
+Acceptance: 0 of 3 data sets exact, mean 0.8504
 
 ```
-SET ds244: NOT OK (0.806) wrong outputs: journal.csv, trial_balance.csv, closing.json, report.json, privacy
+SET ds244: NOT OK (0.850) wrong outputs: journal.csv, trial_balance.csv, closing.json, report.json
   journal.csv: 7 of 195 expected rows found, 216 unexpected rows
     missing:    8,2026-01-01,1100,3000,120.00,Fee 2026 M0541
     missing:    9,2026-01-01,1100,3000,40.00,Fee 2026 M0556
@@ -36,9 +36,7 @@ SET ds244: NOT OK (0.806) wrong outputs: journal.csv, trial_balance.csv, closing
     got      {"year": 2026, "income": 7303.0, "expenses": 6022.94, "result": 1280.06, "balances": {"1000": 1824.8, "1020": 16262.26, "1100": 1180.0, "2000": -455.0}}
   report.json: expected {"year": 2026, "members_total": 89, "members_by_class": {"adult": 26, "youth": 24, "student": 5, "pensioner": 23, "honorary": 2, "passive": 9}, "joined_in_year": 19, "left_in_year": 6, "fees_billed": 6470.0, "fees_collected": 5310.0, "open_total": 1820.0, "open_previous_years": 10.0, "event_income": 1075.0, "unassigned_receipts": 600.0, "donations": 203.0}
     got      {"year": 2026, "members_total": 101, "members_by_class": {"adult": 20, "youth": 8, "student": 30, "pensioner": 32, "honorary": 2}, "joined_in_year": 0, "left_in_year": 0, "fees_billed": 6470.0, "fees_collected": 5310.0, "open_total": 1820.0, "open_previous_years": 10.0, "event_income": 875.0, "unassigned_receipts": 0.0}
-  privacy/M2167.json: differs
-  privacy/M7439.json: differs
-SET ds255: NOT OK (0.810) wrong outputs: journal.csv, trial_balance.csv, closing.json, report.json, privacy
+SET ds255: NOT OK (0.853) wrong outputs: journal.csv, trial_balance.csv, closing.json, report.json
   journal.csv: 15 of 207 expected rows found, 193 unexpected rows
     missing:    12,2026-01-01,1100,3000,120.00,Fee 2026 M1094
     missing:    13,2026-01-01,1100,3000,80.00,Fee 2026 M1260
@@ -70,9 +68,6 @@ SET ds255: NOT OK (0.810) wrong outputs: journal.csv, trial_balance.csv, closing
     got      {"year": 2026, "income": 7565.0, "expenses": 6931.85, "result": 633.15, "balances": {"1000": 3355.28, "1020": 9948.87, "1100": 1655.0, "2000": -585.0}}
   report.json: expected {"year": 2026, "members_total": 92, "members_by_class": {"adult": 27, "youth": 33, "student": 10, "pensioner": 17, "honorary": 2, "passive": 3}, "joined_in_year": 22, "left_in_year": 6, "fees_billed": 6960.0, "fees_collected": 5275.0, "open_total": 2010.0, "open_previous_years": 20.0, "event_income": 815.0, "unassigned_receipts": 1060.0, "donations": 300.0}
     got      {"year": 2026, "members_total": 101, "members_by_class": {"adult": 24, "youth": 21, "student": 28, "pensioner": 23, "honorary": 2}, "joined_in_year": 0, "left_in_year": 0, "fees_billed": 6960.0, "fees_collected": 5275.0, "open_total": 2010.0, "open_previous_years": 20.0, "event_income": 395.0, "unassigned_receipts": 0.0}
-  privacy/M2399.json: differs
-  privacy/M5778.json: differs
-  privacy/M6062.json: differs
 SET ds266: NOT OK (0.848) wrong outputs: journal.csv, trial_balance.csv, closing.json, report.json
   journal.csv: 0 of 228 expected rows found, 235 unexpected rows
     missing:    1,2026-01-01,1000,9100,5822.00,Opening balance
@@ -106,6 +101,6 @@ SET ds266: NOT OK (0.848) wrong outputs: journal.csv, trial_balance.csv, closing
     got      {"year": 2026, "income": 8143.0, "expenses": 4111.58, "result": 4031.42, "balances": {"1000": 5057.27, "1020": 15008.65, "1100": 2392.5, "2000": -317.5}}
   report.json: expected {"year": 2026, "members_total": 94, "members_by_class": {"adult": 35, "youth": 32, "student": 5, "pensioner": 19, "honorary": 0, "passive": 3}, "joined_in_year": 15, "left_in_year": 5, "fees_billed": 7230.0, "fees_collected": 5245.0, "open_total": 2825.0, "open_previous_years": 180.0, "event_income": 965.0, "unassigned_receipts": 1540.0, "donations": 203.0}
     got      {"year": 2026, "members_total": 101, "members_by_class": {"adult": 26, "youth": 17, "student": 24, "pensioner": 29, "honorary": 0}, "joined_in_year": 0, "left_in_year": 0, "fees_billed": 7230.0, "fees_collected": 5245.0, "open_total": 2825.0, "open_previous_years": 180.0, "event_income": 815.0, "unassigned_receipts": 0.0}
-ACCEPTANCE exact=0 of=3 mean=0.8214
+ACCEPTANCE exact=0 of=3 mean=0.8504
 
 ```
