@@ -875,7 +875,7 @@ def allocate_payments(bank_lines: List[Dict[str, str]], open_items: List[Dict[st
         if credit_amount > 0:
             final_credits[member_id] += credit_amount
 
-    return all_allocations, final_credits, all_unmatched, open_items, all_donations
+    return all_allocations, final_credits, all_unmatched, open_items
 
 
 def compute_allocations(allocations: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

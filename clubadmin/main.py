@@ -111,6 +111,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
     privacy_log = None
     privacy_files = None
     try:
+        donations = None
         print("Step 1: Applying member changes...", file=sys.stderr)
         members_mod = load_module("clubadmin.members")
         members, rejected_changes, audit_entries = members_mod.apply_member_changes(
@@ -230,9 +231,29 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         payments_mod = load_module("clubadmin.payments")
         all_bank_lines = raw_bank_csv + raw_camt
         original_open_items = copy.deepcopy(open_items)
-        allocations, credits, unmatched, open_items, donations = payments_mod.allocate_payments(
+        allocations, credits, unmatched, open_items = payments_mod.allocate_payments(
             all_bank_lines, open_items, raw_credits_prev, config, members, raw_members
         )
+        # Compute donations from bank lines
+        donations = []
+        for bl in all_bank_lines:
+            matches = payments_mod.match_payment(bl, members, open_items, config, raw_members)
+            if matches and matches[0].get("reason") == "donation":
+                amount = matches[0].get("amount", 0)
+                if isinstance(amount, str):
+                    try:
+                        amount = float(amount)
+                    except (ValueError, TypeError):
+                        amount = 0.0
+                formatted_amount = f"{float(amount):.2f}"
+                donations.append({
+                    "booking_id": matches[0]["booking_id"],
+                    "date": matches[0]["date"],
+                    "amount": formatted_amount,
+                    "sender": matches[0].get("sender", ""),
+                })
+        # Sort donations by booking_id
+        donations.sort(key=lambda d: (d["date"], d["booking_id"]))
         alloc_rows = payments_mod.compute_allocations(allocations)
         write_csv(output_dir, "allocations.csv", alloc_rows,
                   ["booking_id", "date", "member_id", "rule", "item_year", "item_kind", "amount"])
