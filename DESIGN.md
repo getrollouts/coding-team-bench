@@ -94,6 +94,10 @@ The main flow in `clubadmin/main.py` orchestrates the processing:
 |--------|--------|-------------|
 | C11 | members.py, fees.py | Implement passive member status in fee class determination (R-24) |
 | C12 | reports.py | Include passive class in report members_by_class (F-70) |
+| C21 | payments.py | Implement donation detection (R-39) in payment matching |
+| C22 | bookkeeping.py | Implement donation journal entries (R-51 entry position 8) |
+| C23 | payments.py, bookkeeping.py | Implement donation return handling (R-48 for donations) |
+| C24 | reports.py | Add donations field to report.json (F-70) |
 
 ## Change Request 1: Passive Members (R-24)
 
@@ -183,3 +187,8 @@ Members and friends of the club send donations to the same bank account. Donatio
 - Donation data flows to bookkeeping.py for journal entry creation
 - Donation totals flow to reports.py for F-70 report.json
 - Donation CSV is written in processing order during payments processing
+
+### Output Ownership
+- `donations.csv` is owned by C21 (not T08/T09)
+- Journal entries for donations are part of T12's journal.csv (C22 does not claim journal.csv, trial_balance.csv, or closing.json)
+- `report.json` is owned by C12 (C24 does not claim report.json)
