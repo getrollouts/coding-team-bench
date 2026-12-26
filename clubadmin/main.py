@@ -318,7 +318,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
     try:
         print("Step 12: Processing privacy requests...", file=sys.stderr)
         privacy_mod = load_module("clubadmin.privacy")
-        privacy_log, privacy_files, members = privacy_mod.process_privacy_requests(
+        privacy_log, privacy_files, members, audit_entries = privacy_mod.process_privacy_requests(
             members, raw_privacy_requests, audit_entries, fees, allocations,
             open_items, reminders, participants, config
         )
@@ -326,11 +326,18 @@ def run_batch(input_dir: str, output_dir: str) -> None:
                   ["request_id", "date", "member_id", "type", "result"])
         if privacy_files:
             write_directory(output_dir, "privacy", privacy_files)
+        # Re-write members_current.csv and audit.csv after privacy processing
+        write_csv(output_dir, "members_current.csv", members,
+                  ["member_id", "first_name", "last_name", "birth_date", "street",
+                   "zip", "city", "email", "iban", "family_id", "status", "joined", "left"])
+        write_csv(output_dir, "audit.csv", audit_entries,
+                  ["date", "change_id", "member_id", "field", "old_value", "new_value"])
         print("Step 12: OK", file=sys.stderr)
     except Exception as e:
         print(f"Step 12 FAILED: {e}", file=sys.stderr)
         traceback.print_exc(file=sys.stderr)
         privacy_log = []
+        audit_entries = []
         privacy_files = {}
 
     print("Batch processing complete.", file=sys.stderr)
