@@ -270,8 +270,11 @@ def compute_fees(members, config, year, discounts_raw, changes_by_member):
     for mid, member in members.items():
         if mid not in individual_fees:
             continue
+        joined = parse_date(member.get('joined', ''))
         left = parse_date(member.get('left', ''))
         if left and left < year_d:
+            continue
+        if joined and left and left < joined:
             continue
         fe = individual_fees[mid]
         fee_val = round2(fe['fee_h1'] + fe['fee_h2'] - fe['discount'] - fe['family_reduction'])
@@ -377,31 +380,40 @@ def match_payment(line, members, open_items, changes_by_member, payment_date, ye
         if member_iban and member_iban == sender_iban:
             return (mid, 'R-42')
 
-    # R-43: Name matching
+    # R-43: Name matching - try both first_name last_name and last_name first_name
     best_match = None
     best_dist = 999
     best_len = 0
+    best_count = 0
     ref_norm = normalize_name(reference)
     ref_words = ref_norm.split()
+    sender_norm = normalize_name(sender)
+    sender_words = sender_norm.split() if sender_norm else []
 
     for mid, member in members.items():
         first_norm = normalize_name(member.get('first_name', ''))
         last_norm = normalize_name(member.get('last_name', ''))
-
         if len(first_norm) > 0 and len(last_norm) > 0:
             full_norm = first_norm + ' ' + last_norm
+            lnfn_norm = last_norm + ' ' + first_norm
             full_words = full_norm.split()
-            if len(full_words) <= len(ref_words):
-                for i in range(len(ref_words) - len(full_words) + 1):
-                    ref_seq = ' '.join(ref_words[i:i+len(full_words)])
-                    if ref_seq:
-                        dist = levenshtein(ref_seq, full_norm)
-                        if dist <= 2 and (dist < best_dist or (dist == best_dist and len(full_norm) > best_len)):
-                            best_dist = dist
-                            best_len = len(full_norm)
-                            best_match = mid
+            for text_words in [ref_words, sender_words]:
+                if len(full_words) <= len(text_words):
+                    for i in range(len(text_words) - len(full_words) + 1):
+                        ref_seq = ' '.join(text_words[i:i+len(full_words)])
+                        if ref_seq:
+                            dist1 = levenshtein(ref_seq, full_norm)
+                            dist2 = levenshtein(ref_seq, lnfn_norm)
+                            dist = min(dist1, dist2)
+                            if dist <= 2 and (dist < best_dist or (dist == best_dist and len(full_norm) > best_len)):
+                                best_dist = dist
+                                best_len = len(full_norm)
+                                best_match = mid
+                                best_count = 1
+                            elif dist == best_dist and len(full_norm) == best_len:
+                                best_count += 1
 
-    if best_match:
+    if best_match and best_count == 1:
         return (best_match, 'R-43')
 
     return None
@@ -428,6 +440,17 @@ def alloc_payment_to_items(remaining, line, mid, rule_label, open_items, all_all
 
 def alloc_r45(line, member_ids, open_items, all_allocations):
     """R-45: Allocate to members that have open items."""
+    # Check if any member has open items
+    has_open = False
+    for mid in member_ids:
+        for item in open_items.get(mid, []):
+            if item['amount_open'] > 0:
+                has_open = True
+                break
+        if has_open:
+            break
+    if not has_open:
+        return None
     remaining = line['amount']
     # Try each member in order
     for mid in member_ids:
@@ -964,14 +987,20 @@ def process_direct_debit(members, open_items, mandates_raw, collections_prev_raw
             member = members.get(mid, {})
             first_name = member.get('first_name', '')
             last_name = member.get('last_name', '')
+            mand = active_mandates[mid]
+            signed_date = mand.get('signed', '')
+            member_iban = member.get('iban', '')
             xml_parts.extend([
                 '      <DrctDbtTxInf>',
                 f'        <PmtInfId>{seq_type}-{year}-01</PmtInfId>',
                 f'        <EndToEndId>{mid}-{year}</EndToEndId>',
                 '        <InstdAmt Ccy="CHF">' + coll['amount'] + '</InstdAmt>',
                 '        <DrctDbtTx>',
-                '          <MndtRefId>' + coll['mandate_id'] + '</MndtRefId>',
-                '          <SeqTp>' + coll['sequence'] + '</SeqTp>',
+                '          <MndtRltdInf>',
+                '            <MndtId>' + coll['mandate_id'] + '</MndtId>',
+                '            <SeqTp>' + coll['sequence'] + '</SeqTp>',
+                '            <DtOfSgntr>' + signed_date + '</DtOfSgntr>',
+                '          </MndtRltdInf>',
                 '        </DrctDbtTx>',
                 '        <DbtrAgt>',
                 '          <FinInstnId>',
@@ -983,7 +1012,7 @@ def process_direct_debit(members, open_items, mandates_raw, collections_prev_raw
                 '        </Dbtr>',
                 '        <DbtrAcct>',
                 '          <Id>',
-                f'            <IBAN>{member.get("iban", creditor["iban"])}</IBAN>',
+                f'            <IBAN>{member_iban}</IBAN>',
                 '          </Id>',
                 '        </DbtrAcct>',
                 '      </DrctDbtTxInf>'
@@ -1463,10 +1492,6 @@ def run_batch(input_dir, output_dir):
             if evt['event_id'] == ep['event_id']:
                 event_date = parse_date(evt['date'])
                 break
-        if event_date and joined and joined > event_date:
-            continue
-        if event_date and left and left <= event_date:
-            continue
         fee_val = float(ep['fee'])
         if fee_val > 0:
             event_income_total += fee_val
