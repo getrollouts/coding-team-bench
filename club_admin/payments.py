@@ -57,10 +57,13 @@ def allocate_payments(data: dict) -> None:
             data["credits"] = []
         return
 
+    # matching.match_payments already appends allocations to data["allocations"]
+    # If data["allocations"] already exists (e.g., from use_credits_before), keep it
+    if "allocations" not in data:
+        data["allocations"] = matched.get("allocations", [])
     data["unmatched"] = matched.get("unmatched_payments", [])
     data["credits"] = matched.get("credits", [])
     data["open_items"] = open_items
-
 
 
 def use_credits(data: dict) -> None:
@@ -250,6 +253,12 @@ def process_returns(data: dict) -> None:
     open_items = data.get("open_items", [])
     config = data.get("config", {})
 
+    # Track which booking_ids have already been returned
+    returned_booking_ids = set()
+    for a in allocations:
+        if a.get("_returned"):
+            returned_booking_ids.add(a.get("_returned_booking_id", ""))
+
     return_lines = []
     for line in bank_lines:
         if line.amount < 0 or getattr(line, 'is_return', False):
@@ -261,14 +270,14 @@ def process_returns(data: dict) -> None:
     for return_line in return_lines:
         _handle_return_single(
             return_line, bank_lines, allocations, open_items,
-            config
+            config, returned_booking_ids
         )
 
     data["allocations"] = allocations
     data["open_items"] = open_items
 
 
-def _handle_return_single(return_line, bank_lines, allocations, open_items, config):
+def _handle_return_single(return_line, bank_lines, allocations, open_items, config, returned_booking_ids):
     """Handle a single return per R-48."""
     reference = return_line.reference or ""
     
@@ -281,40 +290,65 @@ def _handle_return_single(return_line, bank_lines, allocations, open_items, conf
 
     returned_booking_id = match.group(1).strip()
 
-    already_returned = False
-    for a in allocations:
-        if a.get("_returned") and a.get("_returned_booking_id") == returned_booking_id:
-            already_returned = True
-            break
-    if already_returned:
+    # Check if already returned
+    if returned_booking_id in returned_booking_ids:
         return
 
+    # Find the returned payment's allocations
     returned_allocations = [a for a in allocations if a["booking_id"] == returned_booking_id]
 
     if not returned_allocations:
-        for a in allocations:
+        # Check if it was an unmatched payment (has _is_unmatched flag)
+        unmatched_found = False
+        for a in list(allocations):
             if a.get("_original_booking_id") == returned_booking_id:
                 a["_returned"] = True
                 a["_returned_booking_id"] = returned_booking_id
+                unmatched_found = True
+        
+        if not unmatched_found:
+            # Unknown return - mark as unmatched
+            from club_admin.datatypes import UnmatchedPayment
+            unmatched = data.get("unmatched", [])
+            unmatched.append({
+                "booking_id": return_line.booking_id,
+                "date": return_line.date,
+                "amount": return_line.amount,
+                "sender": return_line.sender or "",
+                "reference": reference,
+                "reason": "unknown_return",
+            })
+            data["unmatched"] = unmatched
+        returned_booking_ids.add(returned_booking_id)
         return
 
+    # Check if all allocations were for unmatched payments
     was_unmatched = all(a.get("_is_unmatched") for a in returned_allocations)
 
     if was_unmatched:
-        for a in allocations:
-            if a.get("_original_booking_id") == returned_booking_id:
-                a["_returned"] = True
-                a["_returned_booking_id"] = returned_booking_id
+        # Only reverse booking, no fee
+        for a in returned_allocations:
+            a["_returned"] = True
+            a["_returned_booking_id"] = returned_booking_id
+        returned_booking_ids.add(returned_booking_id)
         return
 
+    # Undo the allocations: restore amounts to open items
     member_ids = set()
     for alloc in returned_allocations:
         member_ids.add(alloc["member_id"])
+        
+        # Find and restore the open item
         for item in open_items:
             if (item.member_id, item.year, item.kind) == (alloc["member_id"], alloc["item_year"], alloc["item_kind"]):
                 item.amount_open = _round2(item.amount_open + alloc["amount"])
                 break
 
+        # Mark the original allocation as returned
+        alloc["_returned"] = True
+        alloc["_returned_booking_id"] = returned_booking_id
+
+        # Add a negative allocation for the return
         allocations.append({
             "booking_id": return_line.booking_id,
             "date": return_line.date,
@@ -327,14 +361,13 @@ def _handle_return_single(return_line, bank_lines, allocations, open_items, conf
             "_returned_booking_id": returned_booking_id,
         })
 
-        alloc["_returned"] = True
-        alloc["_returned_booking_id"] = returned_booking_id
-
+    # Handle credit allocations - remove credit if any
     for alloc in returned_allocations:
-        if alloc["item_kind"] == "credit":
+        if alloc.get("item_kind") == "credit":
             alloc["_returned"] = True
             alloc["_returned_booking_id"] = returned_booking_id
 
+    # Add return_fee for the lowest member_id
     if member_ids:
         lowest_member_id = min(member_ids)
         return_fee_amount = config.get("return_fee", 5)
@@ -362,6 +395,8 @@ def _handle_return_single(return_line, bank_lines, allocations, open_items, conf
             "_returned": True,
             "_returned_booking_id": returned_booking_id,
         })
+
+    returned_booking_ids.add(returned_booking_id)
 
 
 def write_allocations(data: dict) -> None:

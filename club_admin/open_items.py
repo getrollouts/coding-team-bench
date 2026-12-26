@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """T04: Open items: combining previous items, fees, and event fees.
 
 Implements:
@@ -156,13 +155,23 @@ def write_open_items(data: dict) -> None:
     output_dir = data['output_dirs']['output_dir']
     out_path = os.path.join(output_dir, 'open_items.csv')
     
+    kind_order = {'fee': 0, 'event': 1, 'return_fee': 2, 'reminder_fee': 3, 'credit': 4}
+    
+    # Filter and sort: only items with amount_open > 0, sorted per R-30 within member, R-02 overall
+    active_items = [item for item in items if item.amount_open > 0]
+    active_items.sort(key=lambda x: (
+        x.member_id,
+        x.year,
+        kind_order.get(x.kind, 99),
+        x.date,
+        getattr(x, 'event_id', ''),
+    ))
+    
     with open(out_path, 'w', encoding='utf-8', newline='') as f:
         writer = csv.writer(f, lineterminator=chr(10))
         writer.writerow(['member_id', 'year', 'kind', 'date',
                          'amount_original', 'amount_open'])
-        for item in items:
-            if item.amount_open <= 0:
-                continue
+        for item in active_items:
             writer.writerow([
                 item.member_id,
                 item.year,
