@@ -71,8 +71,6 @@ def compute_reminders(data: dict) -> list[ReminderRecord]:
                 member_lookup[m.member_id] = m
 
     # Build a set of members with active mandates (R-80)
-    # R-80: A mandate with status=active and signed <= today,
-    # whose member has not left before collection_date.
     active_mandate_members = set()
     if isinstance(mandates_df, pd.DataFrame) and not mandates_df.empty:
         for _, row in mandates_df.iterrows():
@@ -83,33 +81,25 @@ def compute_reminders(data: dict) -> list[ReminderRecord]:
                     try:
                         signed = date.fromisoformat(signed_str)
                         if signed <= today:
-                            # Check if member has not left before collection_date
                             member_info = member_lookup.get(mid)
                             if member_info is not None:
                                 if isinstance(member_info, dict):
                                     left_str = str(member_info.get('left', '')).strip()
                                 else:
                                     left_str = str(getattr(member_info, 'left', '')).strip()
-                                # If member has not left (empty left), they are still a member
-                                # If member has left, check if left < collection_date
                                 if not left_str:
-                                    # Member hasn't left, so they are still active
                                     active_mandate_members.add(mid)
                                 else:
                                     try:
                                         left_date = date.fromisoformat(left_str)
                                         if left_date >= collection_date:
-                                            # Member left after or on collection_date, mandate is active
                                             active_mandate_members.add(mid)
-                                        # else: member left before collection_date, mandate is NOT active
                                     except (ValueError, TypeError):
-                                        # Can't parse left date, assume active
                                         active_mandate_members.add(mid)
                     except (ValueError, TypeError):
                         pass
 
     # Build previous reminder levels per member per year
-    # R-61: Filter by rem_year == year to only consider the current billed year
     prev_levels = {}
     if isinstance(reminders_prev_df, pd.DataFrame) and not reminders_prev_df.empty:
         for _, row in reminders_prev_df.iterrows():
@@ -252,6 +242,26 @@ def write_reminders(data: dict) -> None:
     write_csv_file(output_dir, 'reminders.csv', df)
 
 
+def _r30_sort_key(item):
+    """Sort key for R-30 ordering: year ASC, kind_order ASC, date ASC, event_id ASC.
+    
+    R-30: within a year items are ordered: fee, event, return_fee, reminder_fee
+    """
+    kind_order = {
+        'fee': 0,
+        'event': 1,
+        'return_fee': 2,
+        'reminder_fee': 3,
+    }
+    event_id = getattr(item, 'event_id', '') or ''
+    return (
+        item.year,
+        kind_order.get(item.kind, 99),
+        item.date,
+        str(event_id),
+    )
+
+
 def write_letters(data: dict) -> None:
     """Write letter files (F-41)."""
     reminders = data.get('reminders', [])
@@ -308,13 +318,19 @@ def write_letters(data: dict) -> None:
 
         # Build item details for the letter
         items = member_open_items.get(mid, [])
+        # Sort items according to R-30 order
+        sorted_items = sorted(items, key=_r30_sort_key)
+        
         item_lines = []
-        for item in items:
+        for item in sorted_items:
             item_lines.append(f"  {item.year} {item.kind} {_fmt(item.amount_open)}")
+
+        # Total = open_amount (before reminder fee) + fee (reminder fee)
+        total = _round2(rem.open_amount + rem.fee)
 
         letter_lines = [
             f"{first_name} {last_name}",
-            street,
+            f"{street}",
             f"{zip_code} {city}",
             "",
             f"Reminder {rem.level} for the membership fee {year}",
@@ -325,7 +341,6 @@ def write_letters(data: dict) -> None:
         ]
         letter_lines.extend(item_lines)
         letter_lines.append("")
-        total = _round2(sum(i.amount_open for i in items))
         letter_lines.append(f"Total: {_fmt(total)}")
         letter_lines.append("")
         letter_lines.append(level_messages.get(rem.level, "Please pay within 30 days."))
