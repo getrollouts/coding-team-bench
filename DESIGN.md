@@ -86,7 +86,7 @@ python tests/run_all.py                 # Run all tests
 ```
 
 
-## Change Request 1: Passive Members (C11-C14)
+## Change Request 1: Passive Members (C11-C15)
 
 Change request 1 introduces a new membership status `passive`. The following tickets address this change:
 
@@ -94,12 +94,15 @@ Change request 1 introduces a new membership status `passive`. The following tic
 |--------|--------|-------------|--------|
 | C11 | fees.py | R-20: Extend fee class to handle passive members (after honorary check, passive status -> class passive) | (none, modifies F-10) |
 | C12 | fees.py | R-23: Family cap handling for passive members (passive members count with 0 towards family cap) | (none, modifies F-10) |
-| C13 | report.py | F-70: Include passive in members_by_class in report.json | report.json |
-| C14 | events.py | R-71: Handle passive members in event pricing (passive members pay fee_member) | (none, modifies F-60) |
+| C13 | fees.py | F-10: Include passive class in fees output (passive members get passive fee from config) | (none, modifies F-10) |
+| C14 | report.py | F-70: Include passive in members_by_class in report.json | (none, modifies existing report from T12) |
+| C15 | events.py | R-71: Handle passive members in event pricing (passive members pay fee_member) | (none, modifies F-60) |
 
 ### Design changes
 
-- **Fee class computation (R-20)**: Extended to check for `passive` status after `honorary`, returning class `passive` regardless of age.
+- **Fee class computation (R-20, R-24)**: Extended to check for `passive` status after `honorary`, returning class `passive` regardless of age. R-24 defines the passive member status.
 - **Family cap (R-23)**: Passive members are skipped in family cap distribution, counting with 0 (same as honorary).
-- **Report (F-70)**: `members_by_class` now includes the key `passive` with a count.
+- **Fees output (F-10)**: May contain the class `passive` with the corresponding fee from config.json.
+- **Report (F-70)**: `members_by_class` now includes the key `passive` with a count. C14 handles this update to the existing report generation from T12.
 - **Event pricing (R-71)**: Passive members are treated as regular paying members (pay `fee_member`).
+- **Status changes (R-10, R-21)**: Status changes to and from `passive` follow the same rules as other status changes.
