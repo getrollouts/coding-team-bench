@@ -32,8 +32,7 @@ def main():
         else:
             # Print stderr if available
             if result.stderr:
-                reason = result.stderr.strip().split('
-')[0]
+                reason = result.stderr.strip().splitlines()[0]
             else:
                 reason = f"exit code {result.returncode}"
             print(f"FAIL {filename}: {reason}")
