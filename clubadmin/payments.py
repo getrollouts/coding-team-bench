@@ -334,18 +334,18 @@ def _try_name_match(bank_line, members):
     # Find all matches from sender and reference at each sequence length
     max_words = max(len(sender.split()) if sender else 0,
                     len(reference.split()) if reference else 0)
-    
+
     for seq_len in range(max_words, 1, -1):
         sender_matches = _find_all_matches_at_seq(sender, seq_len, members)
         ref_matches = _find_all_matches_at_seq(reference, seq_len, members)
-        
+
         # Determine which sources to consider
         sources = {}
         if sender_matches:
             sources['sender'] = sender_matches
         if ref_matches:
             sources['ref'] = ref_matches
-        
+
         if len(sources) == 1:
             # Only one source has matches - accept if unique
             for matches in sources.values():
@@ -360,7 +360,7 @@ def _try_name_match(bank_line, members):
                 # Check that no other member is matched by either source
                 if len(sender_matches) == 1 and len(ref_matches) == 1:
                     return mid
-    
+
     return None
 
 def _find_all_matches_at_seq(text, seq_len, members):
@@ -371,7 +371,7 @@ def _find_all_matches_at_seq(text, seq_len, members):
     words = norm_text.split()
     if len(words) < seq_len:
         return {}
-    
+
     matches = {}
     for mem in members:
         mid = mem['member_id']
@@ -390,60 +390,7 @@ def _find_all_matches_at_seq(text, seq_len, members):
                         if mid not in matches or matches[mid] > dist:
                             matches[mid] = dist
     return matches
-def _find_all_matches_at_seq(text, seq_len, members):
-    """Find all member matches at a given sequence length. Returns dict of member_id -> best_dist."""
-    if not text:
-        return {}
-    norm_text = normalize_name(text)
-    words = norm_text.split()
-    if len(words) < seq_len:
-        return {}
-    
-    matches = {}
-    for mem in members:
-        mid = mem['member_id']
-        norm_full = normalize_name(mem.get('first_name', '') + ' ' + mem.get('last_name', ''))
-        norm_last_first = normalize_name(mem.get('last_name', '') + ' ' + mem.get('first_name', ''))
-        for norm_name in [norm_full, norm_last_first]:
-            name_words = norm_name.split()
-            for i in range(len(words)):
-                ref_seq = ' '.join(words[i:i+seq_len])
-                if len(ref_seq.split()) != seq_len:
-                    continue
-                for k in range(len(name_words) - seq_len + 1):
-                    name_seq = ' '.join(name_words[k:k+seq_len])
-                    dist = _levenshtein_distance(ref_seq, name_seq)
-                    if dist <= 2:
-                        if mid not in matches or matches[mid] > dist:
-                            matches[mid] = dist
-    return matches
-def _find_all_matches_at_seq(text, seq_len, members):
-    """Find all member matches at a given sequence length. Returns dict of member_id -> best_dist."""
-    if not text:
-        return {}
-    norm_text = normalize_name(text)
-    words = norm_text.split()
-    if len(words) < seq_len:
-        return {}
-    
-    matches = {}
-    for mem in members:
-        mid = mem['member_id']
-        norm_full = normalize_name(mem.get('first_name', '') + ' ' + mem.get('last_name', ''))
-        norm_last_first = normalize_name(mem.get('last_name', '') + ' ' + mem.get('first_name', ''))
-        for norm_name in [norm_full, norm_last_first]:
-            name_words = norm_name.split()
-            for i in range(len(words)):
-                ref_seq = ' '.join(words[i:i+seq_len])
-                if len(ref_seq.split()) != seq_len:
-                    continue
-                for k in range(len(name_words) - seq_len + 1):
-                    name_seq = ' '.join(name_words[k:k+seq_len])
-                    dist = _levenshtein_distance(ref_seq, name_seq)
-                    if dist <= 2:
-                        if mid not in matches or matches[mid] > dist:
-                            matches[mid] = dist
-    return matches
+
 def _find_unique_matches_at_seq(text, seq_len, members):
     """Find unique member matches at a given sequence length."""
     if not text:
@@ -452,7 +399,7 @@ def _find_unique_matches_at_seq(text, seq_len, members):
     words = norm_text.split()
     if len(words) < seq_len:
         return None
-    
+
     unique_matches = {}
     for mem in members:
         mid = mem['member_id']
@@ -470,40 +417,11 @@ def _find_unique_matches_at_seq(text, seq_len, members):
                     if dist <= 2:
                         if mid not in unique_matches or unique_matches[mid] > dist:
                             unique_matches[mid] = dist
-    
+
     if len(unique_matches) == 1:
         return list(unique_matches.keys())[0]
     return None
-def _find_unique_matches_at_seq(text, seq_len, members):
-    """Find unique member matches at a given sequence length."""
-    if not text:
-        return None
-    norm_text = normalize_name(text)
-    words = norm_text.split()
-    if len(words) < seq_len:
-        return None
-    
-    unique_matches = {}
-    for mem in members:
-        mid = mem['member_id']
-        norm_full = normalize_name(mem.get('first_name', '') + ' ' + mem.get('last_name', ''))
-        norm_last_first = normalize_name(mem.get('last_name', '') + ' ' + mem.get('first_name', ''))
-        for norm_name in [norm_full, norm_last_first]:
-            name_words = norm_name.split()
-            for i in range(len(words)):
-                ref_seq = ' '.join(words[i:i+seq_len])
-                if len(ref_seq.split()) != seq_len:
-                    continue
-                for k in range(len(name_words) - seq_len + 1):
-                    name_seq = ' '.join(name_words[k:k+seq_len])
-                    dist = _levenshtein_distance(ref_seq, name_seq)
-                    if dist <= 2:
-                        if mid not in unique_matches or unique_matches[mid] > dist:
-                            unique_matches[mid] = dist
-    
-    if len(unique_matches) == 1:
-        return list(unique_matches.keys())[0]
-    return None
+
 def match_payment(bank_line: Dict[str, str], members: List[Dict[str, str]],
                   open_items: List[Dict[str, str]],
                   config: Dict[str, Any],
@@ -790,64 +708,43 @@ def allocate_payments(bank_lines: List[Dict[str, str]], open_items: List[Dict[st
             date = match['date']
             if rule == 'R-45':
                 # R-45: Multiple member IDs in reference
-                # Allocate proportionally, last member gets remainder as credit
+                # Allocate to each member up to their open amount, in order.
+                # Any rest goes to the last one as credit.
                 member_ids = mid.split(',')
                 remaining = amount
-                # Calculate each member's open amount
-                member_open = {}
-                total_open = 0
-                for mid_val in member_ids:
-                    open_amt = 0
-                    for it in open_items:
-                        if it['member_id'] == mid_val:
-                            open_amt += it['amount_open']
-                    member_open[mid_val] = open_amt
-                    total_open += open_amt
 
-                # Process each member in order
                 for i_member, member_id in enumerate(member_ids):
                     is_last = (i_member == len(member_ids) - 1)
-                    open_amt = member_open.get(member_id, 0)
+                    if member_id in returned_members:
+                        continue
 
-                    if is_last:
-                        # Last member: get all remaining
-                        alloc_amount = round_half_up(remaining)
-                    else:
-                        # Proportional allocation
-                        if total_open > 0:
-                            alloc_amount = round_half_up(amount * open_amt / total_open)
-                        else:
-                            alloc_amount = 0
+                    # Get total open amount for this member
+                    open_amt = 0
+                    for it in open_items:
+                        if it['member_id'] == member_id:
+                            open_amt += it['amount_open']
+
+                    # Allocate up to open amount, capped by remaining
+                    alloc_amount = min(remaining, open_amt)
 
                     if alloc_amount > 0:
-                        if member_id not in returned_members:
-                            # Cap allocation at open amount for non-last members
-                            effective_alloc = alloc_amount
-                            if not is_last:
-                                effective_alloc = min(alloc_amount, open_amt)
-                            open_items, allocs, rem = _allocate_payment_to_items(
-                                open_items, member_id, effective_alloc, bid, date, rule, year
-                            )
-                            all_allocations.extend(allocs)
-                            if is_last:
-                                # For last member, credit is what _allocate_payment_to_items didn't use
-                                if rem > 0:
-                                    all_allocations.append({
-                                        'booking_id': bid,
-                                        'date': date,
-                                        'member_id': member_id,
-                                        'rule': rule,
-                                        'item_year': year,
-                                        'item_kind': 'credit',
-                                        'amount': round_half_up(rem),
-                                    })
-                            # Reduce remaining by the effective allocation
-                            remaining = round_half_up(remaining - effective_alloc)
-                        else:
-                            remaining = round_half_up(remaining - alloc_amount)
-                    elif not is_last:
-                        # Non-last member with 0 allocation - reduce remaining
+                        open_items, allocs, rem = _allocate_payment_to_items(
+                            open_items, member_id, alloc_amount, bid, date, rule, year
+                        )
+                        all_allocations.extend(allocs)
                         remaining = round_half_up(remaining - alloc_amount)
+
+                    if is_last and remaining > 0:
+                        # Last member: remaining goes as credit
+                        all_allocations.append({
+                            'booking_id': bid,
+                            'date': date,
+                            'member_id': member_id,
+                            'rule': rule,
+                            'item_year': year,
+                            'item_kind': 'credit',
+                            'amount': round_half_up(remaining),
+                        })
 
             elif rule == 'R-41':
                 family_mids = mid.split(',')
