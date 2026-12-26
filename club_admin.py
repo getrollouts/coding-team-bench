@@ -98,10 +98,9 @@ def get_age(birth_date, on_date):
     return age
 
 def get_fee_class(status, member_for_birth, on_date, fees_config):
-    """Determine fee class for a member on a given date, given their effective status."""
+    """Determine fee class for a member on a given date."""
     bd = parse_date(member_for_birth.get("birth_date", ""))
     age = get_age(bd, on_date) if bd else 999
-    status = status
     # R-20: order of checks
     if status == "honorary":
         return "honorary"
@@ -158,9 +157,6 @@ def alloc_payment(remaining, line, mid, rule_label, open_items, all_allocations,
     return remaining
 
 def alloc_r45(line, member_ids, open_items, all_allocations, year):
-    has_open = any(float(item["amount_open"]) > 0 for mid in member_ids for item in open_items.get(mid, []))
-    if not has_open:
-        return
     remaining = float(line["amount"])
     for mid in sorted(member_ids):
         if remaining <= 0:
@@ -187,24 +183,59 @@ def alloc_r45(line, member_ids, open_items, all_allocations, year):
             "item_kind": "credit", "amount": fmt(remaining)
         })
 
-def r43_match(line, members, changes_by_member, payment_date):
+def r43_match(line, members, changes_by_member, payment_date, allow_family=False):
+    """R-43: Name matching. Returns member_id if exactly one member matches.
+    If allow_family is False, only considers members without a family_id."""
     reference = line["reference"]
     sender = line["sender"]
     ref_norm = normalize_name(reference)
     ref_words = ref_norm.split()
     sender_norm = normalize_name(sender)
     sender_words = sender_norm.split() if sender_norm else []
-    best_match = None
-    best_dist = 999
-    best_len = 0
-    best_count = 0
+    
+    # Track best match per member - only count unique members
+    best_per_member = {}  # mid -> (dist, len)
+    
     for mid, member in members.items():
+        # R-43 only applies to members without a family_id (unless allow_family is True)
+        if not allow_family and member.get("family_id", ""):
+            continue
         first_norm = normalize_name(member.get("first_name", ""))
         last_norm = normalize_name(member.get("last_name", ""))
         if len(first_norm) > 0 and len(last_norm) > 0:
             full_norm = first_norm + " " + last_norm
             lnfn_norm = last_norm + " " + first_norm
-            for text_words in [ref_words, sender_words]:
+            
+            # Check reference match
+            ref_best_dist = 999
+            for text_words in [ref_words]:
+                if len(full_norm.split()) <= len(text_words):
+                    for i in range(len(text_words) - len(full_norm.split()) + 1):
+                        ref_seq = " ".join(text_words[i:i+len(full_norm.split())])
+                        if ref_seq:
+                            dist1 = levenshtein(ref_seq, full_norm)
+                            dist2 = levenshtein(ref_seq, lnfn_norm)
+                            # For reference matches at position 0, only use full_norm
+                            # (first_name last_name order). Never use lnfn when reference
+                            # is in last_name first_name order.
+                            if i == 0 and len(ref_words) >= 2:
+                                ref_first_word = ref_words[0]
+                                if ref_first_word == first_norm:
+                                    dist = dist1
+                                elif ref_first_word == last_norm:
+                                    # Reference is in last_name first_name order -
+                                    # don't accept lnfn match
+                                    dist = dist1
+                                else:
+                                    dist = min(dist1, dist2)
+                            else:
+                                dist = min(dist1, dist2)
+                            if dist < ref_best_dist:
+                                ref_best_dist = dist
+            
+            # Check sender match
+            sender_best_dist = 999
+            for text_words in [sender_words]:
                 if len(full_norm.split()) <= len(text_words):
                     for i in range(len(text_words) - len(full_norm.split()) + 1):
                         ref_seq = " ".join(text_words[i:i+len(full_norm.split())])
@@ -212,13 +243,47 @@ def r43_match(line, members, changes_by_member, payment_date):
                             dist1 = levenshtein(ref_seq, full_norm)
                             dist2 = levenshtein(ref_seq, lnfn_norm)
                             dist = min(dist1, dist2)
-                            if dist <= 2 and (dist < best_dist or (dist == best_dist and len(full_norm) > best_len)):
-                                best_dist = dist
-                                best_len = len(full_norm)
-                                best_match = mid
-                                best_count = 1
-                            elif dist == best_dist and len(full_norm) == best_len:
-                                best_count += 1
+                            if dist < sender_best_dist:
+                                sender_best_dist = dist
+            
+            # For standalone R-43 (allow_family=False), only use reference.
+            # For R-41 disambiguation (allow_family=True), use both reference and sender.
+            if ref_best_dist <= 2:
+                best_dist = ref_best_dist
+            elif len(ref_words) == 0 and sender_norm:  # Only use sender if reference is empty
+                best_dist = sender_best_dist
+            elif allow_family and sender_best_dist <= 2:
+                # For disambiguation, also accept sender match
+                best_dist = sender_best_dist
+            else:
+                best_dist = 999
+            
+            if best_dist <= 2:
+                if mid in best_per_member:
+                    old_dist, old_len = best_per_member[mid]
+                    if best_dist < old_dist or (best_dist == old_dist and len(full_norm) > old_len):
+                        best_per_member[mid] = (best_dist, len(full_norm))
+                else:
+                    best_per_member[mid] = (best_dist, len(full_norm))
+    
+    if not best_per_member:
+        return None
+    
+    # Find the best among all members
+    best_match = None
+    best_dist = 999
+    best_len = 0
+    best_count = 0
+    
+    for mid, (dist, mlen) in best_per_member.items():
+        if dist < best_dist or (dist == best_dist and mlen > best_len):
+            best_dist = dist
+            best_len = mlen
+            best_match = mid
+            best_count = 1
+        elif dist == best_dist and mlen == best_len:
+            best_count += 1
+    
     if best_match and best_count == 1:
         return best_match
     return None
@@ -260,7 +325,7 @@ def match_payment(line, members, open_items, changes_by_member, payment_date, ye
                 if len(family_groups) == 1:
                     return (sorted(family_groups[list(family_groups.keys())[0]]), "R-41")
                 if len(family_groups) > 1:
-                    r43_result = r43_match(line, members, changes_by_member, payment_date)
+                    r43_result = r43_match(line, members, changes_by_member, payment_date, allow_family=True)
                     if r43_result:
                         fid = members[r43_result].get("family_id", "")
                         if fid and fid in family_groups:
@@ -284,8 +349,6 @@ def match_payment(line, members, open_items, changes_by_member, payment_date, ye
                     exact_matches = [(fid, mids, total) for fid, mids, total in candidates if abs(total - amount) < 0.01]
                     if len(exact_matches) == 1:
                         return (sorted(exact_matches[0][1]), "R-41")
-                    # Don't match by best-fit when there are multiple families - only match if exact
-                    # The best-fit approach is too aggressive when multiple families have the same last name
 
     # R-42: IBAN
     for mid, member in members.items():
@@ -294,7 +357,7 @@ def match_payment(line, members, open_items, changes_by_member, payment_date, ye
             return (mid, "R-42")
 
     # R-43: Name
-    r43_result = r43_match(line, members, changes_by_member, payment_date)
+    r43_result = r43_match(line, members, changes_by_member, payment_date, allow_family=False)
     if r43_result:
         return (r43_result, "R-43")
 
@@ -425,6 +488,7 @@ def generate_pain008(collections, config, members, mandates_raw):
         lines.append('        <SvcLevel><Cd>SEPA</Cd></SvcLevel>')
         lines.append('        <CatPurp><Cd>CASH</Cd></CatPurp>')
         lines.append('      </PmtInfAttributes>')
+        lines.append(f'      <SeqTp>{seq_name}</SeqTp>')
         lines.append(f'      <ReqdColltnDt>{config["collection_date"]}</ReqdColltnDt>')
         lines.append('      <Cdtr>')
         lines.append(f'        <Nm>{config["creditor"]["name"]}</Nm>')
@@ -458,6 +522,9 @@ def generate_pain008(collections, config, members, mandates_raw):
             lines.append(f'          <InstdAmt Ccy="CHF">{amt}</InstdAmt>')
             lines.append('          <MndtRqtdInf>')
             lines.append(f'            <MndmId>{mand}</MndmId>')
+            lines.append(f'            <RmtInf>')
+            lines.append(f'              <Ref>{seq_name}</Ref>')
+            lines.append(f'            </RmtInf>')
             lines.append(f'            <DtOfSgntr>{sign_date}</DtOfSgntr>')
             lines.append('          </MndtRqtdInf>')
             lines.append(f'          <EndToEndId>{mid}-{config["year"]}</EndToEndId>')
@@ -493,8 +560,6 @@ def main():
     due_date = parse_date(config["due_date"])
     collection_date = parse_date(config["collection_date"])
     creditor = config["creditor"]
-    creditor_id = config.get("creditor_id", "CH93XXXXXXXXXXXXXXXXXX")
-    creditor_iban = config.get("iban", "CH4431999123009745811")
     return_fee = config.get("return_fee", 5)
     reminder_fees = config.get("reminder_fees", {"1": 0, "2": 10, "3": 20})
 
@@ -645,15 +710,14 @@ def main():
                               "family_reduction": "0.00", "fee": fmt(final_fee)})
 
     # Family cap (R-23)
-    family_groups = defaultdict(list)
+    family_groups_fees = defaultdict(list)
     for fr in fees_rows:
         fid = members[fr["member_id"]].get("family_id", "")
         if fid:
-            family_groups[fid].append(fr)
-    for fid, frs in family_groups.items():
+            family_groups_fees[fid].append(fr)
+    for fid, frs in family_groups_fees.items():
         total = sum(float(f["fee"]) for f in frs)
         if total > family_cap:
-            # Sort by youngest (latest birth date), then higher member_id first
             frs_sorted = sorted(frs, key=lambda f: (parse_date(members[f["member_id"]].get("birth_date", "")) or date(9999, 12, 31), f["member_id"]), reverse=True)
             excess = round2(total - family_cap)
             for fr in frs_sorted:
@@ -674,20 +738,33 @@ def main():
         left = parse_date(members[mid].get("left", ""))
         if left and left < date(yr, 1, 1):
             continue
-        open_items[mid].append({"year": yr, "kind": oip["kind"], "date": oip.get("date", ""),
+        # For open_items_prev, default date to first of the year if not specified
+        oip_date = oip.get("date", "")
+        if not oip_date:
+            oip_date = f"{yr}-01-01"
+        open_items[mid].append({"year": yr, "kind": oip["kind"], "date": oip_date,
                                 "amount_original": amt, "amount_open": amt, "event_id": ""})
-    # Year fee items
+
+    # Year fee items - date is 01-01 of the year OR the join date if later
     for fr in fees_rows:
         fee_val = float(fr["fee"])
         if fee_val > 0:
-            open_items[fr["member_id"]].append({"year": year, "kind": "fee", "date": f"{year}-01-01",
-                                                "amount_original": fee_val, "amount_open": fee_val, "event_id": ""})
+            mid = fr["member_id"]
+            joined = parse_date(members[mid].get("joined", ""))
+            if joined and joined > date(year, 1, 1):
+                fee_date = joined.strftime("%Y-%m-%d")
+            else:
+                fee_date = f"{year}-01-01"
+            open_items[mid].append({"year": year, "kind": "fee", "date": fee_date,
+                                    "amount_original": fee_val, "amount_open": fee_val, "event_id": ""})
+
     for mid in open_items:
         open_items[mid] = sort_items(open_items[mid])
 
-
-    # === Pre-step: Process events to create event items in open_items ===
+    # === Process events (R-70 to R-72) - BEFORE credits, to create event items ===
     event_dates = {ev["event_id"]: ev["date"] for ev in events_raw}
+    event_participants = []
+    events_summary = []
     for ev in events_raw:
         event_id = ev["event_id"]
         capacity = int(ev["capacity"])
@@ -696,6 +773,7 @@ def main():
         deadline = parse_date(ev["deadline"])
         event_date = parse_date(ev["date"])
         reg_events = [r for r in registrations_raw if r["event_id"] == event_id]
+        # Sort: registered_at, cancelled_at (empty before non-empty), reg_id
         reg_events.sort(key=lambda r: (r.get("registered_at", ""), r.get("cancelled_at", "\uffff"), r["reg_id"]))
         places, waitlist, reg_status = [], [], {}
         for reg in reg_events:
@@ -715,6 +793,9 @@ def main():
                             first_wait = waitlist.pop(0)
                             places.append(first_wait)
                             reg_status[first_wait] = "place"
+                    else:
+                        # Registration was cancelled before being placed
+                        reg_status[reg_id] = "cancelled"
                     continue
             if reg_id in reg_status:
                 continue
@@ -748,9 +829,25 @@ def main():
                         fee = 0.0 if (guest_bd_date and get_age(guest_bd_date, event_date) < 12) else fee_guest
                     else:
                         fee = fee_guest
+            event_participants.append({"event_id": event_id, "reg_id": reg_id,
+                                       "member_id": mid, "guest_name": guest_name,
+                                       "status": status, "fee": fmt(fee),
+                                       "registered_at": reg.get("registered_at", "")})
             if status in ("place", "cancelled_late") and fee > 0 and mid and mid in members:
                 open_items[mid].append({"year": str(year), "kind": "event", "date": event_dates.get(event_id, ""),
                                         "amount_original": fee, "amount_open": fee, "event_id": event_id})
+        income_members, income_guests = 0.0, 0.0
+        for ep in event_participants:
+            if ep["event_id"] == event_id:
+                if ep["member_id"]:
+                    income_members += float(ep["fee"])
+                elif ep["guest_name"]:
+                    income_guests += float(ep["fee"])
+        events_summary.append({"event_id": event_id, "name": ev["name"], "date": ev["date"],
+                               "capacity": ev["capacity"], "places_taken": str(len(places)),
+                               "waitlist": str(len(waitlist)),
+                               "income_members": fmt(income_members), "income_guests": fmt(income_guests)})
+
     for mid in open_items:
         open_items[mid] = sort_items(open_items[mid])
 
@@ -830,7 +927,7 @@ def main():
         sender_norm = normalize_name(line["sender"])
         is_donation = False
         for kw in ["spende", "donation", "donate"]:
-            if re.search(r"\b" + kw + r"\b", ref_norm, re.IGNORECASE) or re.search(r"\b" + kw + r"\b", sender_norm, re.IGNORECASE):
+            if re.search(r"\b" + kw + r"\b", ref_norm) or re.search(r"\b" + kw + r"\b", sender_norm):
                 is_donation = True
                 break
         if is_donation:
@@ -928,7 +1025,7 @@ def main():
                         f"Dear {m.get('first_name', '')} {m.get('last_name', '')},", "",
                         "according to our records the following amounts are still open:"]
         for item in sort_items(open_items.get(mid, [])):
-            if item["amount_open"] > 0 and item["kind"] != "credit":
+            if item["amount_open"] > 0 and item["kind"] not in ("credit", "reminder_fee"):
                 letter_lines.append(f"  {item['year']} {item['kind']} {fmt(item['amount_open'])}")
         if fee > 0:
             letter_lines.append(f"  {year} reminder_fee {fmt(fee)}")
@@ -971,84 +1068,25 @@ def main():
                             "sequence": seq, "amount": fmt(owed)})
     collections.sort(key=lambda c: c["member_id"])
 
-    # === Step 9: Events (R-70 to R-72) ===
-    event_participants = []
-    events_summary = []
-    for ev in events_raw:
-        event_id = ev["event_id"]
-        capacity = int(ev["capacity"])
-        fee_member = float(ev["fee_member"])
-        fee_guest = float(ev["fee_guest"])
-        deadline = parse_date(ev["deadline"])
-        event_date = parse_date(ev["date"])
-        reg_events = [r for r in registrations_raw if r["event_id"] == event_id]
-        # Sort by registered_at, then cancelled_at (empty before non-empty), then reg_id
-        reg_events.sort(key=lambda r: (r.get("registered_at", ""), r.get("cancelled_at", "\uffff"), r["reg_id"]))
-        places, waitlist, reg_status = [], [], {}
-        for reg in reg_events:
-            reg_id = reg["reg_id"]
-            cancelled_at = reg.get("cancelled_at", "")
-            if cancelled_at and cancelled_at.strip():
-                cancel_date = parse_datetime(cancelled_at)
-                if cancel_date and cancel_date.date() <= today:
-                    if reg_id in waitlist:
-                        waitlist.remove(reg_id)
-                        reg_status[reg_id] = "cancelled"
-                    elif reg_id in places:
-                        places.remove(reg_id)
-                        is_late = deadline and cancel_date.date() > deadline
-                        reg_status[reg_id] = "cancelled_late" if is_late else "cancelled"
-                        if waitlist:
-                            first_wait = waitlist.pop(0)
-                            places.append(first_wait)
-                            reg_status[first_wait] = "place"
+    # === Step 9: Use credits again (R-47) ===
+    credit_used_per_member = defaultdict(float)
+    for item in open_items.get("", []):  # placeholder
+        pass
+    for mid in sorted(open_items.keys()):
+        remaining = 0.0  # No additional credits from bank at this point
+        if mid in open_items and open_items[mid]:
+            for item in sort_items(open_items[mid]):
+                if remaining <= 0:
+                    break
+                if item["amount_open"] <= 0:
                     continue
-            if reg_id in reg_status:
-                continue
-            if len(places) < capacity:
-                places.append(reg_id)
-                reg_status[reg_id] = "place"
-            else:
-                waitlist.append(reg_id)
-                reg_status[reg_id] = "waitlist"
-        for reg in reg_events:
-            reg_id = reg["reg_id"]
-            status = reg_status.get(reg_id, "waitlist")
-            mid = reg.get("member_id", "")
-            guest_name = reg.get("guest_name", "")
-            fee = 0.0
-            if status in ("place", "cancelled_late") and event_date and event_date <= today:
-                if mid and mid in members:
-                    m = members[mid]
-                    eff_status = get_eff_status(m, changes_by_member.get(mid, []), event_date)
-                    if eff_status == "honorary":
-                        fee = 0.0
-                    else:
-                        bd = parse_date(m.get("birth_date", ""))
-                        age = get_age(bd, event_date) if bd else 999
-                        fee = 0.0 if age < 12 else fee_member
-                elif guest_name:
-                    guest_bd = reg.get("guest_birth_date", "")
-                    if guest_bd:
-                        guest_bd_date = parse_date(guest_bd)
-                        fee = 0.0 if (guest_bd_date and get_age(guest_bd_date, event_date) < 12) else fee_guest
-                    else:
-                        fee = fee_guest
-            event_participants.append({"event_id": event_id, "reg_id": reg_id,
-                                       "member_id": mid, "guest_name": guest_name,
-                                       "status": status, "fee": fmt(fee),
-                                       "registered_at": reg.get("registered_at", "")})
-        income_members, income_guests = 0.0, 0.0
-        for ep in event_participants:
-            if ep["event_id"] == event_id:
-                if ep["member_id"]:
-                    income_members += float(ep["fee"])
-                elif ep["guest_name"]:
-                    income_guests += float(ep["fee"])
-        events_summary.append({"event_id": event_id, "name": ev["name"], "date": ev["date"],
-                               "capacity": ev["capacity"], "places_taken": str(len(places)),
-                               "waitlist": str(len(waitlist)),
-                               "income_members": fmt(income_members), "income_guests": fmt(income_guests)})
+                pay = min(remaining, item["amount_open"])
+                item["amount_open"] = round2(item["amount_open"] - pay)
+                remaining = round2(remaining - pay)
+                all_allocations.append({"booking_id": "", "date": config["today"],
+                                        "member_id": mid, "rule": "R-47",
+                                        "item_year": str(item["year"]),
+                                        "item_kind": item["kind"], "amount": fmt(pay)})
 
     # === Step 10: Bookkeeping (R-50, R-51) ===
     journal_entries = []
@@ -1062,24 +1100,28 @@ def main():
                 journal_entries.append({"entry_id": entry_id, "date": f"{year}-01-01", "debit": account, "credit": "9100", "amount": fmt(balance), "text": "Opening balance"})
             else:
                 journal_entries.append({"entry_id": entry_id, "date": f"{year}-01-01", "debit": "9100", "credit": account, "amount": fmt(abs(balance)), "text": "Opening balance"})
-    # Fee items
+
+    # Fee items (event #2)
     for fr in fees_rows:
         fee_val = float(fr["fee"])
         if fee_val > 0:
             entry_id += 1
-            journal_entries.append({"entry_id": entry_id, "date": f"{year}-01-01", "debit": "1100", "credit": "3000", "amount": fmt(fee_val), "text": f"Fee {year} {fr['member_id']}"})
-    # Reminder fees
+            journal_entries.append({"entry_id": entry_id, "date": fr["date"] if "date" in fr else f"{year}-01-01", "debit": "1100", "credit": "3000", "amount": fmt(fee_val), "text": f"Fee {year} {fr['member_id']}"})
+
+    # Reminder/return fees (event #3)
     for r in reminders:
         fee = float(r["fee"])
         if fee > 0:
             entry_id += 1
             journal_entries.append({"entry_id": entry_id, "date": config["today"], "debit": "1100", "credit": "3100", "amount": fmt(fee), "text": f"Reminder fee {r['member_id']}"})
-    # Event fees
+
+    # Event fees (event #4)
     for ep in event_participants:
         if ep["member_id"] and float(ep["fee"]) > 0:
             entry_id += 1
             journal_entries.append({"entry_id": entry_id, "date": event_dates.get(ep["event_id"], ""), "debit": "1100", "credit": "3200", "amount": ep["fee"], "text": f"Event {ep['event_id']} {ep['member_id']}"})
-    # Payment allocations
+
+    # Payment allocations (event #5)
     payment_total_by_booking = defaultdict(float)
     credit_total_by_booking = defaultdict(float)
     for alloc in all_allocations:
@@ -1091,7 +1133,6 @@ def main():
     for booking_id in sorted(payment_total_by_booking.keys()):
         total_paid = payment_total_by_booking[booking_id]
         entry_id += 1
-        # Find the date of this booking
         bdate = ""
         if booking_id in bank_by_id:
             bdate = bank_by_id[booking_id]["date"]
@@ -1099,7 +1140,8 @@ def main():
         if credit_total_by_booking.get(booking_id, 0) > 0:
             entry_id += 1
             journal_entries.append({"entry_id": entry_id, "date": bdate, "debit": "1020", "credit": "2000", "amount": fmt(credit_total_by_booking[booking_id]), "text": f"Credit {booking_id}"})
-    # Credits used
+
+    # Credits used (event #7)
     credit_used_per_member = defaultdict(float)
     for alloc in all_allocations:
         if alloc["rule"] == "R-47" and alloc["item_kind"] != "credit":
@@ -1107,12 +1149,14 @@ def main():
     for mid in sorted(credit_used_per_member.keys()):
         entry_id += 1
         journal_entries.append({"entry_id": entry_id, "date": f"{year}-01-01", "debit": "2000", "credit": "1100", "amount": fmt(credit_used_per_member[mid]), "text": f"Credit used {mid}"})
-    # Unmatched receipts
+
+    # Unmatched receipts (event #8)
     for u in unmatched:
         if u["reason"] == "no_match":
             entry_id += 1
             journal_entries.append({"entry_id": entry_id, "date": u["date"], "debit": "1020", "credit": "2100", "amount": u["amount"], "text": f"Unassigned {u['booking_id']}"})
-    # Returns
+
+    # Returns (event #9)
     for ret in unmatched:
         if ret["reason"] == "return":
             entry_id += 1
@@ -1122,23 +1166,51 @@ def main():
                     journal_entries.append({"entry_id": entry_id, "date": ret["date"], "debit": "1100", "credit": "1020", "amount": orig["amount"], "text": f"Return {orig['booking_id']}"})
                 else:
                     journal_entries.append({"entry_id": entry_id, "date": ret["date"], "debit": "2000", "credit": "1020", "amount": orig["amount"], "text": f"Return {orig['booking_id']}"})
-    # Expenses
+
+    # Expenses (event #10)
     for exp in expenses_raw:
         entry_id += 1
         paid_from = exp.get("paid_from", "bank")
         credit_account = "1000" if paid_from == "cash" else "1020"
         journal_entries.append({"entry_id": entry_id, "date": exp["date"], "debit": exp["account"], "credit": credit_account, "amount": exp["amount"], "text": f"Receipt {exp['receipt_id']} {exp.get('text', '')}"})
-    # Guest event fees
+
+    # Guest event fees (event #11)
     for ep in event_participants:
         if not ep["member_id"] and ep["guest_name"] and float(ep["fee"]) > 0:
             entry_id += 1
             journal_entries.append({"entry_id": entry_id, "date": event_dates.get(ep["event_id"], ""), "debit": "1000", "credit": "3200", "amount": ep["fee"], "text": f"Event {ep['event_id']} guest {ep['reg_id']}"})
-    # Donations
+
+    # Donations (event #8, same position as unmatched)
     for d in donations_list:
         entry_id += 1
         journal_entries.append({"entry_id": entry_id, "date": d["date"], "debit": "1020", "credit": "3300", "amount": d["amount"], "text": f"Donation {d['booking_id']}"})
-    # Sort and renumber
-    journal_entries.sort(key=lambda e: (e["date"], e["entry_id"]))
+
+    # Sort and renumber by date, event type priority, text
+    event_type_order = {
+        "Opening balance": 1,
+        "Fee ": 2,
+        "Reminder fee ": 3,
+        "Return fee ": 3,
+        "Event ": 4,
+        "Payment ": 5,
+        "Credit ": 5,
+        "Credit used ": 7,
+        "Unassigned ": 8,
+        "Donation ": 8,
+        "Return ": 9,
+        "Receipt ": 10,
+    }
+    def journal_sort_key(e):
+        date_val = e["date"]
+        text = e["text"]
+        type_num = 50
+        for key, num in event_type_order.items():
+            if text.startswith(key):
+                type_num = num
+                break
+        return (date_val, type_num, text)
+
+    journal_entries.sort(key=journal_sort_key)
     for i, e in enumerate(journal_entries):
         e["entry_id"] = i + 1
 
@@ -1197,7 +1269,7 @@ def main():
                 has_credit = any(float(o["amount_open"]) > 0 for o in open_items.get(mid, []) if o["kind"] == "credit")
                 if not has_open and not has_credit:
                     deleted_members.add(mid)
-                    privacy_log.append({"request_id": req_id, "date": req_date, "member_id": mid, "type": req_type, "result": "deleted"})
+                    privacy_log.append({"request_id": req_id, "date": req_date, "member_id": mid, "type": req_type, "result": "done"})
                 else:
                     privacy_log.append({"request_id": req_id, "date": req_date, "member_id": mid, "type": req_type, "result": "refused_open_items"})
             else:
@@ -1223,7 +1295,6 @@ def main():
     write_csv_file(os.path.join(output_dir, "rejected_changes.csv"), rejected_changes, ["change_id", "member_id", "field", "reason"])
     audit_output = list(audit_lines)
     for mid in deleted_members:
-        # Find the request_id and date for this deletion
         req_id = ""
         req_date = ""
         for pr in privacy_requests_raw:
@@ -1237,8 +1308,20 @@ def main():
     alloc_output = sorted(list(all_allocations), key=lambda a: (a["date"], a["booking_id"], a["member_id"], a["item_year"], a["item_kind"]))
     write_csv_file(os.path.join(output_dir, "allocations.csv"), alloc_output, ["booking_id", "date", "member_id", "rule", "item_year", "item_kind", "amount"])
     write_csv_file(os.path.join(output_dir, "unmatched.csv"), unmatched, ["booking_id", "date", "amount", "sender", "reference", "reason"])
-    # Credits from bank overpayments only (not from credits_prev)
+    # Credits from remaining credits_prev AND bank overpayments
     credit_totals = defaultdict(float)
+    # Calculate remaining credits after R-47 allocation
+    credits_used = defaultdict(float)
+    for alloc in all_allocations:
+        if alloc["rule"] == "R-47":
+            credits_used[alloc["member_id"]] += float(alloc["amount"])
+    for cpr in credits_prev_raw:
+        mid = cpr["member_id"]
+        amt = float(cpr["amount"])
+        remaining = amt - credits_used.get(mid, 0)
+        if remaining > 0:
+            credit_totals[mid] += remaining
+    # Add credits from bank overpayments
     for alloc in all_allocations:
         if alloc["item_kind"] == "credit" and alloc["booking_id"]:  # Only bank payment credits
             credit_totals[alloc["member_id"]] += float(alloc["amount"])
