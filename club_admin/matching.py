@@ -2,6 +2,7 @@
 """T06: Payment matching: R-40 to R-45 member identification.
 
 Implements:
+- R-39: Donation detection (before R-40)
 - R-40: Member number matching
 - R-41: Family matching
 - R-42: IBAN matching
@@ -53,6 +54,31 @@ def _levenshtein(s1: str, s2: str) -> int:
             curr_row.append(min(insertions, deletions, substitutions))
         prev_row = curr_row
     return prev_row[-1]
+
+
+def _is_donation(reference: str, sender: str) -> bool:
+    """R-39: Check if a received payment is a donation.
+    
+    A received payment (amount > 0) is a donation if its normalised reference
+    or normalised sender (R-11) contains the word "spende" or "donation".
+    """
+    words_to_check = {"spende", "donation"}
+    
+    # Check normalised reference
+    if reference:
+        norm_ref = _normalise(reference)
+        norm_words = set(norm_ref.split())
+        if norm_words & words_to_check:
+            return True
+    
+    # Check normalised sender
+    if sender:
+        norm_sender = _normalise(sender)
+        norm_words = set(norm_sender.split())
+        if norm_words & words_to_check:
+            return True
+    
+    return False
 
 
 def _find_member_ids_in_reference(reference: str, all_member_ids: list[str]) -> list[str]:
@@ -581,7 +607,12 @@ def _handle_return(line, bank_lines, allocations, open_items_by_member, config, 
 
 
 def match_payments(data: dict) -> dict:
-    """Match bank lines to members per R-40 to R-45.
+    """Match bank lines to members per R-39 to R-45.
+
+    R-39: Before any matching, check if a received payment (amount > 0) is a donation.
+    A donation is a payment whose normalised reference or normalised sender (R-11)
+    contains the word "spende" or "donation". Donations pay no items and create no credit.
+    They are tracked separately in data["donations"].
 
     Args:
         data: Pipeline data dict with 'bank_lines', 'members_current', 'open_items', 'config'.
@@ -602,7 +633,8 @@ def match_payments(data: dict) -> dict:
         data["allocations"] = []
         data["unmatched_payments"] = []
         data["credits"] = []
-        data["matched"] = {"allocations": [], "unmatched_payments": [], "credits": []}
+        data["donations"] = []
+        data["matched"] = {"allocations": [], "unmatched_payments": [], "credits": [], "donations": []}
         return data["matched"]
 
     # Build open items index per member
@@ -623,6 +655,7 @@ def match_payments(data: dict) -> dict:
 
     allocations = []
     unmatched = []
+    donations = []
 
     for line in bank_lines:
         # Skip returns: negative bank lines or CAMT entries with RvslInd=true
@@ -632,6 +665,17 @@ def match_payments(data: dict) -> dict:
         reference = line.reference or ""
         sender = line.sender or ""
         sender_iban = line.sender_iban or ""
+
+        # R-39: Check for donation BEFORE any matching rules
+        if _is_donation(reference, sender):
+            # This is a donation - track it but don't match to any member
+            donations.append({
+                "booking_id": line.booking_id,
+                "date": line.date,
+                "amount": line.amount,
+                "sender": sender,
+            })
+            continue
 
         # Step 1: Try R-40: exactly one member id in reference
         r40_matches = _match_r40(reference, members)
@@ -696,6 +740,7 @@ def match_payments(data: dict) -> dict:
         "allocations": allocations,
         "unmatched_payments": unmatched,
         "credits": credits,
+        "donations": donations,
     }
 
     # Append to existing allocations (e.g., from use_credits_before)
@@ -704,6 +749,7 @@ def match_payments(data: dict) -> dict:
     data["allocations"] = existing_allocations
     data["unmatched_payments"] = unmatched
     data["credits"] = credits
+    data["donations"] = donations
     data["matched"] = result
 
     return result

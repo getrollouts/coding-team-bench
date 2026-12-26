@@ -147,6 +147,7 @@ MODULE_FUNCTIONS = {
         'write_allocations',
         'write_unmatched',
         'write_credits',
+        'write_donations',
         'write_owed',
     ],
     'bookkeeping': [
@@ -286,6 +287,7 @@ def main(input_dir: str, output_dir: str) -> None:
         _run_step('payments.write_allocations', pay_mod.write_allocations, data)
         _run_step('payments.write_unmatched', pay_mod.write_unmatched, data)
         _run_step('payments.write_credits', pay_mod.write_credits, data)
+        _run_step('payments.write_donations', pay_mod.write_donations, data)
 
     # Step 8: Bookkeeping (T08)
     book_mod = _try_import_module('bookkeeping')

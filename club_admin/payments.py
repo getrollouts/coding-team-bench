@@ -625,3 +625,28 @@ def write_open_items(data: dict) -> None:
                 _fmt(item.amount_original),
                 _fmt(item.amount_open),
             ])
+
+
+def write_donations(data: dict) -> None:
+    """Write donations.csv (F-25).
+    
+    Donations are tracked separately and do not appear in unmatched.csv.
+    """
+    donations = data.get("donations", [])
+    output_dir = data['output_dirs']['output_dir']
+
+    if not donations:
+        df = pd.DataFrame(columns=['booking_id', 'date', 'amount', 'sender'])
+    else:
+        df = pd.DataFrame([
+            {
+                'booking_id': d.get("booking_id", ""),
+                'date': d.get("date", ""),
+                'amount': d.get("amount", 0.0),
+                'sender': d.get("sender", ""),
+            }
+            for d in donations
+        ])
+        df['amount'] = df['amount'].apply(lambda x: _fmt(x))
+
+    write_csv_file(output_dir, 'donations.csv', df)
