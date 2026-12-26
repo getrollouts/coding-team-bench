@@ -27,6 +27,7 @@ import traceback
 import importlib
 import importlib.util
 from typing import List, Dict, Any, Optional
+from collections import defaultdict
 
 from clubadmin.input import (
     read_config, read_csv_file, read_members, read_member_changes,
@@ -42,6 +43,26 @@ from clubadmin.output import write_csv, write_json, write_text_file, write_direc
 
 def load_module(module_name: str):
     return importlib.import_module(module_name)
+
+
+def _extract_returned_members(allocations):
+    """Extract member_ids who were returned in this run from allocations.
+
+    R-48 allocations have rule=R-48 and contain member_id(s) that were
+    part of a returned payment. These members must NOT be collected (R-81).
+    """
+    returned_members = set()
+    if allocations is None:
+        return returned_members
+    for alloc in allocations:
+        if alloc.get('rule') == 'R-48':
+            mid = alloc.get('member_id', '')
+            if mid:
+                for m in mid.split(','):
+                    m = m.strip()
+                    if m:
+                        returned_members.add(m)
+    return returned_members
 
 
 def run_batch(input_dir: str, output_dir: str) -> None:
@@ -175,13 +196,10 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         write_csv(output_dir, "events_summary.csv", event_summaries,
                   ["event_id", "name", "date", "capacity", "places_taken",
                    "waitlist", "income_members", "income_guests"])
-        # Merge event_fee_items into open_items
         if event_fee_items and open_items:
-            # Separate guest event_fee_items (not added to open_items)
             member_event_fee_items = [e for e in event_fee_items if not e.get('_is_guest', False)]
             guest_event_fee_items = [e for e in event_fee_items if e.get('_is_guest', False)]
             open_items = open_items_mod.add_event_items(open_items, member_event_fee_items)
-            # Pass guest_event_fee_items to bookkeeping for journal entries
             if not 'guest_event_fee_items' in dir():
                 guest_event_fee_items_for_bookkeeping = guest_event_fee_items
             else:
@@ -283,9 +301,10 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         write_directory(output_dir, "letters", {})
     try:
         print("Step 8: Processing direct debit...", file=sys.stderr)
+        returned_members = _extract_returned_members(allocations)
         dd_mod = load_module("clubadmin.direct_debit")
         collections, pain008 = dd_mod.process_direct_debit(
-            members, raw_mandates, owed, raw_collections_prev, config
+            members, raw_mandates, owed, raw_collections_prev, config, returned_members
         )
         if collections:
             write_csv(output_dir, "collections.csv", collections,

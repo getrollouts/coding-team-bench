@@ -8,7 +8,7 @@ Implements T11:
 - F-51: Generate collections.csv
 """
 
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Set
 
 
 def _is_mandate_active(mandate, members, today, collection_date):
@@ -32,7 +32,7 @@ def _is_mandate_active(mandate, members, today, collection_date):
     return True
 
 
-def process_direct_debit(members, mandates, owed, collections_prev, config):
+def process_direct_debit(members, mandates, owed, collections_prev, config, returned_members=None):
     """Process direct debit collections.
 
     R-80: Identify active mandates.
@@ -45,6 +45,7 @@ def process_direct_debit(members, mandates, owed, collections_prev, config):
         owed: List of owed dictionaries.
         collections_prev: List of previous collections.
         config: Configuration dictionary.
+        returned_members: Set of member_ids who were returned in this run (R-48).
 
     Returns:
         A tuple of (collections, pain008_content).
@@ -54,6 +55,10 @@ def process_direct_debit(members, mandates, owed, collections_prev, config):
     collection_date = config.get('collection_date', '')
     creditor = config.get('creditor', {})
     year = config.get('year', '')
+
+    # Handle returned members - these members must NOT be collected (R-81)
+    if returned_members is None:
+        returned_members = set()
 
     # Build owed lookup: member_id -> amount
     owed_map = {}
@@ -94,6 +99,9 @@ def process_direct_debit(members, mandates, owed, collections_prev, config):
 
     collections = []
     for member_id in sorted(active_mandates.keys()):
+        # R-81: Do not collect members who were returned in this run
+        if member_id in returned_members:
+            continue
         if member_id not in owed_map:
             continue
         mandate = active_mandates[member_id]
