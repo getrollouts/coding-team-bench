@@ -27,7 +27,6 @@ import importlib
 import importlib.util
 from typing import List, Dict, Any, Optional
 
-# Import the input utilities
 from clubadmin.input import (
     read_config, read_csv_file, read_members, read_member_changes,
     read_open_items_prev, read_credits_prev, read_discounts,
@@ -37,38 +36,18 @@ from clubadmin.input import (
     read_registrations, read_privacy_requests
 )
 
-# Import the output utilities
 from clubadmin.output import write_csv, write_json, write_text_file, write_directory, format_amount
 
 
 def load_module(module_name: str):
-    """Load a module by name.
-
-    Args:
-        module_name: The module name (e.g., 'clubadmin.members').
-
-    Returns:
-        The module object.
-    """
     return importlib.import_module(module_name)
 
 
 def run_batch(input_dir: str, output_dir: str) -> None:
-    """Run the full batch processing pipeline.
-
-    Args:
-        input_dir: Path to the input directory.
-        output_dir: Path to the output directory.
-    """
-    # Create output directory if it doesn't exist
     os.makedirs(output_dir, exist_ok=True)
-
-    # Read configuration
     config = read_config(input_dir)
     year = config["year"]
     today = config["today"]
-
-    # Read all input files
     raw_members = read_members(input_dir)
     raw_changes = read_member_changes(input_dir)
     raw_open_items_prev = read_open_items_prev(input_dir)
@@ -85,8 +64,6 @@ def run_batch(input_dir: str, output_dir: str) -> None:
     raw_events = read_events(input_dir)
     raw_registrations = read_registrations(input_dir)
     raw_privacy_requests = read_privacy_requests(input_dir)
-
-    # Data structures that will be passed between steps
     members = None
     rejected_changes = None
     audit_entries = None
@@ -111,8 +88,6 @@ def run_batch(input_dir: str, output_dir: str) -> None:
     report = None
     privacy_log = None
     privacy_files = None
-
-    # Step 1: Apply member changes (T02)
     try:
         print("Step 1: Applying member changes...", file=sys.stderr)
         members_mod = load_module("clubadmin.members")
@@ -131,8 +106,6 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         members = []
         rejected_changes = []
         audit_entries = []
-
-    # Step 2: Duplicate detection (T03)
     try:
         print("Step 2: Detecting duplicates...", file=sys.stderr)
         members_mod = load_module("clubadmin.members")
@@ -146,19 +119,14 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         duplicates = []
         write_csv(output_dir, "duplicates.csv", [],
                   ["member_id_a", "member_id_b", "reason"])
-
-    # Step 3: Audit log (T04)
     try:
         print("Step 3: Writing audit log...", file=sys.stderr)
-        # Audit entries are already produced in step 1
         write_csv(output_dir, "audit.csv", audit_entries,
                   ["date", "change_id", "member_id", "field", "old_value", "new_value"])
         print("Step 3: OK", file=sys.stderr)
     except Exception as e:
         print(f"Step 3 FAILED: {e}", file=sys.stderr)
         traceback.print_exc(file=sys.stderr)
-
-    # Step 4: Fee computation (T05)
     try:
         print("Step 4: Computing fees...", file=sys.stderr)
         fees_mod = load_module("clubadmin.fees")
@@ -174,16 +142,16 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         write_csv(output_dir, "fees.csv", [],
                   ["member_id", "year", "class_h1", "class_h2", "fee_h1", "fee_h2",
                    "discount", "family_reduction", "fee"])
-
-    # Step 5: Open items (T06)
     try:
         print("Step 5: Creating open items...", file=sys.stderr)
         open_items_mod = load_module("clubadmin.open_items")
         open_items = open_items_mod.create_open_items(members, fees, raw_open_items_prev, config)
-        write_csv(output_dir, "open_items.csv", open_items,
-                  ["member_id", "year", "kind", "date", "amount_original", "amount_open"])
         owed = open_items_mod.compute_owed(open_items)
-        write_csv(output_dir, "owed.csv", owed,
+        open_items_formatted = open_items_mod.format_open_items_for_output(open_items)
+        owed_formatted = open_items_mod.format_owed_for_output(owed)
+        write_csv(output_dir, "open_items.csv", open_items_formatted,
+                  ["member_id", "year", "kind", "date", "amount_original", "amount_open"])
+        write_csv(output_dir, "owed.csv", owed_formatted,
                   ["member_id", "amount"])
         print("Step 5: OK", file=sys.stderr)
     except Exception as e:
@@ -195,8 +163,6 @@ def run_batch(input_dir: str, output_dir: str) -> None:
                   ["member_id", "year", "kind", "date", "amount_original", "amount_open"])
         write_csv(output_dir, "owed.csv", [],
                   ["member_id", "amount"])
-
-    # Step 6: Process bank lines (T07, T08, T09)
     try:
         print("Step 6: Processing bank lines...", file=sys.stderr)
         payments_mod = load_module("clubadmin.payments")
@@ -204,22 +170,20 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         allocations, credits, unmatched, open_items = payments_mod.allocate_payments(
             all_bank_lines, open_items, raw_credits_prev, config
         )
-        # Write allocations
         alloc_rows = payments_mod.compute_allocations(allocations)
         write_csv(output_dir, "allocations.csv", alloc_rows,
                   ["booking_id", "date", "member_id", "rule", "item_year", "item_kind", "amount"])
-        # Write credits
         credit_rows = payments_mod.compute_credits(credits)
         write_csv(output_dir, "credits.csv", credit_rows,
                   ["member_id", "amount"])
-        # Write unmatched
         write_csv(output_dir, "unmatched.csv", unmatched,
                   ["booking_id", "date", "amount", "sender", "reference", "reason"])
-        # Re-write open_items and owed
-        write_csv(output_dir, "open_items.csv", open_items,
-                  ["member_id", "year", "kind", "date", "amount_original", "amount_open"])
         owed = open_items_mod.compute_owed(open_items)
-        write_csv(output_dir, "owed.csv", owed,
+        open_items_formatted = open_items_mod.format_open_items_for_output(open_items)
+        owed_formatted = open_items_mod.format_owed_for_output(owed)
+        write_csv(output_dir, "open_items.csv", open_items_formatted,
+                  ["member_id", "year", "kind", "date", "amount_original", "amount_open"])
+        write_csv(output_dir, "owed.csv", owed_formatted,
                   ["member_id", "amount"])
         print("Step 6: OK", file=sys.stderr)
     except Exception as e:
@@ -234,12 +198,14 @@ def run_batch(input_dir: str, output_dir: str) -> None:
                   ["member_id", "amount"])
         write_csv(output_dir, "unmatched.csv", [],
                   ["booking_id", "date", "amount", "sender", "reference", "reason"])
-        write_csv(output_dir, "open_items.csv", [],
-                  ["member_id", "year", "kind", "date", "amount_original", "amount_open"])
-        write_csv(output_dir, "owed.csv", [],
-                  ["member_id", "amount"])
-
-    # Step 7: Reminders (T10)
+        if open_items:
+            open_items_formatted = open_items_mod.format_open_items_for_output(open_items)
+            owed = open_items_mod.compute_owed(open_items)
+            owed_formatted = open_items_mod.format_owed_for_output(owed)
+            write_csv(output_dir, "open_items.csv", open_items_formatted,
+                      ["member_id", "year", "kind", "date", "amount_original", "amount_open"])
+            write_csv(output_dir, "owed.csv", owed_formatted,
+                      ["member_id", "amount"])
     try:
         print("Step 7: Processing reminders...", file=sys.stderr)
         reminders_mod = load_module("clubadmin.reminders")
@@ -249,7 +215,6 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         )
         write_csv(output_dir, "reminders.csv", reminders,
                   ["member_id", "year", "level", "open_amount", "fee"])
-        # Write letter files
         if letters:
             write_directory(output_dir, "letters", letters)
         print("Step 7: OK", file=sys.stderr)
@@ -261,8 +226,6 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         write_csv(output_dir, "reminders.csv", [],
                   ["member_id", "year", "level", "open_amount", "fee"])
         write_directory(output_dir, "letters", {})
-
-    # Step 8: Direct debit (T11)
     try:
         print("Step 8: Processing direct debit...", file=sys.stderr)
         dd_mod = load_module("clubadmin.direct_debit")
@@ -283,8 +246,6 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         write_csv(output_dir, "collections.csv", [],
                   ["mandate_id", "member_id", "sequence", "amount"])
         write_text_file(output_dir, "pain008.xml", "")
-
-    # Step 9: Bookkeeping (T12)
     try:
         print("Step 9: Creating bookkeeping...", file=sys.stderr)
         book_mod = load_module("clubadmin.bookkeeping")
@@ -310,8 +271,6 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         write_csv(output_dir, "trial_balance.csv", [],
                   ["account", "debit", "credit", "balance"])
         write_json(output_dir, "closing.json", {})
-
-    # Step 10: Events (T13)
     try:
         print("Step 10: Processing events...", file=sys.stderr)
         events_mod = load_module("clubadmin.events")
@@ -323,6 +282,16 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         write_csv(output_dir, "events_summary.csv", event_summaries,
                   ["event_id", "name", "date", "capacity", "places_taken",
                    "waitlist", "income_members", "income_guests"])
+        # Merge event_fee_items into open_items
+        if event_fee_items and open_items:
+            open_items = open_items_mod.add_event_items(open_items, event_fee_items)
+            owed = open_items_mod.compute_owed(open_items)
+            open_items_formatted = open_items_mod.format_open_items_for_output(open_items)
+            owed_formatted = open_items_mod.format_owed_for_output(owed)
+            write_csv(output_dir, "open_items.csv", open_items_formatted,
+                      ["member_id", "year", "kind", "date", "amount_original", "amount_open"])
+            write_csv(output_dir, "owed.csv", owed_formatted,
+                      ["member_id", "amount"])
         print("Step 10: OK", file=sys.stderr)
     except Exception as e:
         print(f"Step 10 FAILED: {e}", file=sys.stderr)
@@ -335,8 +304,6 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         write_csv(output_dir, "events_summary.csv", [],
                   ["event_id", "name", "date", "capacity", "places_taken",
                    "waitlist", "income_members", "income_guests"])
-
-    # Step 11: Reports (T14)
     try:
         print("Step 11: Generating report...", file=sys.stderr)
         reports_mod = load_module("clubadmin.reports")
@@ -349,8 +316,6 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         traceback.print_exc(file=sys.stderr)
         report = {}
         write_json(output_dir, "report.json", {})
-
-    # Step 12: Privacy requests (T15)
     try:
         print("Step 12: Processing privacy requests...", file=sys.stderr)
         privacy_mod = load_module("clubadmin.privacy")
@@ -362,7 +327,6 @@ def run_batch(input_dir: str, output_dir: str) -> None:
                   ["request_id", "date", "member_id", "type", "result"])
         if privacy_files:
             write_directory(output_dir, "privacy", privacy_files)
-        # Re-write members_current.csv and audit.csv after privacy processing
         write_csv(output_dir, "members_current.csv", members,
                   ["member_id", "first_name", "last_name", "birth_date", "street",
                    "zip", "city", "email", "iban", "family_id", "status", "joined", "left"])
@@ -378,26 +342,13 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         write_csv(output_dir, "privacy_log.csv", [],
                   ["request_id", "date", "member_id", "type", "result"])
         write_directory(output_dir, "privacy", {})
-
     print("Batch processing complete.", file=sys.stderr)
 
 
 def run_serve(input_dir: str, port: int) -> None:
-    """Run in serve mode.
-
-    Args:
-        input_dir: Path to the input directory.
-        port: Port number to listen on.
-    """
-    import threading
-    import time
-
-    # Run batch processing first
     import tempfile
     tmp_out = tempfile.mkdtemp()
     run_batch(input_dir, tmp_out)
-
-    # Import and run the HTTP server
     server_mod = load_module("clubadmin.http_server")
     server_mod.run_http_server(input_dir, port)
 
@@ -407,7 +358,6 @@ if __name__ == "__main__":
         print("Usage: python -m clubadmin.main <input_dir> <output_dir>", file=sys.stderr)
         print("       python -m clubadmin.main serve <input_dir> <port>", file=sys.stderr)
         sys.exit(2)
-    
     if sys.argv[1] == "serve":
         if len(sys.argv) < 4:
             print("Usage: python -m clubadmin.main serve <input_dir> <port>", file=sys.stderr)
