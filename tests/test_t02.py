@@ -184,7 +184,7 @@ def test_normalize_name_german():
     assert normalize_name("M\u00fcller") == "mueller"
 
 def test_normalize_name_german_OLD():
-    assert normalize_name('Mueller') == 'muller'
+    assert normalize_name('Mueller') == 'mueller'
     assert normalize_name('Schmid') == 'schmid'
     assert normalize_name('Bosch') == 'bosch'
 

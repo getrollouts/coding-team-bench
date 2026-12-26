@@ -144,6 +144,8 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         print(f"Step 2 FAILED: {e}", file=sys.stderr)
         traceback.print_exc(file=sys.stderr)
         duplicates = []
+        write_csv(output_dir, "duplicates.csv", [],
+                  ["member_id_a", "member_id_b", "reason"])
 
     # Step 3: Audit log (T04)
     try:
@@ -169,6 +171,9 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         print(f"Step 4 FAILED: {e}", file=sys.stderr)
         traceback.print_exc(file=sys.stderr)
         fees = []
+        write_csv(output_dir, "fees.csv", [],
+                  ["member_id", "year", "class_h1", "class_h2", "fee_h1", "fee_h2",
+                   "discount", "family_reduction", "fee"])
 
     # Step 5: Open items (T06)
     try:
@@ -186,6 +191,10 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         traceback.print_exc(file=sys.stderr)
         open_items = []
         owed = []
+        write_csv(output_dir, "open_items.csv", [],
+                  ["member_id", "year", "kind", "date", "amount_original", "amount_open"])
+        write_csv(output_dir, "owed.csv", [],
+                  ["member_id", "amount"])
 
     # Step 6: Process bank lines (T07, T08, T09)
     try:
@@ -219,6 +228,16 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         allocations = []
         credits = []
         unmatched = []
+        write_csv(output_dir, "allocations.csv", [],
+                  ["booking_id", "date", "member_id", "rule", "item_year", "item_kind", "amount"])
+        write_csv(output_dir, "credits.csv", [],
+                  ["member_id", "amount"])
+        write_csv(output_dir, "unmatched.csv", [],
+                  ["booking_id", "date", "amount", "sender", "reference", "reason"])
+        write_csv(output_dir, "open_items.csv", [],
+                  ["member_id", "year", "kind", "date", "amount_original", "amount_open"])
+        write_csv(output_dir, "owed.csv", [],
+                  ["member_id", "amount"])
 
     # Step 7: Reminders (T10)
     try:
@@ -239,6 +258,9 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         traceback.print_exc(file=sys.stderr)
         reminders = []
         letters = {}
+        write_csv(output_dir, "reminders.csv", [],
+                  ["member_id", "year", "level", "open_amount", "fee"])
+        write_directory(output_dir, "letters", {})
 
     # Step 8: Direct debit (T11)
     try:
@@ -258,6 +280,9 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         traceback.print_exc(file=sys.stderr)
         collections = []
         pain008 = None
+        write_csv(output_dir, "collections.csv", [],
+                  ["mandate_id", "member_id", "sequence", "amount"])
+        write_text_file(output_dir, "pain008.xml", "")
 
     # Step 9: Bookkeeping (T12)
     try:
@@ -280,6 +305,11 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         journal_entries = []
         trial_balance = []
         closing_data = {}
+        write_csv(output_dir, "journal.csv", [],
+                  ["entry_id", "date", "debit", "credit", "amount", "text"])
+        write_csv(output_dir, "trial_balance.csv", [],
+                  ["account", "debit", "credit", "balance"])
+        write_json(output_dir, "closing.json", {})
 
     # Step 10: Events (T13)
     try:
@@ -300,6 +330,11 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         participants = []
         event_summaries = []
         event_fee_items = []
+        write_csv(output_dir, "event_participants.csv", [],
+                  ["event_id", "reg_id", "member_id", "guest_name", "status", "fee"])
+        write_csv(output_dir, "events_summary.csv", [],
+                  ["event_id", "name", "date", "capacity", "places_taken",
+                   "waitlist", "income_members", "income_guests"])
 
     # Step 11: Reports (T14)
     try:
@@ -313,6 +348,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         print(f"Step 11 FAILED: {e}", file=sys.stderr)
         traceback.print_exc(file=sys.stderr)
         report = {}
+        write_json(output_dir, "report.json", {})
 
     # Step 12: Privacy requests (T15)
     try:
@@ -339,6 +375,9 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         privacy_log = []
         audit_entries = []
         privacy_files = {}
+        write_csv(output_dir, "privacy_log.csv", [],
+                  ["request_id", "date", "member_id", "type", "result"])
+        write_directory(output_dir, "privacy", {})
 
     print("Batch processing complete.", file=sys.stderr)
 
