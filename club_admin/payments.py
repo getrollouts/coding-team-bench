@@ -246,12 +246,22 @@ def use_credits_after(data: dict) -> None:
     data["credit_usage"] = credit_usage
 
 
+def _item_key(item) -> tuple:
+    """Create a unique key for an OpenItem to identify it precisely."""
+    return (item.member_id, item.year, item.kind, item.date, getattr(item, 'event_id', ''))
+
+
 def process_returns(data: dict) -> None:
-    """Process returns per R-48."""
+    """Process returns per R-48.
+    
+    A return is a negative bank line, or a CAMT entry with RvslInd=true.
+    Returns reverse the original payment allocations and add a return_fee.
+    """
     bank_lines = data.get("bank_lines", [])
     allocations = data.get("allocations", [])
     open_items = data.get("open_items", [])
     config = data.get("config", {})
+    unmatched = data.get("unmatched", [])
 
     # Track which booking_ids have already been returned
     returned_booking_ids = set()
@@ -261,6 +271,7 @@ def process_returns(data: dict) -> None:
 
     return_lines = []
     for line in bank_lines:
+        # A return is either a negative bank line OR a CAMT entry with RvslInd=true
         if line.amount < 0 or getattr(line, 'is_return', False):
             return_lines.append(line)
 
@@ -269,16 +280,26 @@ def process_returns(data: dict) -> None:
 
     for return_line in return_lines:
         _handle_return_single(
-            return_line, bank_lines, allocations, open_items,
-            config, returned_booking_ids
+            return_line, allocations, open_items,
+            config, returned_booking_ids, unmatched
         )
 
     data["allocations"] = allocations
     data["open_items"] = open_items
+    data["unmatched"] = unmatched
 
 
-def _handle_return_single(return_line, bank_lines, allocations, open_items, config, returned_booking_ids):
-    """Handle a single return per R-48."""
+def _handle_return_single(return_line, allocations, open_items, config, returned_booking_ids, unmatched):
+    """Handle a single return per R-48.
+    
+    Args:
+        return_line: The BankLine representing the return
+        allocations: List of allocation dicts (modified in-place)
+        open_items: List of OpenItem objects (modified in-place)
+        config: Configuration dict
+        returned_booking_ids: Set of already-returned booking IDs
+        unmatched: List of unmatched payment dicts
+    """
     reference = return_line.reference or ""
     
     match = re.search(r"RETURN\s+(\S+)", reference)
@@ -308,8 +329,6 @@ def _handle_return_single(return_line, bank_lines, allocations, open_items, conf
         
         if not unmatched_found:
             # Unknown return - mark as unmatched
-            from club_admin.datatypes import UnmatchedPayment
-            unmatched = data.get("unmatched", [])
             unmatched.append({
                 "booking_id": return_line.booking_id,
                 "date": return_line.date,
@@ -318,7 +337,6 @@ def _handle_return_single(return_line, bank_lines, allocations, open_items, conf
                 "reference": reference,
                 "reason": "unknown_return",
             })
-            data["unmatched"] = unmatched
         returned_booking_ids.add(returned_booking_id)
         return
 
@@ -333,16 +351,53 @@ def _handle_return_single(return_line, bank_lines, allocations, open_items, conf
         returned_booking_ids.add(returned_booking_id)
         return
 
-    # Undo the allocations: restore amounts to open items
+    # Undo the allocations: restore amounts to the SPECIFIC open items that were paid
     member_ids = set()
     for alloc in returned_allocations:
         member_ids.add(alloc["member_id"])
         
-        # Find and restore the open item
+        # Find the specific open item that was paid by this allocation
+        # Use the unique item key to find the exact item
+        target_key = (alloc["member_id"], alloc["item_year"], alloc["item_kind"])
+        
+        # Find the first item matching the key that has amount_open that would have been reduced
+        # by this allocation. We need to find the specific item.
+        # Strategy: find items matching (member_id, year, kind), then try each one
+        # The correct item is the one where amount_open was reduced by the allocation amount.
+        # Since we've been tracking with amount_open, we find the item where
+        # amount_open + alloc_amount would make sense.
+        
+        # Better approach: find items matching the key, and restore to the one
+        # that was actually paid. We do this by finding items where the restore
+        # makes sense (amount_open + alloc_amount <= amount_original).
+        
+        restored = False
         for item in open_items:
-            if (item.member_id, item.year, item.kind) == (alloc["member_id"], alloc["item_year"], alloc["item_kind"]):
-                item.amount_open = _round2(item.amount_open + alloc["amount"])
-                break
+            if (item.member_id, item.year, item.kind) == target_key:
+                # Check if restoring makes sense: the item must have been paid
+                # by this allocation. We check if amount_open + alloc_amount <= amount_original
+                expected_open = _round2(item.amount_open + alloc["amount"])
+                if expected_open <= item.amount_original:
+                    item.amount_open = expected_open
+                    restored = True
+                    break
+        
+        if not restored:
+            # Fallback: find the first matching item with amount_open == 0 (fully paid)
+            for item in open_items:
+                if (item.member_id, item.year, item.kind) == target_key:
+                    if item.amount_open == 0.0:
+                        item.amount_open = _round2(item.amount_open + alloc["amount"])
+                        restored = True
+                        break
+        
+        if not restored:
+            # Last resort: find the first matching item
+            for item in open_items:
+                if (item.member_id, item.year, item.kind) == target_key:
+                    item.amount_open = _round2(item.amount_open + alloc["amount"])
+                    restored = True
+                    break
 
         # Mark the original allocation as returned
         alloc["_returned"] = True
