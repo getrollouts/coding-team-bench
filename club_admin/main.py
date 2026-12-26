@@ -124,6 +124,7 @@ MODULE_FUNCTIONS = {
         'write_members_current',
         'write_rejected_changes',
         'write_audit',
+        'write_duplicates',
     ],
     'fees': [
         'compute_fees',
@@ -213,6 +214,7 @@ def main(input_dir: str, output_dir: str) -> None:
         _run_step('members.write_members_current', members_mod.write_members_current, data)
         _run_step('members.write_rejected_changes', members_mod.write_rejected_changes, data)
         _run_step('members.write_audit', members_mod.write_audit, data)
+        _run_step('members.write_duplicates', members_mod.write_duplicates, data)
     else:
         print(f"[WARNING] club_admin.members not found", file=sys.stderr)
         # Write empty outputs so acceptance check can see the files exist
@@ -328,8 +330,7 @@ def main(input_dir: str, output_dir: str) -> None:
         _write_empty_csv(output_dir, 'event_participants.csv',
                         ['event_id', 'reg_id', 'member_id', 'guest_name', 'status', 'fee'])
         _write_empty_csv(output_dir, 'events_summary.csv',
-                        ['event_id', 'name', 'date', 'capacity', 'places_taken', 'waitlist',
-                         'income_members', 'income_guests'])
+                        ['event_id', 'name', 'date', 'capacity', 'places_taken', 'waitlist', 'income_members', 'income_guests'])
 
     # Step 11: Report (T12)
     rep_mod = _try_import_module('report')
@@ -338,19 +339,11 @@ def main(input_dir: str, output_dir: str) -> None:
         _run_step('report.write_report', rep_mod.write_report, data)
     else:
         print(f"[WARNING] club_admin.report not found", file=sys.stderr)
-        write_json_file(output_dir, 'report.json', {
-            'year': year,
-            'members_total': 0,
-            'members_by_class': {'adult': 0, 'youth': 0, 'student': 0, 'pensioner': 0, 'honorary': 0},
-            'joined_in_year': 0,
-            'left_in_year': 0,
-            'fees_billed': 0.0,
-            'fees_collected': 0.0,
-            'open_total': 0.0,
-            'open_previous_years': 0.0,
-            'event_income': 0.0,
-            'unassigned_receipts': 0.0,
-        })
+        write_json_file(output_dir, 'report.json',
+                        {'year': year, 'members_total': 0, 'members_by_class': {},
+                         'joined_in_year': 0, 'left_in_year': 0, 'fees_billed': 0.0,
+                         'fees_collected': 0.0, 'open_total': 0.0, 'open_previous_years': 0.0,
+                         'event_income': 0.0, 'unassigned_receipts': 0.0})
 
     # Step 12: Privacy (T13)
     priv_mod = _try_import_module('privacy')
@@ -362,9 +355,16 @@ def main(input_dir: str, output_dir: str) -> None:
         _write_empty_csv(output_dir, 'privacy_log.csv',
                         ['request_id', 'date', 'member_id', 'type', 'result'])
 
+    # Update members_current.csv after privacy processing (for R-91 anonymisation)
+    if members_mod:
+        _run_step('members.write_members_current', members_mod.write_members_current, data)
+        _run_step('members.write_audit', members_mod.write_audit, data)
+
 
 if __name__ == '__main__':
     if len(sys.argv) < 3:
         print("Usage: python main.py <input_dir> <output_dir>", file=sys.stderr)
         sys.exit(1)
-    main(sys.argv[1], sys.argv[2])
+    input_dir = sys.argv[1]
+    output_dir = sys.argv[2]
+    main(input_dir, output_dir)
