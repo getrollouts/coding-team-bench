@@ -45,7 +45,11 @@ def _get_members_df(members_data) -> pd.DataFrame:
 
 def _compute_fee(member_id, guest_name, guest_birth_date,
                  event_date, fee_member, fee_guest, members_df):
-    """Compute the fee for a registration per R-71."""
+    """Compute the fee for a registration per R-71.
+    
+    R-71: Members pay fee_member, guests fee_guest. Children under 12 on the
+    event date pay 0. Honorary members pay fee_member. Passive members pay fee_member (same as regular members).
+    """
     is_nan = isinstance(member_id, float) and (member_id != member_id)  # NaN check
     if member_id and not is_nan:
         member_row = members_df[members_df['member_id'] == member_id]
@@ -332,16 +336,16 @@ def create_event_open_items(data):
     participants = data.get('event_participants', [])
     if not participants:
         return []
-    
+
     from club_admin.datatypes import OpenItem
-    
+
     # Build event lookup for dates
     events_df = data.get('events', pd.DataFrame())
     event_dates = {}
     if isinstance(events_df, pd.DataFrame) and not events_df.empty:
         for _, row in events_df.iterrows():
             event_dates[row['event_id']] = row['date']
-    
+
     event_items = []
     for p in participants:
         if p.status in ('place', 'cancelled_late') and p.fee > 0:
@@ -359,7 +363,7 @@ def create_event_open_items(data):
                 amount_open=p.fee,
                 event_id=p.event_id,
             ))
-    
+
     return event_items
 
 
