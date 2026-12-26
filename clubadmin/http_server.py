@@ -75,7 +75,7 @@ class ClubAdminHandler(http.server.BaseHTTPRequestHandler):
                             break
                     if member is not None:
                         # Find the owed amount from owed_data
-                        owed_val = 0
+                        owed_val = 0.0
                         for row in self.owed_data:
                             if row.get("member_id") == member_id:
                                 owed_val = float(row.get("amount", 0))
@@ -93,9 +93,9 @@ class ClubAdminHandler(http.server.BaseHTTPRequestHandler):
     def _numeric_sort_key(value):
         """Return a sort key that treats ids consistently.
         
-        R-02: ids that consist only of digits are compared as numbers.
-        For ids with a prefix followed by digits (like E2, E10), we sort by
-        the prefix first, then by the numeric part as a number.
+        R-02/R-03: ids that consist only of digits are compared as numbers.
+        For ids with a prefix followed by digits (like M0001, E2, E10), 
+        we sort by prefix first, then by the numeric part as a number.
         """
         if value is None:
             return (1, 0, "")
@@ -105,7 +105,7 @@ class ClubAdminHandler(http.server.BaseHTTPRequestHandler):
         if value_str.isdigit() and value_str:
             return (0, int(value_str), "")
         
-        # Try to extract a numeric suffix (e.g., E2 -> E, 2)
+        # Try to extract a numeric suffix (e.g., M0001 -> M, 1)
         match = re.match(r"^(.*?)(\d+)$", value_str)
         if match:
             prefix = match.group(1)
@@ -156,7 +156,7 @@ class ClubAdminHandler(http.server.BaseHTTPRequestHandler):
                 amount_open_num = 0.0
 
             return (
-                member_id,
+                self._numeric_sort_key(member_id),
                 year_num,
                 kind_order.get(kind, 99),
                 date,
