@@ -132,7 +132,7 @@ def get_effective_status_at(member, changes_by_member, on_date):
     return status
 
 def get_member_field_at(member, changes_by_member, field, on_date):
-    val = member.get(field, '')
+    val = member.get('_orig_' + field, member.get(field, ''))
     if member['member_id'] in changes_by_member:
         for change in changes_by_member[member['member_id']]:
             if change['field'] == field:
@@ -151,7 +151,8 @@ def process_members_changes(members_raw, changes_raw, today):
     for row in members_raw:
         mid = row['member_id']
         m = dict(row)
-        m['_orig_status'] = m.get('status', 'regular')
+        for col in row:
+            m['_orig_' + col] = row[col]
         members[mid] = m
 
     changes = sorted(changes_raw, key=lambda c: (
@@ -351,14 +352,14 @@ def match_payment(line, members, open_items, changes_by_member, payment_date, ye
                     return (sorted(family_groups[list(family_groups.keys())[0]]), 'R-41')
 
                 if len(family_groups) > 1:
-                    # Try to match by amount
+                    # Try to match by amount (include all open items, not just current year)
                     candidates = []
                     for fid, mids in family_groups.items():
                         total = 0.0
                         for mid in mids:
                             if mid in open_items:
                                 for item in open_items[mid]:
-                                    if float(item['amount_open']) > 0 and int(item['year']) == year:
+                                    if float(item['amount_open']) > 0:
                                         total += float(item['amount_original'])
                         candidates.append((fid, mids, total))
 
@@ -475,9 +476,9 @@ def process_payments(members, open_items, credits_prev_raw, config, input_dir, t
 
     for mid in sorted(prev_credits.keys()):
         credit_amount = prev_credits[mid]
+        remaining_credit = credit_amount
         if credit_amount > 0 and mid in open_items:
             items_sorted = sort_items_by_r30(open_items[mid])
-            remaining_credit = credit_amount
             for item in items_sorted:
                 if remaining_credit <= 0:
                     break
@@ -492,7 +493,10 @@ def process_payments(members, open_items, credits_prev_raw, config, input_dir, t
                     'item_year': str(item['year']), 'item_kind': item['kind'],
                     'amount': fmt(pay)
                 })
-        credits[mid] = 0
+        if remaining_credit > 0:
+            credits[mid] = round2(remaining_credit)
+        else:
+            credits[mid] = 0
 
     # Build bank lines
     bank_lines = []
@@ -610,14 +614,43 @@ def process_payments(members, open_items, credits_prev_raw, config, input_dir, t
                     amount = alloc_payment_to_items(amount, line, mid, rule_label, open_items, all_allocations)
                     if amount <= 0:
                         break
+                # If remaining amount after family payment, create credit for lowest member
+                if amount > 0:
+                    lowest_mid = sorted(mid_or_list)[0]
+                    all_allocations.append({
+                        'booking_id': line['booking_id'], 'date': line['date'],
+                        'member_id': lowest_mid, 'rule': rule_label,
+                        'item_year': str(year), 'item_kind': 'credit',
+                        'amount': fmt(amount)
+                    })
             else:
-                alloc_payment_to_items(amount, line, mid_or_list, rule_label, open_items, all_allocations)
+                amount = alloc_payment_to_items(amount, line, mid_or_list, rule_label, open_items, all_allocations)
+                # If remaining amount after single-member payment, create credit
+                if amount > 0:
+                    all_allocations.append({
+                        'booking_id': line['booking_id'], 'date': line['date'],
+                        'member_id': mid_or_list, 'rule': rule_label,
+                        'item_year': str(year), 'item_kind': 'credit',
+                        'amount': fmt(amount)
+                    })
         else:
             unmatched_list.append({
                 'booking_id': line['booking_id'], 'date': line['date'],
                 'amount': fmt(amount), 'sender': line['sender'],
                 'reference': line['reference'], 'reason': 'no_match'
             })
+
+    # Track new credits from overpayments (after all bank lines processed)
+    credit_allocations = defaultdict(float)
+    for alloc in all_allocations:
+        if alloc['item_kind'] == 'credit':
+            credit_allocations[alloc['member_id']] += float(alloc['amount'])
+
+    # Add new credits to credits dict
+    for mid, cred in credit_allocations.items():
+        if mid not in credits:
+            credits[mid] = 0.0
+        credits[mid] += cred
 
     return all_allocations, unmatched_list, credits, returned_members
 
@@ -968,19 +1001,25 @@ def process_bookkeeping(members, fees_data, open_items, all_allocations, unmatch
     entry_id = 0
 
     # 1. Opening balances from opening_balances.csv
+    import sys
+    print(f"DEBUG inside process_bookkeeping: opening_balances_raw has {len(opening_balances_raw)} entries", file=sys.stderr)
     for row in opening_balances_raw:
+        print(f"DEBUG inside: {row}", file=sys.stderr)
         account = row['account']
         amount = float(row['balance'])
         if amount > 0:
             entry_id += 1
+            print(f"DEBUG: Adding opening balance entry_id={entry_id}, account={account}, amount={amount}", file=sys.stderr)
             journal_out.append({'entry_id': str(entry_id), 'date': f"{year}-01-01",
                                 'debit': account, 'credit': '9100',
                                 'amount': fmt(amount), 'text': 'Opening balance'})
         elif amount < 0:
             entry_id += 1
+            print(f"DEBUG: Adding opening balance entry_id={entry_id}, account={account}, amount={amount}", file=sys.stderr)
             journal_out.append({'entry_id': str(entry_id), 'date': f"{year}-01-01",
                                 'debit': '9100', 'credit': account,
                                 'amount': fmt(abs(amount)), 'text': 'Opening balance'})
+    print(f"DEBUG: After opening balances, entry_id={entry_id}, journal_out has {len(journal_out)} entries", file=sys.stderr)
 
     # 2. Fee items for current year only
     for row in fees_data:
@@ -988,7 +1027,15 @@ def process_bookkeeping(members, fees_data, open_items, all_allocations, unmatch
         fee_val = float(row['fee'])
         if fee_val > 0:
             entry_id += 1
-            journal_out.append({'entry_id': str(entry_id), 'date': f"{year}-01-01",
+            # Use join date if member joined after year start
+            fee_date = f"{year}-01-01"
+            if mid in members:
+                joined_str = members[mid].get('joined', '')
+                if joined_str:
+                    joined_date = parse_date(joined_str)
+                    if joined_date and joined_date > datetime(year, 1, 1).date():
+                        fee_date = joined_date.strftime('%Y-%m-%d')
+            journal_out.append({'entry_id': str(entry_id), 'date': fee_date,
                                 'debit': '1100', 'credit': '3000',
                                 'amount': fmt(fee_val),
                                 'text': f'Fee {year} {mid}'})
@@ -1079,7 +1126,7 @@ def process_bookkeeping(members, fees_data, open_items, all_allocations, unmatch
 
     def journal_sort_key(j):
         d = parse_date(j['date']) or datetime.min.date()
-        return (d, j['entry_id'])
+        return (d, int(j['entry_id']))
 
     journal_out.sort(key=journal_sort_key)
     for i, j in enumerate(journal_out):
@@ -1476,6 +1523,9 @@ def run_batch(input_dir, output_dir):
     )
 
     # Bookkeeping
+    print(f"DEBUG: opening_balances_raw has {len(opening_balances_raw)} entries", file=sys.stderr)
+    for row in opening_balances_raw:
+        print(f"DEBUG:   {row}", file=sys.stderr)
     journal, trial_balance, closing, _ = process_bookkeeping(
         members, fees_data, open_items, all_allocations, unmatched,
         expenses_raw, opening_balances_raw, config, year, today,
