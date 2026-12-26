@@ -133,7 +133,7 @@ def _member_to_row(m: Member) -> dict:
     }
 
 
-def apply_changes(data: dict) -> list[Member]:
+def apply_changes(data: dict) -> list:
     """Apply member changes per R-10.
 
     Args:
@@ -152,7 +152,7 @@ def apply_changes(data: dict) -> list[Member]:
     members_by_id = {m.member_id: m for m in members}
     
     # Parse changes
-    changes: list[MemberChange] = []
+    changes = []
     if changes_df is not None and len(changes_df) > 0:
         for _, row in changes_df.iterrows():
             changes.append(MemberChange(
@@ -170,8 +170,8 @@ def apply_changes(data: dict) -> list[Member]:
     valid_changes.sort(key=lambda c: (c.date, c.change_id))
     
     # Process changes
-    rejected: list[RejectedChange] = []
-    audit_entries: list[AuditEntry] = []
+    rejected = []
+    audit_entries = []
     
     for change in valid_changes:
         member_id = change.member_id
@@ -229,7 +229,7 @@ def apply_changes(data: dict) -> list[Member]:
     return members
 
 
-def find_duplicates(data: dict) -> list[RejectedChange]:
+def find_duplicates(data: dict) -> list:
     """Find duplicate members per R-12.
     
     Args:
@@ -245,7 +245,7 @@ def find_duplicates(data: dict) -> list[RejectedChange]:
     rejected = data.get("rejected_changes", [])
     
     # Build email index (case-insensitive, non-empty)
-    email_map: dict[str, list[str]] = defaultdict(list)
+    email_map = defaultdict(list)
     for m in members:
         email_val = m.email
         if email_val and email_val.strip():
@@ -254,14 +254,14 @@ def find_duplicates(data: dict) -> list[RejectedChange]:
                 email_map[email_lower].append(m.member_id)
     
     # Build birth_date index
-    birth_map: dict[str, list[Member]] = defaultdict(list)
+    birth_map = defaultdict(list)
     for m in members:
         if m.birth_date:
             birth_map[m.birth_date].append(m)
     
     # Find duplicate pairs
-    duplicates: list[DuplicatePair] = []
-    seen_pairs: set[tuple[str, str]] = set()
+    duplicates = []
+    seen_pairs = set()
     
     # Email duplicates
     for email, member_ids in email_map.items():
@@ -285,8 +285,8 @@ def find_duplicates(data: dict) -> list[RejectedChange]:
         for i in range(len(member_list)):
             for j in range(i + 1, len(member_list)):
                 m1, m2 = member_list[i], member_list[j]
-                name1 = _normalise(f"{m1.first_name} {m1.last_name}")
-                name2 = _normalise(f"{m2.first_name} {m2.last_name}")
+                name1 = _normalise("{} {}".format(m1.first_name, m1.last_name))
+                name2 = _normalise("{} {}".format(m2.first_name, m2.last_name))
                 if _levenshtein(name1, name2) <= 2:
                     a, b = sorted([m1.member_id, m2.member_id])
                     key = (a, b)
@@ -307,6 +307,25 @@ def find_duplicates(data: dict) -> list[RejectedChange]:
     return rejected
 
 
+def _get_privacy_deleted_members(privacy_log):
+    """Get set of member IDs that were deleted via privacy requests."""
+    deleted = set()
+    if not privacy_log:
+        return deleted
+    for entry in privacy_log:
+        req_type = getattr(entry, 'req_type', '')
+        result = getattr(entry, 'result', '')
+        member_id = getattr(entry, 'member_id', '')
+        # A member is deleted if there was a delete request that succeeded
+        # (result is 'done' for successful deletion, or 'deleted' for re-request)
+        if req_type == "delete" and result in ("done", "deleted"):
+            deleted.add(member_id)
+        # Also handle legacy format where req_type is missing but result is 'deleted'
+        elif req_type == '' and result == 'deleted':
+            deleted.add(member_id)
+    return deleted
+
+
 def write_members_current(data: dict) -> None:
     """Write members_current.csv (F-01).
 
@@ -323,13 +342,8 @@ def write_members_current(data: dict) -> None:
         ])
     else:
         # Apply privacy anonymisation (R-91)
-        # Check if privacy processing has been done
         privacy_log = data.get("privacy_log", [])
-        deleted_members = set()
-        if privacy_log:
-            for entry in privacy_log:
-                if entry.result == "deleted":
-                    deleted_members.add(entry.member_id)
+        deleted_members = _get_privacy_deleted_members(privacy_log)
         
         rows = []
         for m in members:
@@ -375,18 +389,33 @@ def write_audit(data: dict) -> None:
         data: Pipeline data dict with 'audit' list of AuditEntry.
         Also includes deletion lines for anonymised members (R-91).
     """
-    audit_entries: list[AuditEntry] = list(data.get("audit_entries", []))
+    audit_entries = list(data.get("audit_entries", []))
     
     # Add deletion lines for privacy requests (R-91)
     # These come after applied changes
     privacy_log = data.get("privacy_log", [])
     if privacy_log:
         for entry in privacy_log:
-            if entry.result == "deleted":
+            req_type = entry.req_type if hasattr(entry, 'req_type') else ""
+            result = entry.result if hasattr(entry, 'result') else ""
+            member_id = entry.member_id if hasattr(entry, 'member_id') else ""
+            date = entry.date if hasattr(entry, 'date') else ""
+            request_id = entry.request_id if hasattr(entry, 'request_id') else ""
+            if req_type == "delete" and result in ("done", "deleted"):
                 audit_entries.append(AuditEntry(
-                    date=entry.date,
-                    change_id=entry.request_id,
-                    member_id=entry.member_id,
+                    date=date,
+                    change_id=request_id,
+                    member_id=member_id,
+                    field="*",
+                    old_value="",
+                    new_value="deleted",
+                ))
+            elif req_type == "" and result == "deleted":
+                # Legacy format: no req_type but result is 'deleted'
+                audit_entries.append(AuditEntry(
+                    date=date,
+                    change_id=request_id,
+                    member_id=member_id,
                     field="*",
                     old_value="",
                     new_value="deleted",
