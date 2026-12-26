@@ -193,8 +193,8 @@ def _levenshtein_distance(s1: str, s2: str) -> int:
     return dp[n]
 
 
-def _try_family_match_all(bank_line, members, ref_lower, sender_lower, open_items):
-    """Try R-41 family matching. Returns list of member_ids or None."""
+def _try_family_match_all(bank_line, members, ref_lower, sender_lower, open_items, raw_members=None):
+    """Try R-41 family matching. Returns list of member_ids or None.
 
     R-41: If the reference or sender contains 'familie'/'family'/'fam' followed by
     a last name, find all members with that last name who have a family_id.
@@ -213,7 +213,9 @@ def _try_family_match_all(bank_line, members, ref_lower, sender_lower, open_item
             for m in re.finditer(pattern, text):
                 last_name = m.group(1).lower()
                 family_members = []
-                for mem in members:
+                # Use raw_members for last_name matching to get historical last_names
+                mem_list = raw_members if raw_members else members
+                for mem in mem_list:
                     if mem.get('family_id', '') and normalize_name(mem.get('last_name', '')) == normalize_name(last_name):
                         family_members.append(mem)
                 for fm in family_members:
@@ -318,38 +320,42 @@ def _try_name_match(bank_line, members):
     if not sender and not reference:
         return None
 
-    best_distance = 3
-    best_matches = []
-
+    # Try sequences from longest to shortest
+    # For each sequence length, find if there's a unique match
     for text in [sender, reference]:
         norm_text = normalize_name(text)
         words = norm_text.split()
         if not words:
             continue
-        for mem in members:
-            norm_full = normalize_name(mem.get('first_name', '') + ' ' + mem.get('last_name', ''))
-            norm_last_first = normalize_name(mem.get('last_name', '') + ' ' + mem.get('first_name', ''))
-            for norm_name in [norm_full, norm_last_first]:
-                name_words = norm_name.split()
-                for i in range(len(name_words)):
-                    for j in range(i, len(name_words)):
-                        seq = ' '.join(name_words[i:j+1])
-                        if len(seq.split()) == len(words):
-                            dist = _levenshtein_distance(seq, " ".join(words))
-                            if dist < best_distance:
-                                best_distance = dist
-                                best_matches = [mem['member_id']]
-                            elif dist == best_distance:
-                                best_matches.append(mem['member_id'])
+        for seq_len in range(len(words), 0, -1):
+            # For this sequence length, find all unique matches
+            unique_matches = {}
+            for mem in members:
+                mid = mem['member_id']
+                norm_full = normalize_name(mem.get('first_name', '') + ' ' + mem.get('last_name', ''))
+                norm_last_first = normalize_name(mem.get('last_name', '') + ' ' + mem.get('first_name', ''))
+                for norm_name in [norm_full, norm_last_first]:
+                    name_words = norm_name.split()
+                    for i in range(len(words)):
+                        ref_seq = ' '.join(words[i:i+seq_len])
+                        if len(ref_seq.split()) != seq_len:
+                            continue
+                        for k in range(len(name_words) - seq_len + 1):
+                            name_seq = ' '.join(name_words[k:k+seq_len])
+                            dist = _levenshtein_distance(ref_seq, name_seq)
+                            if dist <= 2:
+                                if mid not in unique_matches or unique_matches[mid] > dist:
+                                    unique_matches[mid] = dist
+            if len(unique_matches) == 1:
+                return list(unique_matches.keys())[0]
 
-    if best_distance <= 2 and len(best_matches) == 1:
-        return best_matches[0]
     return None
 
 
 def match_payment(bank_line: Dict[str, str], members: List[Dict[str, str]],
                   open_items: List[Dict[str, str]],
-                  config: Dict[str, Any]) -> List[Dict[str, str]]:
+                  config: Dict[str, Any],
+                  raw_members: List[Dict[str, str]] = None) -> List[Dict[str, str]]:
     """Match a bank line to members using R-40 to R-45."""
     reference = bank_line.get('reference', '')
     sender = bank_line.get('sender', '')
@@ -390,7 +396,7 @@ def match_payment(bank_line: Dict[str, str], members: List[Dict[str, str]],
     sender_lower = sender.lower()
 
     # R-41: Family matching
-    family_mids = _try_family_match_all(bank_line, members, ref_lower, sender_lower, open_items)
+    family_mids = _try_family_match_all(bank_line, members, ref_lower, sender_lower, open_items, raw_members)
     if family_mids:
         return [{
             'booking_id': booking_id,
@@ -503,7 +509,7 @@ def _allocate_payment_to_items(open_items: List[Dict[str, Any]],
 
 def allocate_payments(bank_lines: List[Dict[str, str]], open_items: List[Dict[str, str]],
                       credits_prev: List[Dict[str, str]], config: Dict[str, Any],
-                      members: List[Dict[str, str]] = None) -> tuple:
+                      members: List[Dict[str, str]] = None, raw_members: List[Dict[str, str]] = None) -> tuple:
     """Allocate payments to open items and handle credits/returns."""
     year = config['year']
     today = config['today']
@@ -548,34 +554,41 @@ def allocate_payments(bank_lines: List[Dict[str, str]], open_items: List[Dict[st
                                    and a['rule'] in ('R-40', 'R-41', 'R-42', 'R-43', 'R-45')]
                 if original_allocs:
                     for alloc in original_allocs:
-                        mid = alloc['member_id']
-                        item_year = alloc['item_year']
-                        item_kind = alloc['item_kind']
-                        alloc_amount = float(alloc['amount'])
-                        for item in open_items:
-                            if (item['member_id'] == mid and
-                                item['year'] == item_year and
-                                item['kind'] == item_kind):
-                                item['amount_open'] = round_half_up(item['amount_open'] + alloc_amount)
-                                break
-                        all_allocations.remove(alloc)
-                        returned_booking_ids.add(original_bid)
-                        returned_members.add(mid)
-                        all_allocations.append({
-                            'booking_id': original_bid,
-                            'date': bank_line['date'],
-                            'member_id': mid,
-                            'rule': 'R-48',
-                            'item_year': item_year,
-                            'item_kind': item_kind,
-                            'amount': str(round_half_up(-alloc_amount)),
-                        })
+                        # For R-41/R-45, member_id may be comma-separated
+                        for mid in alloc['member_id'].split(','):
+                            mid = mid.strip()
+                            item_year = alloc['item_year']
+                            item_kind = alloc['item_kind']
+                            alloc_amount = float(alloc['amount'])
+                            for item in open_items:
+                                if (item['member_id'] == mid and
+                                    item['year'] == item_year and
+                                    item['kind'] == item_kind):
+                                    item['amount_open'] = round_half_up(item['amount_open'] + alloc_amount)
+                                    break
+                            all_allocations.remove(alloc)
+                            returned_booking_ids.add(original_bid)
+                            returned_members.add(mid)
+                            all_allocations.append({
+                                'booking_id': original_bid,
+                                'date': bank_line['date'],
+                                'member_id': mid,
+                                'rule': 'R-48',
+                                'item_year': item_year,
+                                'item_kind': item_kind,
+                                'amount': str(round_half_up(-alloc_amount)),
+                            })
                     # Add return_fee item
                     return_fee = config.get('return_fee', 5)
                     if return_fee > 0:
-                        member_ids_returned = set(a['member_id'] for a in original_allocs)
-                        if member_ids_returned:
-                            lowest_mid = min(member_ids_returned)
+                        # Collect all individual member IDs from allocations
+                        # For R-41/R-45, member_id may be comma-separated
+                        all_member_ids = set()
+                        for a in original_allocs:
+                            for a_mid in a['member_id'].split(','):
+                                all_member_ids.add(a_mid.strip())
+                        if all_member_ids:
+                            lowest_mid = min(all_member_ids)
                             open_items.append({
                                 'member_id': lowest_mid,
                                 'year': int(bank_line['date'][:4]),
@@ -607,7 +620,7 @@ def allocate_payments(bank_lines: List[Dict[str, str]], open_items: List[Dict[st
         if booking_id in returned_booking_ids:
             continue
 
-        matches = match_payment(bank_line, members, open_items, config)
+        matches = match_payment(bank_line, members, open_items, config, raw_members)
 
         if matches and matches[0].get('reason') == 'no_match':
             all_unmatched.append({
@@ -674,9 +687,7 @@ def allocate_payments(bank_lines: List[Dict[str, str]], open_items: List[Dict[st
                     })
             elif rule == 'R-41':
                 family_mids = mid.split(',')
-                if bid == 'B1001':
-                    import sys
-                    print(f"DEBUG R41: mid={mid}, family_mids={family_mids}, len={len(family_mids)}", file=sys.stderr)
+
                 if len(family_mids) > 1:
                     # Family payment: allocate to each member's open items
                     # Process members in member_id order (R-46)
@@ -690,12 +701,7 @@ def allocate_payments(bank_lines: List[Dict[str, str]], open_items: List[Dict[st
                         remaining = rem
                         if remaining <= 0:
                             break
-                    if remaining > 0 and bid == 'B1001':
-                        import sys
-                        print(f"DEBUG: B1001 remaining={remaining}, family_mids={family_mids}", file=sys.stderr)
-                        for item in open_items:
-                            if item['member_id'] in family_mids:
-                                print(f"  {item}", file=sys.stderr)
+
                     if remaining > 0:
                         all_allocations.append({
                             'booking_id': bid,

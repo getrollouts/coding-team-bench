@@ -201,7 +201,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
         payments_mod = load_module("clubadmin.payments")
         all_bank_lines = raw_bank_csv + raw_camt
         allocations, credits, unmatched, open_items = payments_mod.allocate_payments(
-            all_bank_lines, open_items, raw_credits_prev, config, members
+            all_bank_lines, open_items, raw_credits_prev, config, members, raw_members
         )
         alloc_rows = payments_mod.compute_allocations(allocations)
         write_csv(output_dir, "allocations.csv", alloc_rows,
