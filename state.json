@@ -1,0 +1,982 @@
+{
+ "tickets": {
+  "T01": {
+   "id": "T01",
+   "title": "Project skeleton and infrastructure",
+   "description": "Create the project skeleton: run.sh entry point, package layout (clubadmin/), shared data types (pydantic or dataclass models for all entities), input reading utilities (config.json, CSV files), the test runner tests/run_all.py, and contract tests. This ticket establishes the foundation so all subsequent tickets can depend on it.",
+   "rules": [
+    "R-01",
+    "R-02",
+    "R-03"
+   ],
+   "outputs": [],
+   "files": [
+    "run.sh",
+    "clubadmin/__init__.py",
+    "clubadmin/models.py",
+    "clubadmin/input.py",
+    "clubadmin/output.py",
+    "clubadmin/rounding.py",
+    "tests/run_all.py",
+    "tests/contract_tests.py"
+   ],
+   "depends_on": [],
+   "status": "merged",
+   "attempts": 1
+  },
+  "T02": {
+   "id": "T02",
+   "title": "Member changes and current member list",
+   "description": "Implement section 3 of CLIENT_SPEC.md: read members.csv and member_changes.csv, apply changes in order of date then change_id (R-10), produce members_current.csv (F-01) with all members as of today including former members, anonymize deleted members (R-91). Also produce rejected_changes.csv (F-03) for unknown members and unknown fields.",
+   "rules": [
+    "R-10",
+    "R-11",
+    "R-13",
+    "R-91"
+   ],
+   "outputs": [
+    "members_current.csv",
+    "rejected_changes.csv"
+   ],
+   "files": [
+    "clubadmin/members.py"
+   ],
+   "depends_on": [
+    "T01"
+   ],
+   "status": "merged",
+   "attempts": 3,
+   "progress": [
+    [
+     2,
+     -1,
+     -1
+    ],
+    [
+     5,
+     -1,
+     -1
+    ]
+   ],
+   "cont": "bc927705bebb693e4081feb897540fb0bba8b059",
+   "review_blocking": []
+  },
+  "T03": {
+   "id": "T03",
+   "title": "Duplicate detection",
+   "description": "Implement R-12: detect probable duplicates among members in members_current.csv. Two members are duplicates if (a) same non-empty email (case-insensitive), or (b) same birth date and Levenshtein distance between normalized names <= 2. Produce duplicates.csv (F-02) with member_id_a < member_id_b, reason email or name_birth (email wins if both apply).",
+   "rules": [
+    "R-11",
+    "R-12"
+   ],
+   "outputs": [
+    "duplicates.csv"
+   ],
+   "files": [
+    "clubadmin/members.py"
+   ],
+   "depends_on": [
+    "T02"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "progress": [
+    [
+     5,
+     -1,
+     -1
+    ]
+   ],
+   "cont": "ae6562b430a464d7019253ea1c5309b4fb707a47",
+   "review_blocking": []
+  },
+  "T04": {
+   "id": "T04",
+   "title": "Audit log",
+   "description": "Implement R-13 and F-04: for every applied change, create an audit line with date, change_id, member_id, field, old_value, new_value. For deleted members (R-91), create audit lines with date=request date, change_id=request_id, field=*, old_value empty, new_value=deleted. Append these to audit.csv (F-04) in the order changes were applied, followed by deletions.",
+   "rules": [
+    "R-13",
+    "R-91"
+   ],
+   "outputs": [
+    "audit.csv"
+   ],
+   "files": [
+    "clubadmin/members.py"
+   ],
+   "depends_on": [
+    "T02"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T05": {
+   "id": "T05",
+   "title": "Fee computation",
+   "description": "Implement section 4: compute fees for each member. Determine fee class per half-year using R-20 (honorary -> youth < 18 -> student -> pensioner/65+ -> adult). Calculate half-year fees using R-21 (half annual fee based on class on first day of half when member is active). Apply discounts from discounts.csv (R-22). Apply family cap (R-23): members with same family_id pay at most family_cap, reductions applied from youngest first. Produce fees.csv (F-10) with member_id, year, class_h1, class_h2, fee_h1, fee_h2, discount, family_reduction, fee.",
+   "rules": [
+    "R-01",
+    "R-20",
+    "R-21",
+    "R-22",
+    "R-23"
+   ],
+   "outputs": [
+    "fees.csv"
+   ],
+   "files": [
+    "clubadmin/fees.py"
+   ],
+   "depends_on": [
+    "T02"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T06": {
+   "id": "T06",
+   "title": "Open items from previous years and fees",
+   "description": "Implement section 5: create open items from open_items_prev.csv (dated 01-01 of their year), from fees.csv (fee items dated 01-01 or join date if later). Items ordered per R-30: older year first, within year fee/event/return_fee/reminder_fee, then by date, then event_id. Produce open_items.csv (F-24) with member_id, year, kind, date, amount_original, amount_open for items with amount_open > 0. Also produce owed.csv (F-23) with member_id and total open amount for members with amount > 0.",
+   "rules": [
+    "R-30"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/open_items.py"
+   ],
+   "depends_on": [
+    "T05"
+   ],
+   "status": "merged",
+   "attempts": 3,
+   "progress": [
+    [
+     5,
+     0,
+     -3
+    ],
+    [
+     5,
+     0,
+     -3
+    ]
+   ],
+   "cont": "c215e15da9c47640ba2439526d80bb40b9da7af5",
+   "review_blocking": []
+  },
+  "T07": {
+   "id": "T07",
+   "title": "Bank line processing - CSV and CAMT input",
+   "description": "Implement section 6.1 and 6.2: read all bank_*.csv files (deduplicate by booking_id, first in file name order), read all camt_*.xml files (CAMT.053, namespace urn:iso:std:iso:20022:tech:xsd:camt.053.001.08 or .04). For CAMT, extract booking_id from AcctSvcrRef or NtryRef, date from BookgDt/Dt, amount from Amt (negative if DBIT), sender, sender_iban, reference from TxDtls. If a booking_id appears in both CSV and CAMT, CAMT wins. Process bank lines in order of date then booking_id.",
+   "rules": [
+    "R-02"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/payments.py"
+   ],
+   "depends_on": [
+    "T01"
+   ],
+   "status": "merged",
+   "attempts": 12,
+   "review_blocking": [],
+   "progress": [
+    [
+     0,
+     0,
+     -2
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    [
+     5,
+     0,
+     -2
+    ],
+    [
+     7,
+     0,
+     -1
+    ],
+    [
+     8,
+     0,
+     -3
+    ],
+    [
+     5,
+     0,
+     -3
+    ],
+    [
+     8,
+     0,
+     -2
+    ],
+    [
+     8,
+     0,
+     -1
+    ]
+   ],
+   "cont": "ff0c65092aa6895e5dc8ad25767079c23ce98de4"
+  },
+  "T08": {
+   "id": "T08",
+   "title": "Payment matching (R-40 to R-45)",
+   "description": "Implement section 6.3 matching rules R-40 to R-45: for each bank line, try to match to members. R-40: reference contains exactly one member id (with space/dash variants). R-41: reference/sender contains familie/family/fam + last_name of a family member. R-42: sender_iban matches exactly one member IBAN. R-43: name matching with Levenshtein distance <= 2. R-45: several member ids in reference - allocate proportionally. R-44: unmatched. Produce allocations.csv (F-20) and unmatched.csv (F-21).",
+   "rules": [
+    "R-11",
+    "R-40",
+    "R-41",
+    "R-42",
+    "R-43",
+    "R-44",
+    "R-45"
+   ],
+   "outputs": [
+    "unmatched.csv"
+   ],
+   "files": [
+    "clubadmin/payments.py"
+   ],
+   "depends_on": [
+    "T06",
+    "T07"
+   ],
+   "status": "merged",
+   "attempts": 3,
+   "progress": [
+    [
+     5,
+     0,
+     -3
+    ],
+    [
+     14,
+     0,
+     -1
+    ]
+   ],
+   "cont": "76118818b555980b8909bcc04c2bc6449863c57c",
+   "review_blocking": []
+  },
+  "T09": {
+   "id": "T09",
+   "title": "Payment allocation, credits, and returns",
+   "description": "Implement R-46, R-47, R-48: R-46 - payments pay open items in R-30 order; family payments allocate member by member in member_id order; leftover becomes credit. R-47 - use credits_prev.csv before bank lines (date 01-01) and after all bank lines (date today). R-48 - returns reverse payments: undo allocations, remove credits, add return_fee item. Handle unknown returns. Update open_items.csv (F-24), produce credits.csv (F-22), update allocations.csv (F-20).",
+   "rules": [
+    "R-30",
+    "R-46",
+    "R-47",
+    "R-48"
+   ],
+   "outputs": [
+    "allocations.csv",
+    "credits.csv",
+    "open_items.csv",
+    "owed.csv"
+   ],
+   "files": [
+    "clubadmin/payments.py"
+   ],
+   "depends_on": [
+    "T08"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "review_blocking": [],
+   "progress": [
+    [
+     14,
+     0,
+     -2
+    ]
+   ],
+   "cont": "d81c1ee63c0f424298fd1395716b171890051963"
+  },
+  "T10": {
+   "id": "T10",
+   "title": "Reminders and reminder letters",
+   "description": "Implement section 8: determine overdue fee items (R-60), calculate reminder levels (R-61: >14 days=level 1, >44=level 2, >74=level 3, max one higher than previous). Skip blocked members (R-62), members with active mandates, and open amount < 5.00. Add reminder_fee items (R-63). Produce reminders.csv (F-40) and letter files letters/<member_id>.txt (F-41) for each reminder.",
+   "rules": [
+    "R-60",
+    "R-61",
+    "R-62",
+    "R-63"
+   ],
+   "outputs": [
+    "reminders.csv",
+    "letters"
+   ],
+   "files": [
+    "clubadmin/reminders.py"
+   ],
+   "depends_on": [
+    "T09"
+   ],
+   "status": "split",
+   "attempts": 3,
+   "review_blocking": [
+    {
+     "severity": "BLOCKING",
+     "rule": "R-61",
+     "file": "clubadmin/reminders.py",
+     "problem": "The code calculates the new level based on the previous level but does not enforce the 'at most one higher' rule correctly when the previous level is not the highest possible.",
+     "evidence": "R-61 states: 'The new level is at most one higher than the member's highest level in reminders_prev.csv'. The code uses `prev_level` from the last previous reminder. If a member has previous reminders with levels 1 and 2, `prev_level` might be 2. If the current overdue days suggest level 3, the code allows it. However, if the previous reminders were level 1 and 3 (skipping 2, which is invalid per R-61 logic in previous runs, but let's assume valid history), the logic must cap at `prev_level + 1`. The more critical issue is that the code uses the *last* previous reminder's level, not the *highest* level. If a member had a level 3 reminder in the past, and now is overdue again, the code should see `prev_level=3` and cap new level at 3 (or no reminder if not higher). If the code only looks at the last entry, it might miss a higher previous level if the list isn't sorted or if the logic is flawed. Specifically, `prev_level = max(int(p['level']) for p in prev_reminders)` is required, not just taking the last one. The test `test_previous_level_respects_max_one_step` passes because it only provides one previous reminder. If `prev` contained `[{'level': '3'}, {'level': '1'}]`, the code might take 1 and allow 2, whereas it should take 3 and block 2.",
+     "fix": "Calculate `prev_level` as the maximum level from all previous reminders for that member and year, not just the last one.",
+     "test": "\"\"\"\nTest script to prove the defect in T10 regarding R-61.\nDefect: The code uses the last previous reminder's level instead of the highest previous level.\nR-61 states: \"The new level is at most one higher than the member's highest level in reminders_prev.csv\".\n\nScenario:\n1. Member M0001 has previous reminders for year 2026 with levels 1 and 3.\n   (Note: In a real system, level 3 would likely be final, but we test the logic of \"highest level\").\n   Actually, if they had level 3, they wouldn't get a new reminder unless it's higher, which is impossible.\n   Let's use a more subtle case: Previous reminders with levels 1 and 2.\n   The highest previous level is 2.\n   The current overdue days suggest level 3.\n   The new level should be capped at 2 + 1 = 3.\n   \n   Wait, the defect description says: \"If the previous reminders were level 1 and 3... the code might take 1 and allow 2\".\n   This implies the code takes the *last* one. If the list is `[{'level': '1'}, {'level': '3'}]`, the last is 3.\n   If the list is `[{'level': '3'}, {'level': '1'}]`, the last is 1.\n   If the code takes the last one (1), it allows a new level of 2.\n   But the highest previous level is 3. So the new level should be capped at 3 (or no reminder if not higher).\n   Since 2 is not higher than 3, no reminder should be sent.\n   \n   So the test case is:\n   - Previous reminders: Level 3, then Level 1 (unsorted or in that order).\n   - Current overdue days: Suggest Level 3.\n   - Expected: No reminder, because the highest previous level is 3, and the new level (3) is not higher than 3.\n   - Bug: Code sees last level 1, calculates new level 2 (or 3 if it recalculates based on days?), and sends a reminder.\n   \n   Let's look at R-61 logic:\n   1. Calculate potential new level based on days: >14 -> 1, >44 -> 2, >74 -> 3.\n   2. Get highest previous level `prev_max`.\n   3. New level is `min(potential_new_level, prev_max + 1)`.\n   4. If new level <= prev_max, no reminder.\n   \n   If prev_max = 3, then new level <= 4. But max level is 3. So new level is 3.\n   If potential_new_level is 3, then new level = 3.\n   Is 3 > 3? No. So no reminder.\n   \n   If the code uses the last previous level = 1.\n   Then new level = min(3, 1 + 1) = 2.\n   Is 2 > 1? Yes. So a reminder of level 2 is sent.\n   \n   This proves the defect.\n\"\"\"\n\nimport os\nimport sys\nimport tempfile\nimport shutil\nimport subprocess\n\n# Ensure the repository root is on the path\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n\ndef create_test_input(tmpdir):\n    \"\"\"Create a minimal input directory structure.\"\"\"\n    \n    # config.json\n    config = {\n        \"year\": 2026,\n        \"today\": \"2026-06-15\",  # 137 days after due_date 2026-03-31 -> Level 3\n        \"fees\": {\"adult\": 120, \"youth\": 60, \"student\": 80, \"pensioner\": 80, \"honorary\": 0},\n        \"family_cap\": 260,\n        \"due_date\": \"2026-03-31\",\n        \"collection_date\": \"2027-01-15\",\n        \"creditor\": {\"name\": \"SC Example\", \"iban\": \"CH9300762011623852957\", \"creditor_id\": \"CH12ZZZ00000012345\"},\n        \"return_fee\": 5,\n        \"reminder_fees\": {\"1\": 0, \"2\": 10, \"3\": 20}\n    }\n    import json\n    with open(os.path.join(tmpdir, \"config.json\"), \"w\") as f:\n        json.dump(config, f)\n\n    # members.csv\n    with open(os.path.join(tmpdir, \"members.csv\"), \"w\") as f:\n        f.write(\"member_id,first_name,last_name,birth_date,street,zip,city,email,iban,family_id,status,joined,left\\n\")\n        f.write(\"M0001,John,Doe,1990-01-01,Main St,1234,City,john@example.com,,regular,2020-01-01,\\n\")\n\n    # fees.csv (empty, no fees to pay)\n    with open(os.path.join(tmpdir, \"fees.csv\"), \"w\") as f:\n        f.write(\"member_id,year,class_h1,class_h2,fee_h1,fee_h2,discount,family_reduction,fee\\n\")\n\n    # open_items.csv (empty, no open items from before)\n    with open(os.path.join(tmpdir, \"open_items.csv\"), \"w\") as f:\n        f.write(\"member_id,year,kind,date,amount_original,amount_open\\n\")\n\n    # bank_lines.csv (empty, no payments)\n    with open(os.path.join(tmpdir, \"bank_lines.csv\"), \"w\") as f:\n        f.write(\"booking_id,date,amount,sender,sender_iban,reference\\n\")\n\n    # reminders_prev.csv\n    # This is the key: Level 3 reminder sent earlier, then Level 1 reminder sent later (unusual but possible if re-opened?)\n    # Or simply, the list is not sorted by date/level in the input, and the code takes the last one.\n    # Let's put Level 3 first, then Level 1.\n    with open(os.path.join(tmpdir, \"reminders_prev.csv\"), \"w\") as f:\n        f.write(\"member_id,year,level,date\\n\")\n        f.write(\"M0001,2026,3,2026-01-10\\n\")\n        f.write(\"M0001,2026,1,2026-02-10\\n\")\n\n    # Other empty files\n    for fname in [\"member_changes.csv\", \"credits_prev.csv\", \"discounts.csv\", \"camt_001.xml\", \n                   \"expenses.csv\", \"opening_balances.csv\", \"reminder_blocks.csv\", \"mandates.csv\",\n                   \"collections_prev.csv\", \"events.csv\", \"registrations.csv\", \"privacy_requests.csv\"]:\n        with open(os.path.join(tmpdir, fname), \"w\") as f:\n            pass\n\ndef run_test():\n    tmpdir = tempfile.mkdtemp()\n    input_dir = os.path.join(tmpdir, \"input\")\n    output_dir = os.path.join(tmpdir, \"output\")\n    os.makedirs(input_dir)\n    os.makedirs(output_dir)\n\n    try:\n        create_test_input(input_dir)\n        \n        # Run the program\n        # The script is run.sh, which calls the Python code.\n        # We need to find run.sh or the main entry point.\n        # Assuming run.sh is in the repository root.\n        script_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), \"run.sh\")\n        \n        result = subprocess.run(\n            [\"bash\", script_path, input_dir, output_dir],\n            capture_output=True,\n            text=True,\n            timeout=120\n        )\n        \n        if result.returncode != 0:\n            print(f\"Run failed with code {result.returncode}\")\n            print(f\"Stderr: {result.stderr}\")\n            print(f\"Stdout: {result.stdout}\")\n            # If it fails, we can't check the output, but the defect is in the logic.\n            # Let's assume it runs.\n            pass\n\n        # Check reminders.csv\n        reminders_file = os.path.join(output_dir, \"reminders.csv\")\n        if not os.path.exists(reminders_file):\n            print(\"reminders.csv not found\")\n            return False\n\n        with open(reminders_file, \"r\") as f:\n            content = f.read()\n        \n        lines = content.strip().split(\"\\n\")\n        if len(lines) < 2:\n            # No reminders sent\n            print(\"No reminders sent. This is the CORRECT behavior.\")\n            return True\n        \n        # Check the content of the reminder\n        # Header: member_id,year,level,open_amount,fee\n        # Data: M0001,2026,?,...\n        header = lines[0]\n        data_line = lines[1]\n        parts = data_line.split(\",\")\n        \n        if len(parts) < 3:\n            print(f\"Unexpected format in reminders.csv: {data_line}\")\n            return False\n            \n        member_id = parts[0]\n        year = parts[1]\n        level = parts[2]\n        \n        print(f\"Reminder sent for {member_id}, year {year}, level {level}\")\n        \n        # Expected: No reminder because highest previous level is 3, and current potential level is 3.\n        # 3 is not higher than 3.\n        # Bug: Code sees last previous level 1, calculates new level 2 (or 3 if it uses days?), and sends it.\n        # If it sends level 2, it's wrong.\n        # If it sends level 3, it's also wrong because 3 is not higher than 3.\n        \n        if level == \"3\":\n            # If it sends level 3, it's still wrong because it should not send a reminder at all.\n            print(\"Defect: Reminder sent with level 3, but should not have been sent.\")\n            return False\n        elif level == \"2\":\n            print(\"Defect: Reminder sent with level 2, but should not have been sent.\")\n            return False\n        elif level == \"1\":\n            print(\"Defect: Reminder sent with level 1, but should not have been sent.\")\n            return False\n        else:\n            print(f\"Unexpected level: {level}\")\n            return False\n\n    finally:\n        shutil.rmtree(tmpdir)\n\nif __name__ == \"__main__\":\n    # The test should fail if the defect exists.\n    # If the code is correct, no reminder is sent, so the file has only a header.\n    # If the code is buggy, a reminder is sent.\n    \n    tmpdir = tempfile.mkdtemp()\n    input_dir = os.path.join(tmpdir, \"input\")\n    output_dir = os.path.join(tmpdir, \"output\")\n    os.makedirs(input_dir)\n    os.makedirs(output_dir)\n\n    try:\n        create_test_input(input_dir)\n        \n        script_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), \"run.sh\")\n        \n        result = subprocess.run(\n            [\"bash\", script_path, input_dir, output_dir],\n            capture_output=True,\n            text=True,\n            timeout=120\n        )\n        \n        reminders_file = os.path.join(output_dir, \"reminders.csv\")\n        \n        if not os.path.exists(reminders_file):\n            raise AssertionError(\"reminders.csv not found\")\n            \n        with open(reminders_file, \"r\") as f:\n            content = f.read()\n        \n        lines = content.strip().split(\"\\n\")\n        \n        # Correct behavior: No reminders sent (only header)\n        # Buggy behavior: A reminder is sent\n        \n        if len(lines) > 1:\n            # A reminder was sent\n            data_line = lines[1]\n            parts = data_line.split(\",\")\n            if len(parts) >= 3:\n                level = parts[2]\n                raise AssertionError(f\"Defect: Reminder sent with level {level}. Expected no reminder because highest previous level is 3 and current potential level is 3.\")\n            else:\n                raise AssertionError(f\"Defect: Reminder sent with unexpected format: {data_line}\")\n        else:\n            # No reminder sent, which is correct\n            print(\"Test passed: No reminder sent as expected.\")\n            \n    finally:\n        shutil.rmtree(tmpdir)",
+     "test_output": "Traceback (most recent call last):\n  File \"/tmp/rv/t1.py\", line 218, in <module>\n    raise AssertionError(\"reminders.csv not found\")\nAssertionError: reminders.csv not found"
+    }
+   ],
+   "progress": [
+    [
+     15,
+     0,
+     -1
+    ],
+    [
+     15,
+     -2,
+     -1
+    ],
+    [
+     15,
+     -2,
+     -1
+    ]
+   ],
+   "cont": "b924fd8a28e410f7383f1bf95f56eaeb63d060ef",
+   "split_tried_at": 3,
+   "split_into": [
+    "T10a",
+    "T10b",
+    "T10c"
+   ]
+  },
+  "T11": {
+   "id": "T11",
+   "title": "Direct debit - mandates and collections",
+   "description": "Implement section 9: identify active mandates (R-80: status=active, signed<=today, member not left before collection_date, latest signed date, highest mandate_id tiebreak). Collect for members with active mandate and amount > 0 in owed.csv (R-81), unless returned in this run. Determine sequence type FRST/RCUR (R-82). Produce pain008.xml (F-50) with proper structure, and collections.csv (F-51). No file if nothing to collect.",
+   "rules": [
+    "R-80",
+    "R-81",
+    "R-82"
+   ],
+   "outputs": [
+    "pain008.xml",
+    "collections.csv"
+   ],
+   "files": [
+    "clubadmin/direct_debit.py"
+   ],
+   "depends_on": [
+    "T10a",
+    "T10b",
+    "T10c"
+   ],
+   "status": "split",
+   "attempts": 3,
+   "review_blocking": [
+    {
+     "severity": "BLOCKING",
+     "rule": "R-81",
+     "file": "clubadmin/direct_debit.py",
+     "problem": "The code does not implement the exclusion for mandates returned in the current run. R-81 states: 'Collect for members with active mandate and amount > 0 in owed.csv ..., unless returned in this run.' The code only checks `collections_prev` for sequence type and does not check if the mandate was returned in the current batch. If a mandate was returned, the code will still attempt to collect it, violating R-81.",
+     "evidence": "Input: A mandate MD001 was collected in a previous run (present in `collections_prev`). In the current run, a bank return reverses this collection. The `owed.csv` still contains the amount for MD001. The code sees MD001 is in `collections_prev`, so it sets sequence to RCUR. It does not check if MD001 was returned. It collects the amount. This violates R-81 because the mandate was returned in this run.",
+     "fix": "Pass a list of returned mandate IDs from the current run's bank processing to `process_direct_debit` and exclude those mandates from collection.",
+     "test": "\"\"\"\nTest script to prove defect in T11 (direct_debit.py) regarding R-81.\n\nR-81 states: \"Every member with an active mandate and an amount in F-23 > 0 is collected \nfor exactly that amount, unless the member was among the members of a payment returned in this run (R-48).\"\n\nThe current implementation in direct_debit.py does not check if a member was returned in the current run.\nIt only looks at collections_prev for sequence type determination.\n\nThis test constructs a scenario where:\n1. A member has an active mandate.\n2. The member has an outstanding debt (owed).\n3. A bank return occurs in the current run that reverses a previous collection for this member.\n4. According to R-81, the member should NOT be collected via direct debit because they were returned in this run.\n5. The current code WILL attempt to collect, violating R-81.\n\"\"\"\n\nimport os\nimport sys\nimport tempfile\nimport shutil\nimport subprocess\nimport json\nimport csv\n\ndef create_test_input_dir(base_dir):\n    \"\"\"Create a minimal input directory structure to test the defect.\"\"\"\n    \n    # config.json\n    config = {\n        \"year\": 2026,\n        \"today\": \"2026-12-15\",\n        \"fees\": {\"adult\": 120, \"youth\": 60, \"student\": 80, \"pensioner\": 80, \"honorary\": 0, \"passive\": 0},\n        \"family_cap\": 260,\n        \"due_date\": \"2026-03-31\",\n        \"collection_date\": \"2027-01-15\",\n        \"creditor\": {\"name\": \"SC Example\", \"iban\": \"CH9300762011623852957\", \"creditor_id\": \"CH12ZZZ00000012345\"},\n        \"return_fee\": 5,\n        \"reminder_fees\": {\"1\": 0, \"2\": 10, \"3\": 20}\n    }\n    with open(os.path.join(base_dir, \"config.json\"), \"w\") as f:\n        json.dump(config, f)\n\n    # members.csv\n    # M0001 is a regular member, not left, has an active mandate\n    members_data = [\n        [\"member_id\", \"first_name\", \"last_name\", \"birth_date\", \"street\", \"zip\", \"city\", \"email\", \"iban\", \"family_id\", \"status\", \"joined\", \"left\"],\n        [\"M0001\", \"John\", \"Doe\", \"1980-01-01\", \"Main St 1\", \"8000\", \"Zurich\", \"john@example.com\", \"CH12345678901234567890\", \"\", \"regular\", \"2020-01-01\", \"\"]\n    ]\n    with open(os.path.join(base_dir, \"members.csv\"), \"w\", newline='') as f:\n        writer = csv.writer(f)\n        writer.writerows(members_data)\n\n    # mandates.csv\n    # M0001 has an active mandate\n    mandates_data = [\n        [\"mandate_id\", \"member_id\", \"iban\", \"signed\", \"status\"],\n        [\"MD001\", \"M0001\", \"CH12345678901234567890\", \"2020-01-01\", \"active\"]\n    ]\n    with open(os.path.join(base_dir, \"mandates.csv\"), \"w\", newline='') as f:\n        writer = csv.writer(f)\n        writer.writerows(mandates_data)\n\n    # collections_prev.csv\n    # MD001 was collected in a previous run, so sequence should be RCUR\n    collections_prev_data = [\n        [\"mandate_id\", \"date\"],\n        [\"MD001\", \"2025-01-15\"]\n    ]\n    with open(os.path.join(base_dir, \"collections_prev.csv\"), \"w\", newline='') as f:\n        writer = csv.writer(f)\n        writer.writerows(collections_prev_data)\n\n    # open_items_prev.csv\n    # M0001 has an open item from previous year (fee)\n    open_items_prev_data = [\n        [\"member_id\", \"year\", \"kind\", \"amount\"],\n        [\"M0001\", \"2025\", \"fee\", \"120.00\"]\n    ]\n    with open(os.path.join(base_dir, \"open_items_prev.csv\"), \"w\", newline='') as f:\n        writer = csv.writer(f)\n        writer.writerows(open_items_prev_data)\n\n    # credits_prev.csv\n    # No previous credits\n    with open(os.path.join(base_dir, \"credits_prev.csv\"), \"w\", newline='') as f:\n        f.write(\"member_id,amount\\n\")\n\n    # bank_001.csv\n    # A bank return that reverses a previous collection.\n    # The reference contains \"RETURN\" and a booking_id.\n    # We need to create a scenario where a previous collection is reversed.\n    # Let's assume there was a previous collection booking \"BK001\" that was collected via DD.\n    # Now we have a return for BK001.\n    # Note: In a real scenario, the return would refer to a booking_id that was previously processed.\n    # For this test, we'll simulate a return of a hypothetical previous collection booking.\n    # The key is that R-48 says if a return refers to a known payment, it reverses allocations.\n    # If the payment was a DD collection, it would have created an allocation.\n    # Reversing it should make the member \"returned in this run\".\n    \n    # Let's create a bank line that is a return.\n    # We need a booking_id that was \"previously\" collected. Let's say BK001 was the DD collection.\n    # But wait, the test is about the current run's logic.\n    # The defect is that the code doesn't check if the member was returned in THIS run.\n    # So we need to trigger a return in this run.\n    \n    # To trigger a return, we need a previous payment that was allocated to the member.\n    # Let's create a bank line that is a positive payment first, then a return.\n    # But the order matters. R-48 says \"whose reference contains RETURN followed by a booking_id of an earlier processed payment\".\n    # So we need BK001 to be processed before BK002 (the return).\n    \n    # Let's create:\n    # BK001: A payment from M0001 (matched by R-40 or R-42) for 120.00. This pays the open item.\n    # BK002: A return for BK001. This reverses BK001, making the open item open again, and marks M0001 as returned.\n    \n    # However, the defect is in the direct debit logic. The direct debit logic runs AFTER payments.\n    # So if BK001 pays the item, then BK002 returns it, the item is open again.\n    # And M0001 is \"returned in this run\".\n    # So DD should NOT collect.\n    \n    # Let's create bank lines:\n    # BK001: 120.00 from M0001 (matched by IBAN R-42)\n    # BK002: -120.00, reference \"RETURN BK001\"\n    \n    bank_data = [\n        [\"booking_id\", \"date\", \"amount\", \"sender\", \"sender_iban\", \"reference\"],\n        [\"BK001\", \"2026-12-10\", \"120.00\", \"John Doe\", \"CH12345678901234567890\", \"M0001\"],\n        [\"BK002\", \"2026-12-11\", \"-120.00\", \"John Doe\", \"CH12345678901234567890\", \"RETURN BK001\"]\n    ]\n    with open(os.path.join(base_dir, \"bank_001.csv\"), \"w\", newline='') as f:\n        writer = csv.writer(f)\n        writer.writerows(bank_data)\n\n    # No other input files needed for this test\n\ndef run_test():\n    \"\"\"Run the test.\"\"\"\n    with tempfile.TemporaryDirectory() as tmpdir:\n        input_dir = os.path.join(tmpdir, \"input\")\n        output_dir = os.path.join(tmpdir, \"output\")\n        os.makedirs(input_dir)\n        os.makedirs(output_dir)\n\n        create_test_input_dir(input_dir)\n\n        # Run the program\n        result = subprocess.run(\n            [\"bash\", \"run.sh\", input_dir, output_dir],\n            capture_output=True,\n            text=True,\n            timeout=120\n        )\n\n        if result.returncode != 0:\n            print(f\"Program failed with return code {result.returncode}\")\n            print(f\"Stdout: {result.stdout}\")\n            print(f\"Stderr: {result.stderr}\")\n            raise AssertionError(\"Program execution failed\")\n\n        # Check collections.csv\n        collections_file = os.path.join(output_dir, \"collections.csv\")\n        if not os.path.exists(collections_file):\n            # If no collections.csv is created, it means no collections were made.\n            # This is the CORRECT behavior if the defect is fixed.\n            print(\"PASS: No collections.csv created (no collections made)\")\n            return\n\n        with open(collections_file, \"r\") as f:\n            reader = csv.DictReader(f)\n            collections = list(reader)\n\n        # Check if M0001 is in collections\n        m0001_collected = False\n        for col in collections:\n            if col.get(\"member_id\") == \"M0001\":\n                m0001_collected = True\n                break\n\n        if m0001_collected:\n            # This is the defect: M0001 was collected even though they were returned in this run.\n            print(f\"FAIL: M0001 was collected via DD despite being returned in this run.\")\n            print(f\"Collections: {collections}\")\n            raise AssertionError(\"Defect confirmed: M0001 was collected despite being returned in this run.\")\n        else:\n            print(\"PASS: M0001 was not collected via DD because they were returned in this run.\")\n\nif __name__ == \"__main__\":\n    run_test()",
+     "test_output": "FAIL: M0001 was collected via DD despite being returned in this run.\nCollections: [{'mandate_id': 'MD001', 'member_id': 'M0001', 'sequence': 'RCUR', 'amount': '245.00'}]\nTraceback (most recent call last):\n  File \"/tmp/rv/t1.py\", line 188, in <module>\n    run_test()\n    ~~~~~~~~^^\n  File \"/tmp/rv/t1.py\", line 183, in run_test\n    raise AssertionError(\"Defect confirmed: M0001 was collected despite being returned in this run.\")\nAssertionError: Defect confirmed: M0001 was collected despite being returned in this run."
+    }
+   ],
+   "progress": [
+    [
+     17,
+     0,
+     -1
+    ],
+    [
+     17,
+     -1,
+     -1
+    ],
+    [
+     17,
+     -1,
+     -1
+    ]
+   ],
+   "cont": "1d7e6acf6c9f45e05d725743d564577f6456f4da",
+   "split_tried_at": 3,
+   "split_into": [
+    "T11a",
+    "T11b",
+    "T11c"
+   ]
+  },
+  "T12": {
+   "id": "T12",
+   "title": "Bookkeeping - journal, trial balance, closing",
+   "description": "Implement section 7: create journal entries per R-51 for all business events (opening balance, year fees, reminder/return fees, event fees, payments, credits, unmatched receipts, returns, expenses, guest event fees). Produce journal.csv (F-30) with entry_id, date, debit, credit, amount, text. Produce trial_balance.csv (F-31) with account, debit, credit, balance. Produce closing.json (F-32) with year, income, expenses, result, balances for accounts 1000, 1020, 1100, 2000, 2100.",
+   "rules": [
+    "R-50",
+    "R-51"
+   ],
+   "outputs": [
+    "journal.csv",
+    "trial_balance.csv",
+    "closing.json"
+   ],
+   "files": [
+    "clubadmin/bookkeeping.py"
+   ],
+   "depends_on": [
+    "T09",
+    "T10a",
+    "T10b",
+    "T10c",
+    "T11a",
+    "T11c",
+    "T11ba",
+    "T11bb",
+    "T11bc"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T13": {
+   "id": "T13",
+   "title": "Events - registrations, participants, summary",
+   "description": "Implement section 10: process events.csv and registrations.csv. R-70: process registrations and cancellations in time order (registrations before cancellations at same time, then by reg_id). Allocate places or waiting list. Handle cancellations (on/before deadline = cancelled, after = cancelled_late). R-71: determine prices (members fee_member, guests fee_guest, children under 12 pay 0, honorary pay fee_member). R-72: charge events with date <= today. Produce event_participants.csv (F-60), events_summary.csv (F-61), and event fee items in open_items.",
+   "rules": [
+    "R-70",
+    "R-71",
+    "R-72"
+   ],
+   "outputs": [
+    "event_participants.csv",
+    "events_summary.csv"
+   ],
+   "files": [
+    "clubadmin/events.py"
+   ],
+   "depends_on": [
+    "T02"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T14": {
+   "id": "T14",
+   "title": "Reports",
+   "description": "Implement section 11: produce report.json (F-70) as of today with members_total, members_by_class, joined_in_year, left_in_year, fees_billed, fees_collected, open_total, open_previous_years, event_income, unassigned_receipts. Use data from members_current.csv, fees.csv, allocations.csv, open_items.csv, journal.csv.",
+   "rules": [],
+   "outputs": [
+    "report.json"
+   ],
+   "files": [
+    "clubadmin/reports.py"
+   ],
+   "depends_on": [
+    "T12",
+    "T13",
+    "T10a",
+    "T10b",
+    "T10c"
+   ],
+   "status": "working",
+   "attempts": 1
+  },
+  "T15": {
+   "id": "T15",
+   "title": "Privacy requests",
+   "description": "Implement section 12: process privacy_requests.csv after all other processing. R-90: access requests create privacy/<member_id>.json with member data, changes, fees, allocations, open_items, reminders, events. R-91: delete requests - only if member has left and no open items and no credit. Anonymize member data in all output files. Produce privacy_log.csv (F-80) with request_id, date, member_id, type, result.",
+   "rules": [
+    "R-90",
+    "R-91"
+   ],
+   "outputs": [
+    "privacy_log.csv",
+    "privacy"
+   ],
+   "files": [
+    "clubadmin/privacy.py"
+   ],
+   "depends_on": [
+    "T14",
+    "T13",
+    "T12",
+    "T09",
+    "T08",
+    "T06",
+    "T05",
+    "T04",
+    "T03",
+    "T02",
+    "T10a",
+    "T10b",
+    "T10c"
+   ],
+   "status": "open",
+   "attempts": 0
+  },
+  "T16": {
+   "id": "T16",
+   "title": "HTTP interface",
+   "description": "Implement section 13: HTTP server on 127.0.0.1:<port> with JSON responses. GET /members/<member_id> returns member row from F-01 with owed amount from F-23. GET /open_items returns rows from F-24. GET /report returns F-70 object. GET /health returns {status: ok}. Run the same processing as batch mode then serve.",
+   "rules": [],
+   "outputs": [
+    "http"
+   ],
+   "files": [
+    "clubadmin/http_server.py"
+   ],
+   "depends_on": [
+    "T01"
+   ],
+   "status": "merged",
+   "attempts": 4,
+   "review_blocking": [],
+   "progress": [
+    [
+     0,
+     0,
+     -4
+    ],
+    [
+     0,
+     0,
+     -2
+    ],
+    [
+     0,
+     0,
+     -1
+    ]
+   ],
+   "cont": "8e2b098fd6eebad1ed87f4fe842b22ecf26dc432"
+  },
+  "C11": {
+   "id": "C11",
+   "title": "Implement passive member status in fee class determination",
+   "description": "Implement R-24 from Change Request 1: passive members. A member whose status on a given day is passive has the fee class passive, regardless of age. R-20 is extended: after the check for honorary, a member whose status on that day is passive has the class passive. The config.json contains passive in fees (the annual fee of the class). This affects:\n- clubadmin/members.py: get_fee_class() function must check for passive status after honorary check and return passive class.\n- clubadmin/fees.py: get_fee_class_for_date() function must also check for passive status after honorary check and return passive class.\n- Status changes to and from passive follow R-10 and R-21 like every other status change.\n- F-10 fees.csv may contain the class passive in class_h1/class_h2 columns.",
+   "rules": [
+    "R-01",
+    "R-20",
+    "R-21",
+    "R-24"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/members.py",
+    "clubadmin/fees.py"
+   ],
+   "depends_on": [
+    "T02",
+    "T05"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "C12": {
+   "id": "C12",
+   "title": "Include passive class in report members_by_class",
+   "description": "Implement F-70 update from Change Request 1: the report.json must include the key passive in members_by_class. The members_by_class object should contain all fee classes including passive. Members are counted in the passive class if their status on today is passive.",
+   "rules": [
+    "R-20",
+    "R-24"
+   ],
+   "outputs": [
+    "report.json"
+   ],
+   "files": [
+    "clubadmin/reports.py"
+   ],
+   "depends_on": [
+    "C11",
+    "T14"
+   ],
+   "status": "open",
+   "attempts": 0
+  },
+  "T10a": {
+   "id": "T10a",
+   "title": "Determine overdue fee items (R-60) and skip conditions (R-62)",
+   "description": "Implement R-60: identify overdue year-fee items. A fee item is overdue if today - due_date > 0 days (for members who joined after due_date: today - (join_date + 30 days)). Implement R-62: skip members who are in reminder_blocks.csv, have an active mandate (R-80), or whose total open amount (before reminder fees) is below 5.00. Produce intermediate data identifying which members qualify for reminders and their open amounts. This ticket does not calculate reminder levels or produce output files.",
+   "rules": [
+    "R-60",
+    "R-62"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/reminders.py"
+   ],
+   "depends_on": [
+    "T09"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "split_depth": 1,
+   "parent": "T10",
+   "review_blocking": []
+  },
+  "T10b": {
+   "id": "T10b",
+   "title": "Calculate reminder levels (R-61) and produce reminders.csv (F-40)",
+   "description": "Implement R-61: for each member qualifying for a reminder, calculate the overdue level based on days since the reference date. Overdue >14 days = level 1, >44 days = level 2, >74 days = level 3. The new level is at most one higher than the member highest previous level in reminders_prev.csv for the billed year (no previous reminder = level 0). If the resulting level is not higher than the previous one, no reminder is sent. Produce reminders.csv (F-40) with columns: member_id, year, level, open_amount, fee. The fee column uses reminder_fees[L] from config. This ticket does not generate letter files.",
+   "rules": [
+    "R-61"
+   ],
+   "outputs": [
+    "reminders.csv"
+   ],
+   "files": [
+    "clubadmin/reminders.py"
+   ],
+   "depends_on": [
+    "T10a"
+   ],
+   "status": "merged",
+   "attempts": 3,
+   "split_depth": 1,
+   "parent": "T10",
+   "progress": [
+    [
+     15,
+     -4,
+     -1
+    ],
+    [
+     15,
+     -4,
+     -1
+    ]
+   ],
+   "cont": "e4fe52a44c24886f3bf93cb55f0e5fe6a06a4d46",
+   "review_blocking": []
+  },
+  "T10c": {
+   "id": "T10c",
+   "title": "Add reminder_fee items (R-63) and generate letter files (F-41)",
+   "description": "Implement R-63: for each reminder of level L with fee > 0, add a reminder_fee open item dated today with amount reminder_fees[L]. Produce letter files letters/<member_id>.txt (F-41) for each reminder. Each letter must follow the exact template from section 8 of CLIENT_SPEC.md with placeholders filled in: member name/address, reminder level, list of all open items in R-30 order (including the new reminder_fee if applicable), total amount, and the appropriate payment instruction based on level (level 1: 30 days, level 2: 14 days, level 3: 10 days). Fix the letter file naming to use the .txt extension. This ticket also returns the reminder_fee items for integration with the open_items pipeline.",
+   "rules": [
+    "R-63"
+   ],
+   "outputs": [
+    "letters"
+   ],
+   "files": [
+    "clubadmin/reminders.py"
+   ],
+   "depends_on": [
+    "T10b"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "split_depth": 1,
+   "parent": "T10",
+   "review_blocking": []
+  },
+  "T11a": {
+   "id": "T11a",
+   "title": "Direct debit - identify active mandates (R-80)",
+   "description": "Implement R-80: identify active mandates for direct debit. A mandate is active if status is 'active', signed date is <= today, and the member has not left before collection_date. If a member has several mandates, select the one with the latest signed date (then highest mandate_id as tiebreak). The function process_direct_debit() in clubadmin/direct_debit.py must be implemented to find active mandates. The implementation must handle the case where a member was returned in this run (R-48) - such members must NOT be collected. The owed amounts come from owed.csv (F-23) produced by T06/T09. This ticket implements the mandate identification logic only.",
+   "rules": [
+    "R-80"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/direct_debit.py"
+   ],
+   "depends_on": [
+    "T10a",
+    "T10b",
+    "T10c"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "split_depth": 1,
+   "parent": "T11",
+   "review_blocking": [],
+   "progress": [
+    [
+     17,
+     0,
+     -1
+    ]
+   ],
+   "cont": "5970571cfae51aae35132463489faeb1ba22c489"
+  },
+  "T11b": {
+   "id": "T11b",
+   "title": "Direct debit - collections and sequence type (R-81, R-82)",
+   "description": "Implement R-81 and R-82: collect for members with active mandate and amount > 0 in owed.csv, unless returned in this run. Determine sequence type FRST/RCUR - FRST if the mandate has no line in collections_prev.csv, else RCUR. Produce collections.csv (F-51) with columns mandate_id, member_id, sequence, amount. Also update open_items to reflect the collection amounts. No collections.csv if nothing to collect. The function process_direct_debit() must be fully implemented.",
+   "rules": [
+    "R-81",
+    "R-82"
+   ],
+   "outputs": [
+    "collections.csv"
+   ],
+   "files": [
+    "clubadmin/direct_debit.py"
+   ],
+   "depends_on": [
+    "T11a"
+   ],
+   "status": "split",
+   "attempts": 3,
+   "split_depth": 1,
+   "parent": "T11",
+   "progress": [
+    [
+     12,
+     0,
+     -5
+    ],
+    [
+     12,
+     0,
+     -5
+    ],
+    [
+     12,
+     0,
+     -5
+    ]
+   ],
+   "cont": "115d8f3f3fe02e35d166dfcce52c403c39f163be",
+   "split_tried_at": 3,
+   "split_into": [
+    "T11ba",
+    "T11bb",
+    "T11bc"
+   ]
+  },
+  "T11c": {
+   "id": "T11c",
+   "title": "Direct debit - pain008.xml generation (F-50)",
+   "description": "Implement F-50: produce pain008.xml with proper pain.008.001.08 structure. Required: GrpHdr with MsgId=DD-<year>-<collection_date>, CreDtTm=<today>T00:00:00, NbOfTxs, CtrlSum. One PmtInf per sequence type (FRST first) with SeqTp, ReqdColltnDt=collection_date, creditor name, IBAN, creditor id. One DrctDbtTxInf per member with EndToEndId=<member_id>-<year>, InstdAmt Ccy=CHF, MndtId, DtOfSgntr, debtor name <first_name> <last_name>, debtor IBAN from mandate. Transactions sorted by member_id. No file if there is nothing to collect. The generate_pain008() function in clubadmin/direct_debit.py must be fully implemented.",
+   "rules": [
+    "R-80",
+    "R-81",
+    "R-82"
+   ],
+   "outputs": [
+    "pain008.xml"
+   ],
+   "files": [
+    "clubadmin/direct_debit.py"
+   ],
+   "depends_on": [
+    "T11ba",
+    "T11bb",
+    "T11bc"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "split_depth": 1,
+   "parent": "T11",
+   "review_blocking": []
+  },
+  "C21": {
+   "id": "C21",
+   "title": "Implement donation detection (R-39) in payment matching",
+   "description": "Implement R-39 from Change Request 2: Before R-40 is applied, check if a received payment's normalised reference or normalised sender (R-11) contains the word 'spende' or 'donation'. If so, the payment is a donation - it pays no items and creates no credit. The payment is not matched to any member and does not appear in unmatched.csv. Instead, it is recorded in F-25 donations.csv (booking_id, date, amount, sender) in processing order. This check happens before R-40 member number matching.",
+   "rules": [
+    "R-11",
+    "R-39"
+   ],
+   "outputs": [
+    "donations.csv"
+   ],
+   "files": [
+    "clubadmin/payments.py"
+   ],
+   "depends_on": [
+    "T07",
+    "T08"
+   ],
+   "status": "working",
+   "attempts": 19,
+   "progress": [
+    [
+     18,
+     -18,
+     -1
+    ],
+    [
+     19,
+     -18,
+     -1
+    ],
+    [
+     20,
+     -18,
+     -1
+    ]
+   ],
+   "cont": null
+  },
+  "C22": {
+   "id": "C22",
+   "title": "Implement donation journal entries (R-51 entry position 8)",
+   "description": "Implement R-51 journal entry for donations: for each donation, create a journal entry with debit 1020, credit 3300 (new account '3300 Donations'), payment date, and text 'Donation <booking_id>'. This entry is at the same position as entry #8 (unmatched receipts) in the journal. The donations key in F-70 report.json is calculated as credit - debit of account 3300. Account 3300 is in the 3000-3999 range, so it is included in income calculation for F-32 closing.json.",
+   "rules": [
+    "R-50",
+    "R-51"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/bookkeeping.py"
+   ],
+   "depends_on": [
+    "C21"
+   ],
+   "status": "open",
+   "attempts": 0
+  },
+  "C23": {
+   "id": "C23",
+   "title": "Implement donation return handling (R-48 for donations)",
+   "description": "Implement R-48 return handling for donations: when a negative bank line references a donation booking_id (RETURN followed by donation's booking_id), reverse the donation journal entry (entry #9: swap debit and credit of the original entry, i.e., debit 3300, credit 1020). No return fee is added. The donation is removed from F-25 donations.csv. The return entry is written as entry #9 with text 'Return <booking_id of the return line>'.",
+   "rules": [
+    "R-48"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/payments.py",
+    "clubadmin/bookkeeping.py"
+   ],
+   "depends_on": [
+    "C21",
+    "C22"
+   ],
+   "status": "open",
+   "attempts": 0
+  },
+  "C24": {
+   "id": "C24",
+   "title": "Add donations field to report.json (F-70)",
+   "description": "Implement F-70 update from Change Request 2: the report.json must include the key 'donations' which equals credit - debit of account 3300. The value should be a number (float). This field appears alongside the existing fields in the report.",
+   "rules": [
+    "R-50"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/reports.py"
+   ],
+   "depends_on": [
+    "C22",
+    "T14"
+   ],
+   "status": "open",
+   "attempts": 0
+  },
+  "T11ba": {
+   "id": "T11ba",
+   "title": "Direct debit - identify members to collect (R-81)",
+   "description": "Implement R-81: identify members who should be collected for. A member qualifies if they have an active mandate (status=active, signed<=today, member not left before collection_date) and have an amount > 0 in owed.csv, unless the member was returned in this run (R-48). The function process_direct_debit() must filter members from owed.csv based on these criteria. The ticket must fix the identification of members to collect by ensuring: (1) only members with active mandates are considered, (2) only members with owed amount > 0 are collected, (3) members who were returned in this run (from allocations with rule R-48) are excluded. No output file is produced by this ticket alone.",
+   "rules": [
+    "R-81"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/direct_debit.py"
+   ],
+   "depends_on": [
+    "T11a"
+   ],
+   "status": "merged",
+   "attempts": 5,
+   "split_depth": 2,
+   "parent": "T11b",
+   "progress": [
+    [
+     12,
+     0,
+     -5
+    ],
+    [
+     12,
+     0,
+     -5
+    ],
+    [
+     23,
+     -18,
+     -1
+    ],
+    [
+     23,
+     0,
+     -1
+    ]
+   ],
+   "cont": "1525ffedfbd430f42dcc3b0293679bdecee18720",
+   "review_blocking": []
+  },
+  "T11bb": {
+   "id": "T11bb",
+   "title": "Direct debit - sequence type determination (R-82)",
+   "description": "Implement R-82: determine the sequence type for each collection. For each member to be collected, the sequence type is FRST if the mandate has no line in collections_prev.csv, else RCUR. The collections_prev.csv file contains mandate_id entries for mandates that were previously collected. The ticket must correctly check whether each mandate_id appears in collections_prev.csv and assign FRST or RCUR accordingly. This builds on T11ba which identifies members to collect. No output file is produced by this ticket alone.",
+   "rules": [
+    "R-82"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/direct_debit.py"
+   ],
+   "depends_on": [
+    "T11ba"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "split_depth": 2,
+   "parent": "T11b",
+   "review_blocking": []
+  },
+  "T11bc": {
+   "id": "T11bc",
+   "title": "Direct debit - produce collections.csv (F-51)",
+   "description": "Implement F-51: produce collections.csv with columns mandate_id, member_id, sequence, amount. The collections.csv must contain one row per member to collect (from T11ba and T11bb), with the correct mandate_id, member_id, sequence type (FRST/RCUR from T11bb), and amount from owed.csv. Amounts must be formatted with exactly two decimals. The file must be sorted by member_id. No collections.csv if nothing to collect (write empty file). This ticket completes the implementation of process_direct_debit() and produces the final collections.csv output. The ticket must also ensure that the collections list is properly returned from process_direct_debit() and written by main.py.",
+   "rules": [
+    "R-81",
+    "R-82"
+   ],
+   "outputs": [
+    "collections.csv"
+   ],
+   "files": [
+    "clubadmin/direct_debit.py"
+   ],
+   "depends_on": [
+    "T11bb"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "split_depth": 2,
+   "parent": "T11b",
+   "review_blocking": []
+  }
+ },
+ "merged": 20,
+ "known_failing": [],
+ "events": [],
+ "main_fails": [],
+ "splits": 3
+}
