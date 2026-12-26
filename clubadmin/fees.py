@@ -18,9 +18,14 @@ def get_fee_class_for_date(status, birth_date, date, all_members, member_changes
     """Determine the fee class for a member on a specific date.
 
     R-20: honorary -> youth < 18 -> student -> pensioner/65+ -> adult.
+    R-24: passive is checked after honorary, regardless of age.
     """
     if status == 'honorary':
         return 'honorary'
+
+    # R-24: Check passive after honorary, regardless of age
+    if status == 'passive':
+        return 'passive'
 
     if birth_date and date:
         try:
