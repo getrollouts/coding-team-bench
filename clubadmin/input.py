@@ -163,7 +163,18 @@ def _parse_camt(filepath: str) -> List[Dict[str, str]]:
         List of bank line dictionaries.
     """
     import xml.etree.ElementTree as ET
-    tree = ET.parse(filepath)
+    import os
+
+    # Handle empty or missing files gracefully
+    try:
+        file_size = os.path.getsize(filepath)
+        if file_size == 0:
+            return []
+        tree = ET.parse(filepath)
+    except (ET.ParseError, ValueError):
+        # Empty or malformed XML file - skip it
+        return []
+
     root = tree.getroot()
 
     # Define namespaces
