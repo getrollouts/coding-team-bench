@@ -45,13 +45,17 @@ def process_reminders(members: List[Dict[str, str]], open_items: List[Dict[str, 
                 if not left or datetime.strptime(left, "%Y-%m-%d") > collection_date:
                     active_mandate_members.add(member_id)
 
+    # Check if there are any previous reminders at all (not just for this year)
+    has_any_prev_reminder = len(reminders_prev) > 0
+
     # Build previous reminder levels per member per year
-    prev_levels = defaultdict(int)
+    prev_levels = {}
     for r in reminders_prev:
         if int(r["year"]) == year:
+            member_id = r["member_id"]
             level = int(r["level"])
-            if level > prev_levels[r["member_id"]]:
-                prev_levels[r["member_id"]] = level
+            if level > prev_levels.get(member_id, 0):
+                prev_levels[member_id] = level
 
     reminders = []
     reminder_fee_items = []
@@ -110,8 +114,9 @@ def process_reminders(members: List[Dict[str, str]], open_items: List[Dict[str, 
             continue
 
         # New level at most one higher than previous level
+        # The cap applies if there's any previous reminder (first round = no cap)
         prev_level = prev_levels.get(member_id, 0)
-        if level > prev_level + 1:
+        if has_any_prev_reminder and level > prev_level + 1:
             level = prev_level + 1
 
         # If new level is not higher than previous, no reminder
