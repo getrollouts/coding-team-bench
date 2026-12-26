@@ -273,34 +273,35 @@ def _try_family_match_all(bank_line, members, ref_lower, sender_lower, open_item
                                 return family_groups[target_family]
                             break
 
-        # R-43: Name matching on sender only
+        # R-43: Name matching on sender only - find exactly one member overall
         sender = bank_line.get('sender', '')
         if sender:
             norm_sender = normalize_name(sender)
             words = norm_sender.split()
-            best_match = None
-            best_distance = 3
+            # First find ALL members matching with distance <= 2
+            all_matches = []
             for mem in members:
-                if mem.get('family_id', '') and mem['member_id'] in family_matches:
-                    norm_full = normalize_name(mem.get('first_name', '') + ' ' + mem.get('last_name', ''))
-                    norm_last_first = normalize_name(mem.get('last_name', '') + ' ' + mem.get('first_name', ''))
-                    for norm_name in [norm_full, norm_last_first]:
-                        name_words = norm_name.split()
-                        for i in range(len(name_words)):
-                            for j in range(i, len(name_words)):
-                                seq = ' '.join(name_words[i:j+1])
-                                if len(seq.split()) == len(words):
-                                    dist = _levenshtein_distance(seq, " ".join(words))
-                                    if dist < best_distance:
-                                        best_distance = dist
-                                        best_match = mem['member_id']
-            if best_match and best_distance <= 2:
-                # Find the family_id of the matched member
+                norm_full = normalize_name(mem.get('first_name', '') + ' ' + mem.get('last_name', ''))
+                norm_last_first = normalize_name(mem.get('last_name', '') + ' ' + mem.get('first_name', ''))
+                for norm_name in [norm_full, norm_last_first]:
+                    name_words = norm_name.split()
+                    for i in range(len(name_words)):
+                        for j in range(i, len(name_words)):
+                            seq = ' '.join(name_words[i:j+1])
+                            if len(seq.split()) == len(words):
+                                dist = _levenshtein_distance(seq, ' '.join(words))
+                                if dist <= 2:
+                                    if mem['member_id'] not in [m[0] for m in all_matches]:
+                                        all_matches.append((mem['member_id'], dist))
+                                    break
+            # Check if exactly one member is found overall
+            if len(all_matches) == 1:
+                matched_mid = all_matches[0][0]
+                # Check if that member belongs to one of the families
                 for mem in members:
-                    if mem['member_id'] == best_match and mem.get('family_id', ''):
+                    if mem['member_id'] == matched_mid and mem.get('family_id', ''):
                         target_family = mem['family_id']
                         if target_family in family_groups:
-                            # Return ALL members of that family, regardless of open items
                             return family_groups[target_family]
                         break
 
@@ -337,7 +338,7 @@ def _try_name_match(bank_line, members):
         words = norm_text.split()
         if not words:
             continue
-        for seq_len in range(len(words), 0, -1):
+        for seq_len in range(len(words), 1, -1):
             # For this sequence length, find all unique matches
             unique_matches = {}
             for mem in members:
@@ -646,52 +647,57 @@ def allocate_payments(bank_lines: List[Dict[str, str]], open_items: List[Dict[st
             mid = match.get('member_id', '')
             bid = match['booking_id']
             date = match['date']
-
             if rule == 'R-45':
+                # R-45: Multiple member IDs in reference
+                # Allocate proportionally, last member gets remainder as credit
                 member_ids = mid.split(',')
-                remaining = amount
-                for i, member_id in enumerate(member_ids):
-                    if i == len(member_ids) - 1:
+                # Calculate each member's open amount
+                member_open = {}
+                total_open = 0
+                for mid_val in member_ids:
+                    open_amt = 0
+                    for it in open_items:
+                        if it['member_id'] == mid_val:
+                            open_amt += it['amount_open']
+                    member_open[mid_val] = open_amt
+                    total_open += open_amt
+
+                # Process each member in order
+                for i_member, member_id in enumerate(member_ids):
+                    is_last = (i_member == len(member_ids) - 1)
+                    open_amt = member_open.get(member_id, 0)
+
+                    if is_last:
+                        # Last member: get all remaining
                         alloc_amount = round_half_up(remaining)
                     else:
-                        open_amt = sum(it['amount_open'] for it in open_items
-                                       if it['member_id'] == member_id and it['amount_open'] > 0)
-                        alloc_amount = min(round_half_up(amount / len(member_ids)), open_amt)
-                        remaining = round_half_up(remaining - alloc_amount)
+                        # Proportional allocation
+                        if total_open > 0:
+                            alloc_amount = round_half_up(amount * open_amt / total_open)
+                        else:
+                            alloc_amount = 0
+
                     if alloc_amount > 0:
                         if member_id not in returned_members:
                             open_items, allocs, rem = _allocate_payment_to_items(
-                                open_items, member_id, alloc_amount, bid, date, rule, year)
+                                open_items, member_id, alloc_amount, bid, date, rule, year
+                            )
                             all_allocations.extend(allocs)
-                            remaining = rem
+                            if is_last:
+                                # For last member, credit is what _allocate_payment_to_items didn't use
+                                if rem > 0:
+                                    all_allocations.append({
+                                        'booking_id': bid,
+                                        'date': date,
+                                        'member_id': member_id,
+                                        'rule': rule,
+                                        'item_year': year,
+                                        'item_kind': 'credit',
+                                        'amount': round_half_up(rem),
+                                    })
                         else:
                             remaining = round_half_up(remaining - alloc_amount)
-                if remaining > 0:
-                    all_allocations.append({
-                        'booking_id': bid,
-                        'date': date,
-                        'member_id': member_ids[-1] if member_ids else '',
-                        'rule': rule,
-                        'item_year': year,
-                        'item_kind': 'credit',
-                        'amount': round_half_up(remaining),
-                    })
-            elif rule in ('R-40', 'R-42', 'R-43'):
-                if amount > 0 and mid in returned_members:
-                    continue
-                open_items, allocs, remaining = _allocate_payment_to_items(
-                    open_items, mid, amount, bid, date, rule, year)
-                all_allocations.extend(allocs)
-                if remaining > 0:
-                    all_allocations.append({
-                        'booking_id': bid,
-                        'date': date,
-                        'member_id': mid,
-                        'rule': rule,
-                        'item_year': year,
-                        'item_kind': 'credit',
-                        'amount': round_half_up(remaining),
-                    })
+
             elif rule == 'R-41':
                 family_mids = mid.split(',')
 
@@ -783,7 +789,7 @@ def compute_allocations(allocations: List[Dict[str, Any]]) -> List[Dict[str, Any
 
     kind_order = {'fee': 0, 'event': 1, 'return_fee': 2, 'reminder_fee': 3, 'credit': 99}
     result.sort(key=lambda x: (x['date'], x['booking_id'], x['member_id'],
-                                kind_order.get(x['item_kind'], 99), x['item_year'], x['item_kind']))
+                                x['item_year'], kind_order.get(x['item_kind'], 99), x['item_kind']))
     return result
 
 
