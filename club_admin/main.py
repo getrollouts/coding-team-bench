@@ -286,9 +286,6 @@ def main(input_dir: str, output_dir: str) -> None:
         _run_step('payments.write_allocations', pay_mod.write_allocations, data)
         _run_step('payments.write_unmatched', pay_mod.write_unmatched, data)
         _run_step('payments.write_credits', pay_mod.write_credits, data)
-        _run_step('payments.write_owed', pay_mod.write_owed, data)
-        # Write open_items after payments (F-24)
-        _run_step('payments.write_open_items', pay_mod.write_open_items, data)
 
     # Step 8: Bookkeeping (T08)
     book_mod = _try_import_module('bookkeeping')
@@ -317,6 +314,11 @@ def main(input_dir: str, output_dir: str) -> None:
         _write_empty_csv(output_dir, 'reminders.csv',
                         ['member_id', 'year', 'level', 'open_amount', 'fee'])
 
+    # Write open_items after reminders (F-24)
+    if pay_mod:
+        _run_step('payments.write_open_items', pay_mod.write_open_items, data)
+        _run_step('payments.write_owed', pay_mod.write_owed, data)
+
     # Step 9: Direct debit (T10)
     dd_mod = _try_import_module('direct_debit')
     if dd_mod:
@@ -341,9 +343,6 @@ def main(input_dir: str, output_dir: str) -> None:
         _write_empty_csv(output_dir, 'events_summary.csv',
                         ['event_id', 'name', 'date', 'capacity', 'places_taken', 'waitlist', 'income_members', 'income_guests'])
 
-    # Step 10.5: Write open items (T04) - after all modifications
-    if oi_mod:
-        _run_step('open_items.write_open_items', oi_mod.write_open_items, data)
 
     # Step 11: Report (T12)
     rep_mod = _try_import_module('report')
