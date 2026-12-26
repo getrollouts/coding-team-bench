@@ -250,6 +250,13 @@ def write_letters(data: dict) -> None:
                 member_open_items[mid] = []
             member_open_items[mid].append(item)
 
+    # Level-specific messages per R-61 / F-41 spec
+    level_messages = {
+        1: "Please pay within 30 days.",
+        2: "Please pay within 14 days.",
+        3: "This is our final notice. Please pay within 10 days.",
+    }
+
     for rem in reminders:
         mid = rem.member_id
         member_info = member_lookup.get(mid, {})
@@ -272,7 +279,6 @@ def write_letters(data: dict) -> None:
         item_lines = []
         for item in items:
             item_lines.append(f"  {item.year} {item.kind} {_fmt(item.amount_open)}")
-        total = _round2(sum(i.amount_open for i in items))
 
         letter_lines = [
             f"{first_name} {last_name}",
@@ -287,12 +293,10 @@ def write_letters(data: dict) -> None:
         ]
         letter_lines.extend(item_lines)
         letter_lines.append("")
+        total = _round2(sum(i.amount_open for i in items))
         letter_lines.append(f"Total: {_fmt(total)}")
         letter_lines.append("")
-        if rem.level >= 3:
-            letter_lines.append("This is our final notice. Please pay within 10 days.")
-        else:
-            letter_lines.append("Please pay within 30 days.")
+        letter_lines.append(level_messages.get(rem.level, "Please pay within 30 days."))
         letter_lines.append("")
         letter_lines.append("SC Example, treasurer")
 
