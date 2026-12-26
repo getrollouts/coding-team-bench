@@ -231,7 +231,7 @@ def test_normalize_name_german_umlauts():
     assert normalize_name('\u00fc') == 'ue'
     assert normalize_name('\u00df') == 'ss'
     assert normalize_name('M\u00fcller') == 'mueller'
-    assert normalize_name('Sch\u00f6n') == 'schon'
+    assert normalize_name('Sch\u00f6n') == 'schoen'
 
 
 def test_normalize_name_accents():
