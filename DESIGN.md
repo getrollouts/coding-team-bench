@@ -94,3 +94,37 @@ The main flow in `clubadmin/main.py` orchestrates the processing:
 |--------|--------|-------------|
 | C11 | members.py, fees.py | Implement passive member status in fee class determination (R-24) |
 | C12 | reports.py | Include passive class in report members_by_class (F-70) |
+
+## Change Request 1: Passive Members (R-24)
+
+### Overview
+A new membership status `passive` has been introduced. Passive members support the club but do not take part in training.
+
+### Design Changes
+
+#### Fee Class Determination (R-20, R-24)
+- The fee class determination order is now: honorary → passive → youth (<18) → student → pensioner (65+) → adult
+- A member whose status on a given day is `passive` gets the fee class `passive`, regardless of age
+- This check happens after the honorary check but before age-based checks
+
+#### Fee Computation
+- `config.json` contains `"passive"` in the `fees` dictionary with an annual fee value
+- Half-year fees are calculated the same way as other classes (R-21)
+- F-10 `fees.csv` may contain the class `passive` in class_h1/class_h2 columns
+
+#### Report (F-70)
+- `report.json` must include the key `passive` in `members_by_class`
+- Members are counted in the passive class if their status on `today` is passive
+
+#### Status Changes
+- Status changes to and from `passive` follow R-10 and R-21 like every other status change
+- Changes in `member_changes.csv` can set status to `passive` or from `passive` to another status
+
+### Ticket Assignments
+| Ticket | Module | Description |
+|--------|--------|-------------|
+| C11 | members.py, fees.py | Implement passive member status in fee class determination (R-24) |
+| C12 | reports.py | Include passive class in report members_by_class (F-70) |
+
+### Output Ownership
+- `report.json` is owned by C12 (not T14) - C12 extends T14's report generation with passive class support
