@@ -162,7 +162,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
     try:
         print("Step 4: Computing fees...", file=sys.stderr)
         fees_mod = load_module("clubadmin.fees")
-        fees = fees_mod.compute_fees(members, config, raw_discounts)
+        fees = fees_mod.compute_fees(members, config, raw_discounts, raw_changes, raw_members)
         write_csv(output_dir, "fees.csv", fees,
                   ["member_id", "year", "class_h1", "class_h2", "fee_h1", "fee_h2",
                    "discount", "family_reduction", "fee"])

@@ -33,6 +33,10 @@ def apply_member_changes(members: List[Dict[str, str]], changes: List[Dict[str, 
     """
     # Make a copy of members so we don't modify the original
     members = [dict(m) for m in members]
+    # Store original status for fee computation
+    for m in members:
+        if "status" in m:
+            m["_original_status"] = m["status"]
     
     # Valid fields are all columns of members.csv except member_id
     valid_fields = {'first_name', 'last_name', 'birth_date', 'street', 'zip', 'city',
@@ -115,6 +119,9 @@ def apply_member_changes(members: List[Dict[str, str]], changes: List[Dict[str, 
             m['iban'] = ''
     
     # Sort members by member_id (R-02)
+    # Clean up internal fields before returning
+    for m in members:
+        m.pop("_original_status", None)
     members.sort(key=lambda m: m['member_id'])
     
     # Add deletion audit entries (F-04)
@@ -341,6 +348,10 @@ def apply_member_changes(members, changes, today):
         - audit_entries: List of audit entry dicts
     """
     members = [dict(m) for m in members]
+    # Store original status for fee computation
+    for m in members:
+        if "status" in m:
+            m["_original_status"] = m["status"]
 
     valid_fields = {'first_name', 'last_name', 'birth_date', 'street', 'zip', 'city',
                     'email', 'iban', 'family_id', 'status', 'joined', 'left'}
@@ -396,6 +407,9 @@ def apply_member_changes(members, changes, today):
             'new_value': new_value
         })
 
+    # Clean up internal fields before returning
+    for m in members:
+        m.pop("_original_status", None)
     members.sort(key=lambda m: m['member_id'])
 
     return members, rejected_changes, audit_entries
