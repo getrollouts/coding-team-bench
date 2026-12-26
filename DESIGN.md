@@ -106,3 +106,27 @@ Change request 1 introduces a new membership status `passive`. The following tic
 - **Report (F-70)**: `members_by_class` now includes the key `passive` with a count. C14 handles this update to the existing report generation from T12.
 - **Event pricing (R-71)**: Passive members are treated as regular paying members (pay `fee_member`).
 - **Status changes (R-10, R-21)**: Status changes to and from `passive` follow the same rules as other status changes.
+
+## Change Request 2: Donations (C21-C25)
+
+Change request 2 introduces support for donations. Members and friends of the club send donations to the same bank account. They must not be treated as fees.
+
+| Ticket | Module | Description | Outputs |
+|--------|--------|-------------|--------|
+| C21 | matching.py | R-39: Donation detection before payment matching (check normalised reference/sender for "spende" or "donation" before R-40 matching) | (none, modifies matching logic) |
+| C22 | matching.py, main.py | F-25: Donations output file (donations.csv with booking_id, date, amount, sender in processing order) | donations.csv |
+| C23 | bookkeeping.py | R-51 #8: Journal entry for donations (debit 1020, credit 3300, text "Donation <booking_id>") | (none, modifies F-30) |
+| C24 | payments.py, matching.py | R-48: Return of a donation (reverses donation entry, no return fee, removes from F-25) | (none, modifies F-25, F-21) |
+| C25 | report.py, bookkeeping.py | F-70 and F-32: Include donations in report and closing (donations key = credit-debit of account 3300) | (none, modifies F-70, F-32) |
+
+### Design changes
+
+- **Donation detection (R-39)**: Before any matching rule (R-40 to R-45), check if a received payment (amount > 0) has normalised reference or normalised sender containing the word "spende" or "donation". If so, it is a donation.
+- **New output F-25**: A new file `donations.csv` is created with columns: booking_id, date, amount, sender. Written in processing order.
+- **New account 3300**: A new account "3300 Donations" is added to the chart of accounts. It is in the 3000-3999 range (membership fees category).
+- **Journal entry for donations (R-51 #8 position)**: For each donation, create a journal entry: debit 1020 (Bank), credit 3300 (Donations), on the payment date, with text "Donation <booking_id>".
+- **Return of donations (R-48)**: A return of a donation reverses the donation entry (debit 3300, credit 1020), on the return date, with text "Return <booking_id of the return line>". No return fee is charged. The donation is removed from F-25.
+- **Report (F-70)**: The report.json now includes a key "donations" = credit - debit of account 3300.
+- **Closing (F-32)**: Income calculation includes account 3300 (it is in the 3000-3999 range). The donations amount flows into the income calculation.
+- **Donations do NOT create credit or pay items**: Unlike regular payments, donations pay no open items and create no credit. They are simply recorded as donations.
+- **Donations are NOT listed in unmatched.csv**: Donations are tracked separately in F-25 and do not appear in F-21 (unmatched.csv).
