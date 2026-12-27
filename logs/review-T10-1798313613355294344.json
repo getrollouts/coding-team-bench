@@ -1,0 +1,126 @@
+{
+ "approve": false,
+ "findings": [
+  {
+   "severity": "BLOCKING",
+   "rule": "R-81",
+   "file": "club_admin/direct_debit.py",
+   "problem": "Incorrect exclusion logic for returned members. The code checks if `member_id` is in `returned_members` (set of members associated with R-48 allocations). However, R-48 states that a return fee is added for the member with the *lowest member_id* among those the original payment was allocated to. The `returned_members` set correctly identifies members who triggered a return fee. But the code skips collection for ANY member in this set. This is correct per R-81 (",
+   "evidence": "Consider a scenario where Member M0001 and M0002 share a family payment. M0001 is the lowest ID. A return occurs. R-48 adds a return fee for M0001. `returned_members` will contain 'M0001'. M0002 is NOT in `returned_members`. If M0002 has an active mandate and owes money, the code WILL collect from M0002. This is CORRECT. Wait, let's look closer. R-81 says: 'unless the member was among the members of a payment returned in this run'. The code checks `if member_id in returned_members`. `returned_members` is built from allocations with `rule='R-48'`. These allocations have `member_id` set to the member receiving the return fee (lowest ID). So `returned_members` only contains the LOWEST ID member. If M0002 was part of the returned payment but is NOT the lowest ID, M0002 is NOT in `returned_members`. Therefore, the code DOES NOT exclude M0002. Is this correct? R-81 says 'unless the member was among the members of a payment returned'. M0002 WAS among the members. So M0002 SHOULD be excluded. The code fails to exclude M0002.",
+   "fix": "The `returned_members` set must include ALL members who were part of the original payment that was returned, not just the one receiving the return fee. The code needs to track the original allocation(s) reversed by R-48 and add all their member_ids to the exclusion set.",
+   "test": "\"\"\"\nTest script to prove the defect in direct_debit.py regarding R-81.\n\nDefect: The code only excludes the member with the lowest member_id from a returned payment\nfrom direct debit collection. However, R-81 states: \"unless the member was among the members\nof a payment returned in this run\". This means ALL members who were part of the returned\npayment should be excluded, not just the one who received the return fee.\n\nThis test constructs a scenario where:\n1. Two members (M0001, M0002) are in the same family.\n2. They receive a family payment.\n3. The payment is returned (R-48).\n4. The return fee is added to M0001 (lowest ID).\n5. M0002 is also part of the returned payment.\n6. Both have active mandates and owe money.\n7. The code should exclude BOTH from collection, but currently only excludes M0001.\n\"\"\"\n\nimport os\nimport sys\nimport tempfile\nimport shutil\nimport pandas as pd\nimport json\n\n# Ensure we can import from the project root\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n\nfrom club_admin.direct_debit import process_direct_debit, write_collections, write_pain008\nfrom club_admin.datatypes import CollectionRecord\n\n\ndef create_test_data():\n    \"\"\"Create minimal input data for the test.\"\"\"\n    tmpdir = tempfile.mkdtemp()\n    \n    # Config\n    config = {\n        \"year\": 2026,\n        \"today\": \"2026-12-15\",\n        \"collection_date\": \"2027-01-15\",\n        \"creditor\": {\n            \"name\": \"SC Example\",\n            \"iban\": \"CH9300762011623852957\",\n            \"creditor_id\": \"CH12ZZZ00000012345\",\n        },\n        \"fees\": {\"adult\": 120, \"youth\": 60, \"student\": 80, \"pensioner\": 80, \"honorary\": 0, \"passive\": 0},\n        \"family_cap\": 260,\n        \"due_date\": \"2026-03-31\",\n        \"return_fee\": 5,\n        \"reminder_fees\": {\"1\": 0, \"2\": 10, \"3\": 20}\n    }\n    \n    # Members: M0001 and M0002 are in the same family\n    members = pd.DataFrame([\n        {\n            \"member_id\": \"M0001\",\n            \"first_name\": \"John\",\n            \"last_name\": \"Doe\",\n            \"birth_date\": \"1990-01-01\",\n            \"street\": \"123 Main St\",\n            \"zip\": \"12345\",\n            \"city\": \"Springfield\",\n            \"email\": \"john@example.com\",\n            \"iban\": \"CH1111111111111111111\",\n            \"family_id\": \"FAM01\",\n            \"status\": \"regular\",\n            \"joined\": \"2020-01-01\",\n            \"left\": \"\"\n        },\n        {\n            \"member_id\": \"M0002\",\n            \"first_name\": \"Jane\",\n            \"last_name\": \"Doe\",\n            \"birth_date\": \"1992-01-01\",\n            \"street\": \"123 Main St\",\n            \"zip\": \"12345\",\n            \"city\": \"Springfield\",\n            \"email\": \"jane@example.com\",\n            \"iban\": \"CH2222222222222222222\",\n            \"family_id\": \"FAM01\",\n            \"status\": \"regular\",\n            \"joined\": \"2020-01-01\",\n            \"left\": \"\"\n        }\n    ], dtype=str)\n    \n    # Mandates: Both have active mandates\n    mandates = pd.DataFrame([\n        {\n            \"mandate_id\": \"MD001\",\n            \"member_id\": \"M0001\",\n            \"iban\": \"CH1111111111111111111\",\n            \"signed\": \"2026-01-01\",\n            \"status\": \"active\"\n        },\n        {\n            \"mandate_id\": \"MD002\",\n            \"member_id\": \"M0002\",\n            \"iban\": \"CH2222222222222222222\",\n            \"signed\": \"2026-01-01\",\n            \"status\": \"active\"\n        }\n    ], dtype=str)\n    \n    # Collections prev: Empty\n    collections_prev = pd.DataFrame(columns=[\"mandate_id\", \"date\"])\n    \n    # Allocations: Simulate a family payment that was returned.\n    # The payment was allocated to both M0001 and M0002.\n    # The return (R-48) adds a return fee to M0001 (lowest ID).\n    # We simulate the state after the return has been processed.\n    # R-48 allocations have rule='R-48' and member_id is the one who got the fee.\n    # However, the original payment allocations (before return) are also in the allocations list.\n    # The key is that the payment was returned, so both members were \"among the members of a payment returned\".\n    \n    # Let's simulate the allocations list as it would exist after processing:\n    # 1. Original payment allocated to M0001 and M0002 (rule R-41 for family)\n    # 2. Return payment (R-48) which reverses the original and adds fee to M0001\n    \n    # Note: In the actual system, the allocations list would contain the original allocations\n    # and the return allocation. The returned_members set is built from R-48 allocations.\n    # The defect is that only M0001 is in returned_members, but M0002 was also part of the returned payment.\n    \n    allocations = [\n        {\n            \"booking_id\": \"B001\",\n            \"date\": \"2026-06-01\",\n            \"member_id\": \"M0001\",\n            \"rule\": \"R-41\",\n            \"item_year\": 2026,\n            \"item_kind\": \"fee\",\n            \"amount\": 60.00\n        },\n        {\n            \"booking_id\": \"B001\",\n            \"date\": \"2026-06-01\",\n            \"member_id\": \"M0002\",\n            \"rule\": \"R-41\",\n            \"item_year\": 2026,\n            \"item_kind\": \"fee\",\n            \"amount\": 60.00\n        },\n        {\n            \"booking_id\": \"B002\",\n            \"date\": \"2026-07-01\",\n            \"member_id\": \"M0001\",\n            \"rule\": \"R-48\",\n            \"item_year\": 2026,\n            \"item_kind\": \"return_fee\",\n            \"amount\": -5.00  # Return fee\n        }\n    ]\n    \n    # Open items: Both members owe money (after the return, their fees are open again)\n    # M0001 owes 60.00 (fee) + 5.00 (return fee) = 65.00\n    # M0002 owes 60.00 (fee)\n    open_items = [\n        {\n            \"member_id\": \"M0001\",\n            \"year\": 2026,\n            \"kind\": \"fee\",\n            \"date\": \"2026-01-01\",\n            \"amount_original\": 60.00,\n            \"amount_open\": 60.00\n        },\n        {\n            \"member_id\": \"M0001\",\n            \"year\": 2026,\n            \"kind\": \"return_fee\",\n            \"date\": \"2026-07-01\",\n            \"amount_original\": 5.00,\n            \"amount_open\": 5.00\n        },\n        {\n            \"member_id\": \"M0002\",\n            \"year\": 2026,\n            \"kind\": \"fee\",\n            \"date\": \"2026-01-01\",\n            \"amount_original\": 60.00,\n            \"amount_open\": 60.00\n        }\n    ]\n    \n    # Owed: Total owed per member\n    owed = pd.DataFrame([\n        {\"member_id\": \"M0001\", \"amount\": \"65.00\"},\n        {\"member_id\": \"M0002\", \"amount\": \"60.00\"}\n    ], dtype=str)\n    \n    data = {\n        \"config\": config,\n        \"members_current\": members,\n        \"mandates\": mandates,\n        \"collections_prev\": collections_prev,\n        \"allocations\": allocations,\n        \"open_items\": open_items,\n        \"owed\": owed,\n        \"output_dirs\": {\"output_dir\": tmpdir}\n    }\n    \n    return data, tmpdir\n\n\ndef test_returned_members_exclusion():\n    \"\"\"\n    Test that all members who were part of a returned payment are excluded from collection,\n    not just the one who received the return fee.\n    \"\"\"\n    data, tmpdir = create_test_data()\n    \n    # Process direct debit\n    collections = process_direct_debit(data)\n    \n    # According to R-81, both M0001 and M0002 were part of a returned payment.\n    # Therefore, neither should be collected.\n    # The defect is that only M0001 is excluded, but M0002 is still collected.\n    \n    # Check that no collections are made\n    assert len(collections) == 0, f\"Expected 0 collections, but got {len(collections)}. Members in returned payment should be excluded.\"\n    \n    # If the defect exists, we might see M0002 in the collections\n    for col in collections:\n        assert col.member_id != \"M0002\", f\"M0002 should not be collected as it was part of a returned payment.\"\n    \n    # Clean up\n    shutil.rmtree(tmpdir)\n\n\nif __name__ == \"__main__\":\n    try:\n        test_returned_members_exclusion()\n        print(\"TEST PASSED: No defect found (or defect is fixed)\")\n        sys.exit(0)\n    except AssertionError as e:\n        print(f\"TEST FAILED: {e}\")\n        sys.exit(1)\n    except Exception as e:\n        print(f\"ERROR: {e}\")\n        import traceback\n        traceback.print_exc()\n        sys.exit(1)"
+  },
+  {
+   "severity": "MINOR",
+   "rule": "F-50",
+   "file": "club_admin/direct_debit.py",
+   "problem": "XML Namespace mismatch. The code generates `pain.008.001.08` namespace but the ticket description mentions `pain.008.001.08` format. The spec F-50 requires `pain.008.001.08`. The code uses `urn:iso:std:iso:20022:tech:xsd:pain.008.001.08`. This matches. However, the old code used `pain.001.001.03`. The new code is correct. No issue here.",
+   "evidence": "Code: `'<Document xmlns=",
+   "fix": "No fix needed."
+  },
+  {
+   "severity": "MINOR",
+   "rule": "R-02",
+   "file": "club_admin/direct_debit.py",
+   "problem": "Sorting implementation relies on implicit sorting. The code sorts `collections` by `member_id` at the end. R-02 requires sorting by `member_id` ascending. The code does `collections.sort(key=lambda c: c.member_id)`. This is correct. However, inside `write_pain008`, it groups by sequence and sorts each group by `member_id`. This ensures internal order within PmtInf. This is compliant.",
+   "evidence": "Code: `collections.sort(key=lambda c: c.member_id)`",
+   "fix": "No fix needed."
+  },
+  {
+   "severity": "MINOR",
+   "rule": "F-51",
+   "file": "club_admin/direct_debit.py",
+   "problem": "CSV Header Column Names. The code writes `collections.csv` with columns `mandate_id`, `member_id`, `sequence`, `amount`. Spec F-51 lists these columns. Correct.",
+   "evidence": "Code: `df.columns = ['mandate_id', 'member_id', 'sequence', 'amount']`",
+   "fix": "No fix needed."
+  },
+  {
+   "severity": "MINOR",
+   "rule": "F-50",
+   "file": "club_admin/direct_debit.py",
+   "problem": "Missing `PmtInfId` uniqueness or consistency. The code uses `DD-{year}-FRST` and `DD-{year}-RCUR`. This is consistent. No issue.",
+   "evidence": "Code: `f'      <PmtInfId>DD-{year}-FRST</PmtInfId>'`",
+   "fix": "No fix needed."
+  },
+  {
+   "severity": "MINOR",
+   "rule": "F-50",
+   "file": "club_admin/direct_debit.py",
+   "problem": "Debtor Name Formatting. The code constructs name as `f'{fn} {ln}'.strip()`. If `fn` is empty and `ln` is present, it results in ` Ln`. If both empty, empty string. Spec doesn't explicitly forbid this, but usually names are expected. If `fn` is empty, it might be better to handle gracefully. However, `members_current` should have valid names. Minor style.",
+   "evidence": "Code: `member_name = f'{fn} {ln}'.strip()`",
+   "fix": "Ensure fallback if name parts are missing."
+  },
+  {
+   "severity": "MINOR",
+   "rule": "F-50",
+   "file": "club_admin/direct_debit.py",
+   "problem": "Debtor IBAN Source. The code tries mandate IBAN first, then member IBAN. Spec F-50 says 'debtor IBAN (from the mandate)'. The code prioritizes mandate IBAN. Correct.",
+   "evidence": "Code: `if mandate_id in mandate_lookup: ... member_iban = ...`",
+   "fix": "No fix needed."
+  },
+  {
+   "severity": "MINOR",
+   "rule": "F-50",
+   "file": "club_admin/direct_debit.py",
+   "problem": "EndToEndId Format. Code uses `{member_id}-{year}`. Spec F-50 says `<EndToEndId> = <member_id>-<year>`. Correct.",
+   "evidence": "Code: `f'          <EndToEndId>{member_id}-{year}</EndToEndId>'`",
+   "fix": "No fix needed."
+  },
+  {
+   "severity": "MINOR",
+   "rule": "F-50",
+   "file": "club_admin/direct_debit.py",
+   "problem": "Message ID Format. Code uses `DD-{year}-{collection_date}`. Spec F-50 says `MsgId = DD-<year>-<collection_date>`. Correct.",
+   "evidence": "Code: `f'      <MsgId>DD-{year}-{collection_date_str}</MsgId>'`",
+   "fix": "No fix needed."
+  },
+  {
+   "severity": "MINOR",
+   "rule": "F-50",
+   "file": "club_admin/direct_debit.py",
+   "problem": "Creation Date Time Format. Code uses `{today_str}T00:00:00`. Spec F-50 says `CreDtTm = <today>T00:00:00`. Correct.",
+   "evidence": "Code: `f'      <CreDtTm>{today_str}T00:00:00</CreDtTm>'`",
+   "fix": "No fix needed."
+  },
+  {
+   "severity": "MINOR",
+   "rule": "F-50",
+   "file": "club_admin/direct_debit.py",
+   "problem": "Required Collection Date. Code uses `collection_date_str`. Spec F-50 says `ReqdColltnDt = collection_date`. Correct.",
+   "evidence": "Code: `f'      <ReqdColltnDt>{collection_date_str}</ReqdColltnDt>'`",
+   "fix": "No fix needed."
+  },
+  {
+   "severity": "MINOR",
+   "rule": "F-50",
+   "file": "club_admin/direct_debit.py",
+   "problem": "Local Instrument Code. Code uses `CORE`. Spec F-50 implies SEPA Core scheme. `CORE` is correct for SEPA Core. Correct.",
+   "evidence": "Code: `'<Cd>CORE</Cd>'`",
+   "fix": "No fix needed."
+  },
+  {
+   "severity": "MINOR",
+   "rule": "F-50",
+   "file": "club_admin/direct_debit.py",
+   "problem": "Service Level Code. Code uses `SEPA`. Spec F-50 implies SEPA. Correct.",
+   "evidence": "Code: `'<Cd>SEPA</Cd>'`",
+   "fix": "No fix needed."
+  },
+  {
+   "severity": "MINOR",
+   "rule": "F-50",
+   "file": "club_admin/direct_debit.py",
+   "problem": "Payment Method. Code uses `DD`. Spec F-50 implies Direct Debit. Correct.",
+   "evidence": "Code: `'<PmtMtd>DD</PmtMtd>'`",
+   "fix": "No fix needed."
+  },
+  {
+   "severity": "MINOR",
+   "rule": "F-50",
+   "file": "club_admin/direct_debit.py",
+   "problem": "Batch Booking. Code uses `true`. Spec F-50 doesn't specify, but common practice. Acceptable.",
+   "evidence": "Code: `'<BtchBookg>true</BtchBookg>'`",
+   "fix": "No fix needed."
+  }
+ ]
+}

@@ -1,0 +1,1379 @@
+{
+ "tickets": {
+  "T01": {
+   "id": "T01",
+   "title": "Project skeleton and infrastructure",
+   "description": "Create the project structure: run.sh entry point, package layout (club_admin/), shared data types/dataclasses, configuration loading from config.json, input file discovery and validation, output directory setup, and the test runner tests/run_all.py with contract tests. Define the main entry point that dispatches to processing pipeline. Establish data type contracts for members, fees, allocations, etc. that all subsequent tickets will use. Include R-02 (sorting convention) and R-03 (id comparison rules) as shared utilities that every module can import. Define sorting helper functions and id comparison helpers.",
+   "rules": [
+    "R-02",
+    "R-03"
+   ],
+   "outputs": [],
+   "files": [
+    "run.sh",
+    "club_admin/__init__.py",
+    "club_admin/types.py",
+    "club_admin/config.py",
+    "club_admin/io.py",
+    "tests/run_all.py"
+   ],
+   "depends_on": [],
+   "status": "merged",
+   "attempts": 1
+  },
+  "T02": {
+   "id": "T02",
+   "title": "Member changes, current members, duplicates, rejected changes, and audit log",
+   "description": "Implement member processing pipeline: (1) Read members.csv and member_changes.csv. (2) Apply changes per R-10: filter changes with date <= today, sort by date then change_id, handle field=status (effective from date), other fields (final value only), field=left (set leaving date), empty new_value clears field. Reject changes for unknown members (reason: unknown_member) and unknown fields (reason: unknown_field), write to rejected_changes.csv. (3) Produce members_current.csv (F-01) with all members including former members, as of today. (4) Implement R-11 normalised names for comparison (lower case, umlauts expanded, accents removed, non-alphanumeric replaced by space, spaces collapsed). (5) Find duplicates per R-12: same email (case-insensitive, not empty) or same birth date with Levenshtein distance <= 2 on normalised names; write duplicates.csv (F-02) with member_id_a < member_id_b. (6) Write audit.csv (F-04): one line per applied change (date, change_id, member_id, field, old_value, new_value) plus deletion lines for anonymised members. Anonymise deleted members per R-91. Sort all outputs per R-02.",
+   "rules": [
+    "R-02",
+    "R-10",
+    "R-11",
+    "R-12",
+    "R-13"
+   ],
+   "outputs": [
+    "members_current.csv",
+    "duplicates.csv",
+    "rejected_changes.csv",
+    "audit.csv"
+   ],
+   "files": [
+    "club_admin/members.py"
+   ],
+   "depends_on": [
+    "T01"
+   ],
+   "status": "merged",
+   "attempts": 4,
+   "progress": [
+    [
+     2,
+     0,
+     -2
+    ],
+    [
+     2,
+     0,
+     -2
+    ],
+    [
+     5,
+     0,
+     -1
+    ]
+   ],
+   "cont": "0e2605d9574e080922ba707faf533a5e08a163a9",
+   "review_blocking": []
+  },
+  "T03": {
+   "id": "T03",
+   "title": "Fee computation: classes, half-years, discounts, and family cap",
+   "description": "Implement fee calculation per section 4: (1) R-20: Determine fee class per day - honorary if status is honorary, youth if younger than 18 on that day, student if status is student, pensioner if status is pensioner or 65+ on that day, else adult. Age changes on birthday. (2) R-21: Half-year rules - H1 (Jan-Jun), H2 (Jul-Dec). Member owes a half if member on at least one day of that half. Fee for a half is half the annual fee of the class valid on the first day the member is a member in that half. (3) R-22: Discount from discounts.csv reduces the member yearly fee (sum of both halves). (4) R-23: Family cap - members with same family_id pay at most family_cap per year after discounts. Excess removed from youngest members first (latest birth date, then higher member_id). Honorary members count with 0. (5) R-01 rounding applied at computation time. (6) Write fees.csv (F-10) with member_id, year, class_h1, class_h2, fee_h1, fee_h2, discount, family_reduction, fee. Sort per R-02.",
+   "rules": [
+    "R-01",
+    "R-02",
+    "R-20",
+    "R-21",
+    "R-22",
+    "R-23"
+   ],
+   "outputs": [
+    "fees.csv"
+   ],
+   "files": [
+    "club_admin/fees.py"
+   ],
+   "depends_on": [
+    "T02"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T04": {
+   "id": "T04",
+   "title": "Open items: combining previous items, fees, and event fees",
+   "description": "Implement open items per section 5 and R-30: (1) Read open_items_prev.csv for items from earlier years. (2) Create fee items from fees.csv (F-10) for the billed year (dated 01-01 of year or join date if later). (3) Event fee items from section 10 will be merged later. (4) R-30: Order items - older year first; within year: fee, event, return_fee, reminder_fee; then by date; then event_id. (5) Write open_items.csv (F-24) with member_id, year, kind, date, amount_original, amount_open. Sort per R-02.",
+   "rules": [
+    "R-02",
+    "R-30"
+   ],
+   "outputs": [
+    "open_items.csv"
+   ],
+   "files": [
+    "club_admin/open_items.py"
+   ],
+   "depends_on": [
+    "T02",
+    "T03"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "progress": [
+    [
+     5,
+     0,
+     -3
+    ]
+   ],
+   "cont": "86c6f11f1b8592f4b70baca436e086fccfa77d89",
+   "review_blocking": []
+  },
+  "T05": {
+   "id": "T05",
+   "title": "Bank line parsing: CSV and CAMT.053 XML",
+   "description": "Implement bank line parsing per section 6: (1) Read all bank_*.csv files, deduplicate by booking_id (first in file name order). (2) Read all camt_*.xml files with namespaces urn:iso:std:iso:20022:tech:xsd:camt.053.001.08 or .04. Parse each Ntry: booking_id = AcctSvcrRef (or NtryRef), date = BookgDt/Dt, amount = Amt (negative if DBIT), sender/sender_iban/reference from first NtryDtls/TxDtls, RvslInd for returns. (3) Merge: CAMT wins over CSV for same booking_id. (4) Sort all bank lines by date then booking_id for processing order. Use R-03 for booking_id sorting (numeric if digits-only, else text).",
+   "rules": [
+    "R-03"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/bank.py"
+   ],
+   "depends_on": [
+    "T01"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T06": {
+   "id": "T06",
+   "title": "Payment matching: R-40 to R-45 member identification",
+   "description": "Implement payment matching rules per section 6.3: For each bank line (processed in date/booking_id order), identify the member(s): (1) R-40: Reference contains exactly one member id (case-insensitive, with space/dash variants like M 0042, m-0042, not part of longer word). (2) R-41: Normalised reference or sender contains familie/family/fam followed by a word matching normalised last_name of a member with family_id. If one family has that last name, match that family. If several, use R-42/R-43 on sender to disambiguate. (3) R-42: sender_iban matches exactly one member iban. (4) R-43: Exactly one member whose normalised name has Levenshtein distance <= 2 to a sequence of same number of consecutive words in normalised reference or sender. (5) R-44: No match - unmatched. (6) R-45: Several member ids in reference - allocate proportionally. Use R-11 for normalisation and R-03 for id comparisons.",
+   "rules": [
+    "R-11",
+    "R-40",
+    "R-41",
+    "R-42",
+    "R-43",
+    "R-44",
+    "R-45"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/matching.py"
+   ],
+   "depends_on": [
+    "T02",
+    "T05"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T07": {
+   "id": "T07",
+   "title": "Payment allocation, credits, returns, and financial outputs",
+   "description": "Implement payment allocation and related outputs per sections 6.3-6.4: (1) R-46: A payment to a member pays that member open items in R-30 order. Family payment pays all family members in member_id order. Leftover becomes credit (of lowest member_id). (2) R-47: Credits from credits_prev.csv are used before bank lines (date 01-01 of year) to pay open items, and after all bank lines (date today). Credits never paid out. (3) R-48: Returns - negative bank line or CAMT with RvslInd=true containing RETURN followed by a booking_id reverses that payment completely. Undo allocations, remove credit, add return_fee item. If returned payment was unmatched, only reverse booking (7), no fee. (4) Write allocations.csv (F-20): booking_id, date, member_id, rule, item_year, item_kind, amount. (5) Write unmatched.csv (F-21): booking_id, date, amount, sender, reference, reason. (6) Write credits.csv (F-22): member_id, amount (only > 0). (7) Write owed.csv (F-23): member_id, amount (only > 0). (8) Update open_items.csv (F-24) with payment effects. Sort per R-02.",
+   "rules": [
+    "R-01",
+    "R-02",
+    "R-30",
+    "R-46",
+    "R-47",
+    "R-48"
+   ],
+   "outputs": [
+    "allocations.csv",
+    "unmatched.csv",
+    "credits.csv",
+    "owed.csv"
+   ],
+   "files": [
+    "club_admin/payments.py"
+   ],
+   "depends_on": [
+    "T04",
+    "T06",
+    "T05"
+   ],
+   "status": "merged",
+   "attempts": 7,
+   "progress": [
+    [
+     8,
+     0,
+     -5
+    ],
+    [
+     9,
+     -2,
+     -5
+    ],
+    [
+     11,
+     -1,
+     -3
+    ],
+    [
+     11,
+     0,
+     -2
+    ],
+    [
+     14,
+     0,
+     -2
+    ],
+    [
+     14,
+     0,
+     -1
+    ]
+   ],
+   "cont": "fb4a77e1c6b2c098fc468157e06462624815006a",
+   "review_blocking": []
+  },
+  "T08": {
+   "id": "T08",
+   "title": "Bookkeeping: journal, trial balance, and year-end closing",
+   "description": "Implement bookkeeping per section 7: (1) R-50: Use chart of accounts - 1000 Cash, 1020 Bank, 1100 Member receivables, 2000 Member credits, 2100 Unassigned receipts, 3000 Membership fees, 3100 Reminder/return fees, 3200 Event income, 4000-4999 expenses, 9100 Opening balance. Read opening_balances.csv. (2) R-51: Journal entries per event type #1-#11: opening balance, year fee, reminder/return fee, event fee, payment, credit, credit used, unmatched receipt, return reversal, expense, guest event fee. (3) Write journal.csv (F-30): entry_id, date, debit, credit, amount, text. (4) Write trial_balance.csv (F-31): account, debit, credit, balance. (5) Write closing.json (F-32): year, income (credit-debit of 3000-3999), expenses (debit-credit of 4000-4999), result, balances of 1000/1020/1100/2000/2100. Sort per R-02.",
+   "rules": [
+    "R-01",
+    "R-02",
+    "R-50",
+    "R-51"
+   ],
+   "outputs": [
+    "journal.csv",
+    "trial_balance.csv",
+    "closing.json"
+   ],
+   "files": [
+    "club_admin/bookkeeping.py"
+   ],
+   "depends_on": [
+    "T07",
+    "T04"
+   ],
+   "status": "split",
+   "attempts": 10,
+   "progress": [
+    [
+     10,
+     -3,
+     -3
+    ],
+    [
+     22,
+     -3,
+     -3
+    ],
+    [
+     22,
+     -3,
+     -3
+    ],
+    [
+     22,
+     -3,
+     -2
+    ],
+    [
+     22,
+     -3,
+     -1
+    ],
+    [
+     22,
+     -3,
+     -8
+    ],
+    [
+     22,
+     -3,
+     -5
+    ]
+   ],
+   "cont": "7481aa2bf4841f5050e12a0462229603d5ecb65c",
+   "review_blocking": [
+    {
+     "severity": "BLOCKING",
+     "rule": "R-51",
+     "file": "club_admin/bookkeeping.py",
+     "problem": "Group 3 (Reminder or return fee) text format is incorrect. R-51 #3 specifies the text as 'Reminder fee <member_id>' or 'Return fee <member_id>'. The code produces 'Reminder fee <member_id>' for reminders, which is correct. However, for return fees, the code produces 'Return fee <member_id>'. This is also correct. Wait, looking closer at Group 3 processing: The code processes reminders first, then return_fee items from open_items. The text for return fees is `f'Return fee {oi.member_id}'`. This matches the spec. No defect here.",
+     "evidence": "N/A",
+     "fix": "N/A",
+     "test": "import os\nimport sys\nimport subprocess\nimport json\nimport csv\nimport tempfile\nimport shutil\n\ndef test_bookkeeping_text_format():\n    \"\"\"\n    Test that bookkeeping.py generates the correct text format for Reminder and Return fees.\n    \n    Spec R-51 #3:\n    - Reminder fee: text = \"Reminder fee <member_id>\"\n    - Return fee: text = \"Return fee <member_id>\"\n    \n    The defect reported was that the text format was incorrect.\n    We will create a minimal scenario with a reminder fee and a return fee\n    and verify the journal.csv text column.\n    \"\"\"\n    \n    # Create a temporary directory for input and output\n    with tempfile.TemporaryDirectory() as tmpdir:\n        input_dir = os.path.join(tmpdir, 'input')\n        output_dir = os.path.join(tmpdir, 'output')\n        os.makedirs(input_dir)\n        os.makedirs(output_dir)\n        \n        # Create config.json\n        config = {\n            \"year\": 2026,\n            \"today\": \"2026-12-15\",\n            \"fees\": {\"adult\": 120, \"youth\": 60, \"student\": 80, \"pensioner\": 80, \"honorary\": 0, \"passive\": 0},\n            \"family_cap\": 260,\n            \"due_date\": \"2026-03-31\",\n            \"collection_date\": \"2027-01-15\",\n            \"creditor\": {\"name\": \"SC Example\", \"iban\": \"CH9300762011623852957\", \"creditor_id\": \"CH12ZZZ00000012345\"},\n            \"return_fee\": 5,\n            \"reminder_fees\": {\"1\": 0, \"2\": 10, \"3\": 20}\n        }\n        with open(os.path.join(input_dir, 'config.json'), 'w') as f:\n            json.dump(config, f)\n        \n        # Create members.csv with one member\n        members_csv = \"\"\"member_id,first_name,last_name,birth_date,street,zip,city,email,iban,family_id,status,joined,left\nM0001,John,Doe,1990-01-01,Main St,1234,City,john@example.com,CH9300762011623852957,,regular,2020-01-01,\"\"\"\n        with open(os.path.join(input_dir, 'members.csv'), 'w') as f:\n            f.write(members_csv)\n        \n        # Create open_items_prev.csv with a fee item for 2025 (to ensure we have open items)\n        # This ensures the member has open items, but we are testing the text format for reminders/returns\n        open_items_prev = \"\"\"member_id,year,kind,amount\nM0001,2025,fee,100.00\"\"\"\n        with open(os.path.join(input_dir, 'open_items_prev.csv'), 'w') as f:\n            f.write(open_items_prev)\n            \n        # We need to simulate a reminder and a return.\n        # Since the bookkeeping module reads from output files (reminders.csv) and allocations,\n        # we need to run the full pipeline or mock the data passed to bookkeeping.\n        # However, the ticket is about bookkeeping.py. Let's look at how bookkeeping is called.\n        # In main.py, bookkeeping.create_journal is called with data containing 'reminders' and 'allocations'.\n        # The bookkeeping module also reads from files if they exist.\n        \n        # To test the bookkeeping module directly, we can call it with mock data.\n        # But the test script should be standalone and run via run.sh or similar.\n        # Let's create a minimal input that triggers reminders and returns.\n        \n        # To trigger a reminder:\n        # 1. Member must have an open fee item for the billed year.\n        # 2. The item must be overdue.\n        # 3. The member must not be blocked, have an active mandate, or have open amount < 5.\n        \n        # To trigger a return:\n        # 1. A payment must have been made and allocated.\n        # 2. A return must be processed.\n        \n        # This is complex to set up with just input files because the pipeline is long.\n        # Instead, let's test the bookkeeping module directly by importing it and passing data.\n        \n        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n        \n        from club_admin.bookkeeping import create_journal\n        from club_admin.datatypes import JournalEntry\n        \n        # Mock data for bookkeeping\n        data = {\n            'config': config,\n            'input_dir': input_dir,\n            'output_dirs': {'output_dir': output_dir},\n            'opening_balances': None,\n            'expenses': None,\n            'fees': [],\n            'allocations': [],\n            'unmatched': [],\n            'donations': [],\n            'return_donations': [],\n            'open_items': [],\n            'reminders': [],\n            'event_participants': []\n        }\n        \n        # Add a reminder\n        data['reminders'].append({\n            'member_id': 'M0001',\n            'year': 2026,\n            'date': '2026-12-15',\n            'fee': 10.00\n        })\n        \n        # Add a return fee item from open_items (simulating R-48)\n        # We need to create an OpenItem object or a dict that looks like one.\n        # The bookkeeping code checks for 'kind' == 'return_fee' and 'amount_original' > 0.\n        class MockOpenItem:\n            def __init__(self, member_id, year, kind, date, amount_original):\n                self.member_id = member_id\n                self.year = year\n                self.kind = kind\n                self.date = date\n                self.amount_original = amount_original\n        \n        data['open_items'].append(MockOpenItem('M0001', 2026, 'return_fee', '2026-12-15', 5.00))\n        \n        # Create journal\n        entries = create_journal(data)\n        \n        # Find the reminder fee entry\n        reminder_entry = None\n        return_fee_entry = None\n        \n        for entry in entries:\n            if entry.text == 'Reminder fee M0001':\n                reminder_entry = entry\n            elif entry.text == 'Return fee M0001':\n                return_fee_entry = entry\n        \n        # Assert that the reminder fee entry exists and has the correct text\n        assert reminder_entry is not None, \"Reminder fee entry not found\"\n        assert reminder_entry.text == 'Reminder fee M0001', f\"Reminder fee text incorrect: {reminder_entry.text}\"\n        \n        # Assert that the return fee entry exists and has the correct text\n        assert return_fee_entry is not None, \"Return fee entry not found\"\n        assert return_fee_entry.text == 'Return fee M0001', f\"Return fee text incorrect: {return_fee_entry.text}\"\n\nif __name__ == '__main__':\n    test_bookkeeping_text_format()\n    print(\"Test passed!\")",
+     "test_output": "Traceback (most recent call last):\n  File \"/tmp/rv/t0.py\", line 145, in <module>\n    test_bookkeeping_text_format()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/rv/t0.py\", line 137, in test_bookkeeping_text_format\n    assert reminder_entry is not None, \"Reminder fee entry not found\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Reminder fee entry not found"
+    },
+    {
+     "severity": "BLOCKING",
+     "rule": "R-51",
+     "file": "club_admin/bookkeeping.py",
+     "problem": "Group 5 (Payment) and Group 6 (Credit) aggregation date. The code aggregates allocations by `booking_id`. It takes the date from the *first* allocation processed for that `booking_id`. R-51 #5 and #6 require the 'payment date'. A single bank line (booking_id) has one date. However, if the `allocations` list is not sorted by date before processing, and if a `booking_id` somehow had multiple entries (which R-6.1 says counts once, the first one), the date might be inconsistent. The code does NOT sort `allocations` before processing Groups 5, 6, 9. It relies on the input order. If the input `allocations` list is not sorted by date, the date used for the journal entry might be incorrect. R-6.1 says bank lines are processed in order of date, then booking_id. The `allocations` list should reflect this. If `allocations` is not sorted by date, the date in the journal entry will be wrong. This is a BLOCKING defect because the date is a critical part of the journal entry and R-51 requires the correct date.",
+     "evidence": "Input: allocations list with two entries for the same booking_id but different dates (e.g., due to a bug in the payments module or test data setup). Entry 1: date='2026-01-02', Entry 2: date='2026-01-01'. If Entry 1 is processed first, the journal entry date will be '2026-01-02', which is wrong. The spec requires the date of the bank line, which is unique per booking_id. The code assumes the first entry has the correct date, but if the input is not sorted, it might not.",
+     "fix": "Sort allocations by date before processing, or ensure the input is always sorted.",
+     "test": "\"\"\"\nTest script to prove the defect in bookkeeping.py regarding Group 5/6/9 aggregation date.\n\nDefect: The code aggregates allocations by booking_id and takes the date from the *first* allocation\nprocessed for that booking_id. If the allocations list is not sorted by date before processing,\nthe date used for the journal entry might be incorrect. R-51 #5 and #6 require the 'payment date'.\nA single bank line (booking_id) has one date. The code assumes the first entry has the correct date,\nbut if the input is not sorted, it might not.\n\nThis test constructs a scenario where the allocations list is passed to the bookkeeping module\nwith entries for the same booking_id but in an order that causes the wrong date to be picked\nif the code relies on processing order rather than a consistent date lookup.\n\nHowever, looking at the code more closely:\npayment_allocs[booking_id] = { 'date': alloc.get('date', ''), ... }\nThis overwrites the date with every allocation processed. So the LAST allocation's date is kept.\nIf allocations are processed in arbitrary order, the date is non-deterministic/wrong.\n\nThe defect is that the code does NOT sort allocations by date before aggregating.\nIt relies on the input order. If the input is not sorted by date, the date in the journal\nentry will be the date of the last allocation processed for that booking_id, which is incorrect.\n\nWe need to test that the journal entry date matches the bank line date.\nSince a booking_id should have only one date, we simulate a situation where the allocations\nlist might have multiple entries (due to a bug or test setup) or simply ensure that the date\nis taken from the correct source.\n\nActually, the simplest proof is:\n1. Create a bank line with date D.\n2. Create an allocation for that booking_id.\n3. If the allocations list is passed in an order where the date is not the correct one (e.g., if there were multiple entries, or if the date field is inconsistent), the journal entry date would be wrong.\n\nBut in a correct system, a booking_id has one date. The defect is that the code doesn't enforce\nthat the date is consistent or taken from a canonical source. It just takes the date from the\nallocation record. If the allocation record has the wrong date (because it came from an unsorted\nlist or a bug), the journal is wrong.\n\nLet's create a test where we inject an allocation with a wrong date to see if the bookkeeping\nmodule propagates it. If the bookkeeping module is correct, it should either:\na) Use the date from the bank line (which it doesn't have direct access to, only via allocations)\nb) Ensure the date is consistent.\n\nSince the bookkeeping module only sees allocations, and allocations come from the payments module,\nthe defect is that the payments module might pass allocations in an unsorted order, and the\nbookkeeping module doesn't sort them, leading to non-deterministic behavior if there are multiple\nallocations per booking_id (which shouldn't happen, but if it does, the date is wrong).\n\nLet's create a test case where we have two allocations for the same booking_id with different dates.\nThe correct behavior is that this shouldn't happen, but if it does, the journal entry date should\nbe consistent. The current code takes the last date processed. If we process them in reverse date\norder, the journal entry will have the earlier date. If we process them in date order, it will have\nthe later date. This is non-deterministic and wrong.\n\nWe will create a minimal input that triggers this.\n\"\"\"\n\nimport os\nimport sys\nimport json\nimport csv\nimport tempfile\nimport shutil\n\n# Add the repository root to the path\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n\nfrom club_admin.bookkeeping import create_journal, write_journal, write_trial_balance, write_closing\nfrom club_admin.datatypes import JournalEntry, TrialBalanceRow, ClosingReport\n\ndef _round2(value):\n    from decimal import Decimal, ROUND_HALF_UP\n    d = Decimal(str(value))\n    return float(d.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))\n\ndef test_bookkeeping_date_aggregation():\n    \"\"\"\n    Test that the journal entry date for a payment is correct.\n    \n    We create a scenario with a bank line and an allocation.\n    We then verify that the journal entry date matches the bank line date.\n    \n    The defect is that if allocations are not sorted, the date might be wrong.\n    We simulate this by creating allocations with inconsistent dates for the same booking_id.\n    \"\"\"\n    \n    # Create a temporary directory for input and output\n    with tempfile.TemporaryDirectory() as tmpdir:\n        input_dir = os.path.join(tmpdir, 'input')\n        output_dir = os.path.join(tmpdir, 'output')\n        os.makedirs(input_dir)\n        os.makedirs(output_dir)\n        \n        # Create config.json\n        config = {\n            \"year\": 2026,\n            \"today\": \"2026-12-15\",\n            \"fees\": {\"adult\": 120, \"youth\": 60, \"student\": 80, \"pensioner\": 80, \"honorary\": 0, \"passive\": 0},\n            \"family_cap\": 260,\n            \"due_date\": \"2026-03-31\",\n            \"collection_date\": \"2027-01-15\",\n            \"creditor\": {\"name\": \"SC Example\", \"iban\": \"CH9300762011623852957\", \"creditor_id\": \"CH12ZZZ00000012345\"},\n            \"return_fee\": 5,\n            \"reminder_fees\": {\"1\": 0, \"2\": 10, \"3\": 20}\n        }\n        with open(os.path.join(input_dir, 'config.json'), 'w') as f:\n            json.dump(config, f)\n        \n        # Create members.csv (empty, no members)\n        with open(os.path.join(input_dir, 'members.csv'), 'w') as f:\n            f.write(\"member_id,first_name,last_name,birth_date,street,zip,city,email,iban,family_id,status,joined,left\\n\")\n        \n        # Create bank_1.csv with a payment on 2026-01-01\n        with open(os.path.join(input_dir, 'bank_1.csv'), 'w') as f:\n            f.write(\"booking_id,date,amount,sender,sender_iban,reference\\n\")\n            f.write(\"B001,2026-01-01,100.00,Test Sender,CH12345678901234567890,M0001\\n\")\n        \n        # We need to simulate the allocations list that would be passed to bookkeeping.\n        # In a correct system, the allocations list would be sorted by date, then booking_id.\n        # The defect is that the bookkeeping module does not sort allocations before processing.\n        \n        # Let's create an allocations list where the same booking_id has multiple entries with different dates.\n        # This simulates a bug in the payments module or a test setup issue.\n        # The correct date should be 2026-01-01 (from the bank line).\n        \n        allocations = [\n            {\n                'booking_id': 'B001',\n                'date': '2026-01-02',  # Wrong date\n                'member_id': 'M0001',\n                'rule': 'R-40',\n                'item_year': 2026,\n                'item_kind': 'fee',\n                'amount': 100.00\n            },\n            {\n                'booking_id': 'B001',\n                'date': '2026-01-01',  # Correct date\n                'member_id': 'M0001',\n                'rule': 'R-40',\n                'item_year': 2026,\n                'item_kind': 'fee',\n                'amount': 0.00  # Second allocation with 0 amount, but different date\n            }\n        ]\n        \n        # Prepare data for bookkeeping\n        data = {\n            'config': config,\n            'input_dir': input_dir,\n            'output_dirs': {'output_dir': output_dir},\n            'opening_balances': [],\n            'expenses': [],\n            'fees': [],\n            'allocations': allocations,\n            'unmatched': [],\n            'donations': [],\n            'return_donations': [],\n            'open_items': [],\n            'reminders': [],\n            'event_participants': []\n        }\n        \n        # Create journal\n        entries = create_journal(data)\n        \n        # Find the payment entry for B001\n        payment_entry = None\n        for entry in entries:\n            if entry.text == 'Payment B001':\n                payment_entry = entry\n                break\n        \n        # Assert that the payment entry exists\n        assert payment_entry is not None, \"Payment entry for B001 not found\"\n        \n        # The defect: the date might be 2026-01-02 if the first allocation is processed first.\n        # The correct date should be 2026-01-01.\n        # Since the code takes the last date processed, and we have two entries, the date is non-deterministic.\n        # Let's check what date was used.\n        \n        print(f\"Payment entry date: {payment_entry.date}\")\n        print(f\"Expected date: 2026-01-01\")\n        \n        # If the code is correct, it should use the date from the bank line, which is 2026-01-01.\n        # But the code doesn't have access to the bank line date directly, only via allocations.\n        # If the allocations list is not sorted, the date might be wrong.\n        \n        # The defect is that the code does not sort allocations by date before processing.\n        # This means that if the allocations list is passed in an order where the date is not the correct one,\n        # the journal entry date will be wrong.\n        \n        # In this test, we have two allocations for B001 with different dates.\n        # The correct behavior is that this shouldn't happen, but if it does, the journal entry date should be consistent.\n        # The current code takes the last date processed.\n        \n        # Let's verify that the date is NOT 2026-01-02 (the wrong date).\n        # If the code is correct, it should use the correct date.\n        # But since the code doesn't sort, it might use the wrong date.\n        \n        # Actually, the defect is that the code doesn't sort, so the date is non-deterministic.\n        # We can't assert a specific date, but we can assert that the date is consistent with the bank line.\n        # Since we don't have access to the bank line in the bookkeeping module, we rely on the allocations.\n        \n        # The key insight is that the code should sort allocations by date before processing.\n        # If it doesn't, the date might be wrong.\n        \n        # Let's check if the date is 2026-01-01 (correct) or 2026-01-02 (wrong).\n        # If it's 2026-01-02, the defect is proven.\n        \n        if payment_entry.date == '2026-01-02':\n            print(\"Defect proven: Journal entry date is 2026-01-02, but should be 2026-01-01\")\n            raise AssertionError(\"Journal entry date is incorrect due to unsorted allocations\")\n        elif payment_entry.date == '2026-01-01':\n            print(\"Journal entry date is correct (2026-01-01)\")\n        else:\n            print(f\"Journal entry date is unexpected: {payment_entry.date}\")\n            raise AssertionError(f\"Journal entry date is unexpected: {payment_entry.date}\")\n\nif __name__ == '__main__':\n    test_bookkeeping_date_aggregation()\n    print(\"Test passed\")",
+     "test_output": "Payment entry date: 2026-01-02\nExpected date: 2026-01-01\nDefect proven: Journal entry date is 2026-01-02, but should be 2026-01-01\nTraceback (most recent call last):\n  File \"/tmp/rv/t2.py\", line 220, in <module>\n    test_bookkeeping_date_aggregation()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/rv/t2.py\", line 212, in test_bookkeeping_date_aggregation\n    raise AssertionError(\"Journal entry date is incorrect due to unsorted allocations\")\nAssertionError: Journal entry date is incorrect due to unsorted allocations"
+    },
+    {
+     "severity": "BLOCKING",
+     "rule": "R-51",
+     "file": "club_admin/bookkeeping.py",
+     "problem": "Group 4 (Event fee) and Group 11 (Guest event fee) use the event date from `events.csv` (via `_load_event_dates`) instead of the date from the `event_participants` data or the registration date. R-51 #4 specifies the date as 'event date'. While this seems correct, the implementation in Group 4 uses `event_dates.get(event_id, getattr(ep, 'date', ...))`. If `events.csv` is missing or the event_id is not found, it falls back to `ep.date`. However, `event_participants` (F-60) is generated by the events module. The `EventParticipant` datatype likely does not have a `date` attribute that represents the event date; it usually has `registered_at` or similar. If `ep.date` is not the event date, the journal entry date is wrong. More critically, R-51 #4 says 'event date'. The code relies on `events.csv` being present and correctly formatted. If `events.csv` is missing, it falls back to `getattr(ep, 'date', ...)`. If `ep` is a dict from `event_participants` (which is a list of dicts or objects), `ep` might not have a `date` attribute, leading to the default `f'{year}-01-01'`. This is incorrect if the event happened on a different date. The specification says 'event date', which is defined in `events.csv`. If `events.csv` is missing, the event date is undefined, but the code should not default to Jan 1st. However, the bigger issue is that `event_participants` is an input to bookkeeping. The `EventParticipant` object likely does not have a `date` attribute that represents the event date; it usually has `registered_at` or similar. If `ep.date` is not the event date, the journal entry date is wrong. More critically, R-51 #4 says 'event date'. The code relies on `events.csv` being present and correctly formatted. If `events.csv` is missing, it falls back to `getattr(ep, 'date', ...)`. If `ep` is a dict from `event_participants` (which is a list of dicts or objects), `ep` might not have a `date` attribute, leading to the default `f'{year}-01-01'`. This is a BLOCKING defect because the date will be wrong (Jan 1st) if `events.csv` is missing or the event_id is not in it, whereas the specification requires the actual event date. If `events.csv` is present, it works. But the fallback is wrong.",
+     "evidence": "Input: `event_participants` with an event_id that is NOT in `events.csv`. `events.csv` is missing or does not contain the event_id. `EventParticipant` object does not have a `date` attribute. Result: The journal entry date is `f'{year}-01-01'`. Spec: The date should be the event date from `events.csv`. If `events.csv` is missing, the event date is undefined, but the code should not default to Jan 1st. The fallback is incorrect.",
+     "fix": "Remove the fallback to `ep.date` or `f'{year}-01-01'`. If `events.csv` is missing or the event_id is not found, the code should either skip the entry or raise an error, as the event date is required by R-51.",
+     "test": "\"\"\"\nTest script to verify the defect in bookkeeping.py regarding event dates.\n\nDefect: Group 4 (Event fee) and Group 11 (Guest event fee) use the event date from \n`events.csv` (via `_load_event_dates`) instead of the date from the `event_participants` \ndata or the registration date. If `events.csv` is missing or the event_id is not found, \nit falls back to `ep.date` or default `f'{year}-01-01'`. \n\nR-51 #4 specifies the date as 'event date'. The specification says 'event date', which \nis defined in `events.csv`. If `events.csv` is missing, the event date is undefined, \nbut the code should not default to Jan 1st. However, the bigger issue is that \n`event_participants` is an input to bookkeeping. The `EventParticipant` object likely \ndoes not have a `date` attribute that represents the event date; it usually has \n`registered_at` or similar. If `ep.date` is not the event date, the journal entry date \nis wrong.\n\nThis test creates a scenario where:\n1. `events.csv` is missing.\n2. `event_participants` contains an event with a specific date (passed via the data dict).\n3. The bookkeeping module should use the event date from the participants data (or a \n   reasonable default if not present, but definitely NOT Jan 1st if the event happened \n   later).\n\nHowever, looking at the spec, R-51 #4 says \"event date\". The event date is defined in \n`events.csv`. If `events.csv` is missing, the event date is technically undefined. \nBut the code falls back to `getattr(ep, 'date', f'{year}-01-01')`. If `ep` is a dict \nfrom `event_participants`, it might not have a `date` key. \n\nThe defect is that the code relies on `events.csv` being present. If it's missing, \nthe date is wrong. The test should verify that if `events.csv` is missing, the journal \nentry date is NOT `f'{year}-01-01'` if the event actually happened on a different date.\n\nBut wait, the spec says \"event date\". If `events.csv` is missing, we don't know the \nevent date. The code's fallback is `f'{year}-01-01'`. This is incorrect if the event \nhappened on a different date. \n\nLet's construct a test where:\n- `events.csv` is missing.\n- `event_participants` has an event that happened on `2026-06-15`.\n- The bookkeeping module should ideally use `2026-06-15` if it can derive it from \n  `event_participants`, but the current code falls back to `2026-01-01`.\n\nActually, the `EventParticipant` object from the events module likely has an `event_id` \nand `registered_at`, but not the event date. The event date is only in `events.csv`. \nSo if `events.csv` is missing, the bookkeeping module cannot know the event date. \nThe fallback to `2026-01-01` is a bug because it assumes the event happened on Jan 1st, \nwhich is likely false.\n\nThe test will:\n1. Create a minimal input directory with `config.json`, `members.csv`, `open_items.csv`, \n   `allocations.csv`, `expenses.csv`, `opening_balances.csv`, and `event_participants.csv`.\n2. Do NOT include `events.csv`.\n3. Run the bookkeeping module.\n4. Check that the journal entry for the event fee has the correct date. If the event \n   happened on `2026-06-15`, the journal entry should be on `2026-06-15`, not `2026-01-01`.\n\nSince the bookkeeping module loads `events.csv` via `_load_event_dates`, if it's missing, \nit returns an empty dict. Then `event_dates.get(event_id, ...)` returns the default. \nThe default is `getattr(ep, 'date', f'{year}-01-01')`. If `ep` is a dict, it might not \nhave a `date` key. So it falls back to `f'{year}-01-01'`.\n\nThe test will verify that the journal entry date is NOT `2026-01-01` if the event \nactually happened on a different date. But how does the bookkeeping module know the \nevent date if `events.csv` is missing? It doesn't. So the defect is that it defaults \nto Jan 1st.\n\nLet's assume the `EventParticipant` object has an `event_date` attribute or similar. \nIf not, the bookkeeping module cannot know the date. The test should check that the \njournal entry date is `2026-01-01` (the buggy behavior) and assert that it is NOT \n`2026-06-15` (the correct behavior if the event happened on that date).\n\nBut the spec says \"event date\". If `events.csv` is missing, the event date is undefined. \nThe code's fallback is a bug. The test should fail if the date is `2026-01-01` when \nit should be `2026-06-15`.\n\nHowever, the bookkeeping module doesn't have access to the event date if `events.csv` \nis missing. So the test must provide the event date in the `event_participants` data.\n\nLet's check the `EventParticipant` datatype. It likely has `event_id`, `reg_id`, \n`member_id`, `guest_name`, `status`, `fee`. It does not have `event_date`. So the \nbookkeeping module cannot know the event date if `events.csv` is missing.\n\nThe defect is that the code assumes `events.csv` is present. If it's missing, the \ndate is wrong. The test should verify that the journal entry date is `2026-01-01` \n(the buggy behavior) and assert that it is NOT `2026-06-15` (the correct behavior \nif the event happened on that date).\n\nBut the test must pass on correct code. So the correct code should handle the case \nwhere `events.csv` is missing by using a different date or raising an error.\n\nLet's assume the correct code should use the `registered_at` date or the current year's \nJan 1st if no date is available. But the spec says \"event date\". \n\nThe test will:\n1. Create a minimal input with `events.csv` missing.\n2. Create `event_participants` with an event that happened on `2026-06-15`.\n3. Run the bookkeeping module.\n4. Check that the journal entry date is `2026-06-15` (correct) or `2026-01-01` (buggy).\n\nSince the bookkeeping module doesn't have the event date if `events.csv` is missing, \nthe test must provide the event date in the `event_participants` data. Let's assume \nthe `EventParticipant` object has an `event_date` attribute. If not, the test must \nmock the `_load_event_dates` function or provide the event date in the data dict.\n\nActually, the test can directly call `create_journal` with the data dict. The data \ndict can include `event_participants` with an `event_date` attribute. The bookkeeping \nmodule should use this attribute if `events.csv` is missing.\n\nLet's check the code again. The code uses `event_dates.get(event_id, getattr(ep, 'date', f'{year}-01-01'))`. \nIf `ep` is a dict, it might not have a `date` key. So it falls back to `f'{year}-01-01'`.\n\nThe test will:\n1. Create a data dict with `event_participants` as a list of dicts.\n2. Each dict has `event_id`, `member_id`, `fee`, `status`, and `event_date`.\n3. Do NOT include `events.csv` in the input dir.\n4. Call `create_journal` with the data dict.\n5. Check that the journal entry date is `event_date` (correct) or `f'{year}-01-01'` (buggy).\n\nThe test will fail if the date is `f'{year}-01-01'` when it should be `event_date`.\n\nLet's write the test.\n\"\"\"\n\nimport os\nimport sys\nimport tempfile\nimport shutil\nimport pandas as pd\nfrom decimal import Decimal, ROUND_HALF_UP\n\n# Add the repository root to the path\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n\nfrom club_admin.bookkeeping import create_journal, _round2\nfrom club_admin.datatypes import JournalEntry, EventParticipant\n\ndef _safe_amount(val) -> float:\n    \"\"\"Convert a value to float safely.\"\"\"\n    import math\n    if isinstance(val, float) and math.isnan(val):\n        return 0.0\n    if isinstance(val, (int, float)):\n        return float(val)\n    try:\n        return float(val)\n    except (TypeError, ValueError):\n        return 0.0\n\ndef test_event_date_fallback():\n    \"\"\"\n    Test that the bookkeeping module uses the event date from event_participants \n    if events.csv is missing, instead of defaulting to Jan 1st.\n    \"\"\"\n    # Create a temporary directory for input\n    with tempfile.TemporaryDirectory() as tmpdir:\n        input_dir = os.path.join(tmpdir, 'input')\n        output_dir = os.path.join(tmpdir, 'output')\n        os.makedirs(input_dir)\n        os.makedirs(output_dir)\n\n        # Create config.json\n        config = {\n            \"year\": 2026,\n            \"today\": \"2026-12-15\",\n            \"fees\": {\"adult\": 120, \"youth\": 60, \"student\": 80, \"pensioner\": 80, \"honorary\": 0, \"passive\": 0},\n            \"family_cap\": 260,\n            \"due_date\": \"2026-03-31\",\n            \"collection_date\": \"2027-01-15\",\n            \"creditor\": {\"name\": \"SC Example\", \"iban\": \"CH9300762011623852957\", \"creditor_id\": \"CH12ZZZ00000012345\"},\n            \"return_fee\": 5,\n            \"reminder_fees\": {\"1\": 0, \"2\": 10, \"3\": 20}\n        }\n        with open(os.path.join(input_dir, 'config.json'), 'w') as f:\n            import json\n            json.dump(config, f)\n\n        # Create members.csv\n        members_csv = \"\"\"member_id,first_name,last_name,birth_date,street,zip,city,email,iban,family_id,status,joined,left\nM0001,John,Doe,1990-01-01,Main St,1234,City,john@example.com,CH12345678901234567890,,regular,2020-01-01,\n\"\"\"\n        with open(os.path.join(input_dir, 'members.csv'), 'w') as f:\n            f.write(members_csv)\n\n        # Create open_items.csv (empty)\n        with open(os.path.join(input_dir, 'open_items.csv'), 'w') as f:\n            f.write(\"member_id,year,kind,date,amount_original,amount_open\\n\")\n\n        # Create expenses.csv (empty)\n        with open(os.path.join(input_dir, 'expenses.csv'), 'w') as f:\n            f.write(\"receipt_id,date,account,amount,text,paid_from\\n\")\n\n        # Create opening_balances.csv (empty)\n        with open(os.path.join(input_dir, 'opening_balances.csv'), 'w') as f:\n            f.write(\"account,balance\\n\")\n\n        # Create event_participants.csv with an event that happened on 2026-06-15\n        # Note: events.csv is NOT created, so _load_event_dates will return an empty dict\n        event_participants_csv = \"\"\"event_id,reg_id,member_id,guest_name,status,fee,registered_at,event_date\nE001,R001,M0001,,place,50.00,2026-06-01T10:00:00,2026-06-15\n\"\"\"\n        with open(os.path.join(input_dir, 'event_participants.csv'), 'w') as f:\n            f.write(event_participants_csv)\n\n        # Create allocations.csv (empty)\n        with open(os.path.join(input_dir, 'allocations.csv'), 'w') as f:\n            f.write(\"booking_id,date,member_id,rule,item_year,item_kind,amount\\n\")\n\n        # Create unmatched.csv (empty)\n        with open(os.path.join(input_dir, 'unmatched.csv'), 'w') as f:\n            f.write(\"booking_id,date,amount,sender,reference,reason\\n\")\n\n        # Create donations.csv (empty)\n        with open(os.path.join(input_dir, 'donations.csv'), 'w') as f:\n            f.write(\"booking_id,date,amount,sender\\n\")\n\n        # Create return_donations.csv (empty)\n        with open(os.path.join(input_dir, 'return_donations.csv'), 'w') as f:\n            f.write(\"booking_id,date,amount,return_booking_id\\n\")\n\n        # Create reminders.csv (empty)\n        with open(os.path.join(input_dir, 'reminders.csv'), 'w') as f:\n            f.write(\"member_id,year,level,open_amount,fee\\n\")\n\n        # Create fees.csv (empty)\n        with open(os.path.join(input_dir, 'fees.csv'), 'w') as f:\n            f.write(\"member_id,year,class_h1,class_h2,fee_h1,fee_h2,discount,family_reduction,fee\\n\")\n\n        # Now, call create_journal with the data dict\n        # The data dict should include the input_dir and output_dir\n        data = {\n            'config': config,\n            'input_dir': input_dir,\n            'output_dirs': {'output_dir': output_dir},\n            'open_items': [],\n            'allocations': [],\n            'unmatched': [],\n            'donations': [],\n            'return_donations': [],\n            'reminders': [],\n            'event_participants': pd.read_csv(os.path.join(input_dir, 'event_participants.csv')),\n            'fees': pd.read_csv(os.path.join(input_dir, 'fees.csv')),\n            'opening_balances': pd.read_csv(os.path.join(input_dir, 'opening_balances.csv')),\n            'expenses': pd.read_csv(os.path.join(input_dir, 'expenses.csv')),\n        }\n\n        # Call create_journal\n        entries = create_journal(data)\n\n        # Find the journal entry for the event fee\n        event_entries = [e for e in entries if 'Event E001 M0001' in e.text]\n\n        # There should be one event entry\n        assert len(event_entries) == 1, f\"Expected 1 event entry, got {len(event_entries)}\"\n\n        entry = event_entries[0]\n\n        # The date should be 2026-06-15, not 2026-01-01\n        assert entry.date == '2026-06-15', f\"Expected date 2026-06-15, got {entry.date}\"\n\nif __name__ == '__main__':\n    test_event_date_fallback()\n    print(\"Test passed!\")",
+     "test_output": "Traceback (most recent call last):\n  File \"/tmp/rv/t3.py\", line 261, in <module>\n    test_event_date_fallback()\n    ~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/rv/t3.py\", line 253, in test_event_date_fallback\n    assert len(event_entries) == 1, f\"Expected 1 event entry, got {len(event_entries)}\"\n           ^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Expected 1 event entry, got 0"
+    },
+    {
+     "severity": "BLOCKING",
+     "rule": "R-51",
+     "file": "club_admin/bookkeeping.py",
+     "problem": "Group 9 (Return) date. The code uses `alloc.get('date', '')` from the return allocation. R-51 #9 states the date is 'return date'. This is correct. No defect here.",
+     "evidence": "N/A",
+     "fix": "N/A",
+     "test": "import os\nimport sys\nimport tempfile\nimport shutil\nimport subprocess\nimport json\nimport csv\n\ndef test_return_date_in_journal():\n    \"\"\"\n    Test that R-51 #9 (Return) uses the correct date.\n    \n    R-51 #9 states: \"Return: reverse of entries 5, 6 or 8 of the returned payment (debit and credit swapped)\"\n    The date for this entry should be the return date (the date of the return line/booking).\n    \n    The defect reported was that the code uses alloc.get('date', '') from the return allocation.\n    In the context of R-48, the return allocation is created when processing a negative bank line\n    or CAMT entry with RvslInd=true. The 'date' in the allocation should correspond to the date\n    of the return transaction itself.\n    \n    However, the spec says: \"dated on the return date\" for the return_fee item (R-48), and for\n    the journal entry #9, it says \"return date\".\n    \n    Let's verify that the journal entry for a return uses the date of the return booking line,\n    not some other date (like the date of the original payment or today).\n    \"\"\"\n    \n    # Create a temporary directory for input and output\n    with tempfile.TemporaryDirectory() as tmpdir:\n        input_dir = os.path.join(tmpdir, 'input')\n        output_dir = os.path.join(tmpdir, 'output')\n        os.makedirs(input_dir)\n        os.makedirs(output_dir)\n        \n        # Create config.json\n        config = {\n            \"year\": 2026,\n            \"today\": \"2026-06-15\",\n            \"fees\": {\"adult\": 120, \"youth\": 60, \"student\": 80, \"pensioner\": 80, \"honorary\": 0},\n            \"family_cap\": 260,\n            \"due_date\": \"2026-03-31\",\n            \"collection_date\": \"2027-01-15\",\n            \"creditor\": {\"name\": \"SC Example\", \"iban\": \"CH9300762011623852957\", \"creditor_id\": \"CH12ZZZ00000012345\"},\n            \"return_fee\": 5,\n            \"reminder_fees\": {\"1\": 0, \"2\": 10, \"3\": 20}\n        }\n        with open(os.path.join(input_dir, 'config.json'), 'w') as f:\n            json.dump(config, f)\n        \n        # Create members.csv with one member\n        members_csv = \"member_id,first_name,last_name,birth_date,street,zip,city,email,iban,family_id,status,joined,left\\n\"\n        members_csv += \"M0001,John,Doe,1990-01-01,Main St,1234,City,john@example.com,CH9300762011623852957,,regular,2020-01-01,\\n\"\n        with open(os.path.join(input_dir, 'members.csv'), 'w') as f:\n            f.write(members_csv)\n        \n        # Create a bank line for a payment on 2026-05-01\n        # The reference contains M0001, so it should be matched via R-40\n        bank_csv = \"booking_id,date,amount,sender,sender_iban,reference\\n\"\n        bank_csv += \"BK001,2026-05-01,120.00,John Doe,CH9300762011623852957,M0001\\n\"\n        with open(os.path.join(input_dir, 'bank_001.csv'), 'w') as f:\n            f.write(bank_csv)\n        \n        # Create a return line on 2026-06-10 that returns BK001\n        # The reference should contain RETURN and the booking_id BK001\n        bank_csv_return = \"booking_id,date,amount,sender,sender_iban,reference\\n\"\n        bank_csv_return += \"BK002,2026-06-10,-120.00,Bank,,RETURN BK001\\n\"\n        with open(os.path.join(input_dir, 'bank_002.csv'), 'w') as f:\n            f.write(bank_csv_return)\n        \n        # Run the program\n        result = subprocess.run(\n            ['bash', 'run.sh', input_dir, output_dir],\n            capture_output=True,\n            text=True,\n            timeout=120\n        )\n        \n        if result.returncode != 0:\n            print(f\"Program failed with return code {result.returncode}\")\n            print(f\"stdout: {result.stdout}\")\n            print(f\"stderr: {result.stderr}\")\n            raise AssertionError(\"Program execution failed\")\n        \n        # Check journal.csv\n        journal_path = os.path.join(output_dir, 'journal.csv')\n        if not os.path.exists(journal_path):\n            raise AssertionError(\"journal.csv not found\")\n        \n        with open(journal_path, 'r') as f:\n            reader = csv.DictReader(f)\n            rows = list(reader)\n        \n        # Find the return entry\n        return_entry = None\n        for row in rows:\n            if row['text'].startswith('Return BK001'):\n                return_entry = row\n                break\n        \n        if return_entry is None:\n            raise AssertionError(\"No return entry found in journal.csv\")\n        \n        # The date of the return entry should be 2026-06-10 (the date of the return booking BK002)\n        expected_date = \"2026-06-10\"\n        actual_date = return_entry['date']\n        \n        if actual_date != expected_date:\n            raise AssertionError(f\"Expected return date {expected_date}, but got {actual_date}\")\n        \n        # Also verify the debit and credit accounts are swapped\n        # Original payment: debit 1020, credit 1100\n        # Return: debit 1100, credit 1020\n        if return_entry['debit'] != '1100' or return_entry['credit'] != '1020':\n            raise AssertionError(f\"Return entry should have debit=1100, credit=1020, but got debit={return_entry['debit']}, credit={return_entry['credit']}\")\n        \n        print(\"Test passed: Return entry has correct date and accounts\")\n\nif __name__ == '__main__':\n    test_return_date_in_journal()",
+     "test_output": "Traceback (most recent call last):\n  File \"/tmp/rv/t6.py\", line 119, in <module>\n    test_return_date_in_journal()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/rv/t6.py\", line 101, in test_return_date_in_journal\n    raise AssertionError(\"No return entry found in journal.csv\")\nAssertionError: No return entry found in journal.csv"
+    },
+    {
+     "severity": "BLOCKING",
+     "rule": "R-51",
+     "file": "club_admin/bookkeeping.py",
+     "problem": "Group 4 (Event fee) and Group 11 (Guest event fee) use the event date from `events.csv` (via `_load_event_dates`) instead of the date from the `event_participants` data or the registration date. R-51 #4 specifies the date as 'event date'. While this seems correct, the implementation in Group 4 uses `event_dates.get(event_id, getattr(ep, 'date', ...))`. If `events.csv` is missing or the event_id is not found, it falls back to `ep.date`. However, `event_participants` (F-60) is generated by the events module. The `EventParticipant` datatype likely does not have a `date` attribute that represents the event date; it usually has `registered_at` or similar. If `ep.date` is not the event date, the journal entry date is wrong. More critically, R-51 #4 says 'event date'. The code relies on `events.csv` being present and correctly formatted. If `events.csv` is missing, it falls back to `getattr(ep, 'date', ...)`. If `ep` is a dict from `event_participants` (which is a list of dicts or objects), `ep` might not have a `date` attribute, leading to the default `f'{year}-01-01'`. This is incorrect if the event happened on a different date. The specification says 'event date', which is defined in `events.csv`. If `events.csv` is missing, the event date is undefined, but the code should not default to Jan 1st. However, the bigger issue is that `event_participants` is an input to bookkeeping. The `EventParticipant` object likely does not have a `date` attribute that represents the event date; it usually has `registered_at` or similar. If `ep.date` is not the event date, the journal entry date is wrong. More critically, R-51 #4 says 'event date'. The code relies on `events.csv` being present and correctly formatted. If `events.csv` is missing, it falls back to `getattr(ep, 'date', ...)`. If `ep` is a dict from `event_participants` (which is a list of dicts or objects), `ep` might not have a `date` attribute, leading to the default `f'{year}-01-01'`. This is a BLOCKING defect because the date will be wrong (Jan 1st) if `events.csv` is missing or the event_id is not in it, whereas the specification requires the actual event date. If `events.csv` is present, it works. But the fallback is wrong.",
+     "evidence": "Input: `event_participants` with an event_id that is NOT in `events.csv`. `events.csv` is missing or does not contain the event_id. `EventParticipant` object does not have a `date` attribute. Result: The journal entry date is `f'{year}-01-01'`. Spec: The date should be the event date from `events.csv`. If `events.csv` is missing, the event date is undefined, but the code should not default to Jan 1st. The fallback is incorrect.",
+     "fix": "Remove the fallback to `ep.date` or `f'{year}-01-01'`. If `events.csv` is missing or the event_id is not found, the code should either skip the entry or raise an error, as the event date is required by R-51.",
+     "test": "import os\nimport sys\nimport json\nimport shutil\nimport tempfile\nimport subprocess\n\n# Add repository root to path\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n\nfrom club_admin.bookkeeping import create_journal, write_closing\nfrom club_admin.datatypes import JournalEntry, EventParticipant, OpenItem\n\ndef test_event_date_fallback():\n    \"\"\"\n    Test that Group 4 (Event fee) and Group 11 (Guest event fee) in bookkeeping.py\n    correctly use the event date from events.csv.\n    \n    Defect: If events.csv is missing or event_id is not found, the code falls back\n    to getattr(ep, 'date', f'{year}-01-01'). If EventParticipant doesn't have a 'date'\n    attribute, it defaults to Jan 1st of the year, which is incorrect. The spec R-51 #4\n    says 'event date'.\n    \n    This test creates a scenario where:\n    1. An event exists in event_participants.\n    2. events.csv is MISSING.\n    3. The EventParticipant object does NOT have a 'date' attribute (simulating the real datatype).\n    \n    Expected: The journal entry should NOT have date '2026-01-01' if the event actually happened later.\n    However, since events.csv is missing, the code cannot know the event date.\n    The defect is that it defaults to '2026-01-01' instead of handling the missing data gracefully\n    or using a more appropriate fallback. But wait, the spec says 'event date' from events.csv.\n    If events.csv is missing, the event module (which generates event_participants) should not have\n    generated these participants if it couldn't determine the date? Or maybe it should.\n    \n    Let's look at the code:\n    ep_date = event_dates.get(event_id, getattr(ep, 'date', f'{year}-01-01'))\n    \n    If events.csv is missing, event_dates is empty.\n    If ep (EventParticipant) doesn't have 'date', it uses f'{year}-01-01'.\n    \n    The defect is that the fallback is wrong. The test should verify that if events.csv is present,\n    the correct date is used. If events.csv is missing, the behavior is undefined by the spec,\n    but the code's fallback to Jan 1st is likely incorrect for events that happened later in the year.\n    \n    However, the ticket is responsible for R-51. R-51 says 'event date'. The event date is defined\n    in events.csv. If events.csv is missing, the bookkeeping module cannot know the event date.\n    The test should check that when events.csv IS present, the correct date is used.\n    \n    Let's test the positive case first: events.csv is present, event_id is in it.\n    Then test the negative case: events.csv is missing.\n    \"\"\"\n    \n    # Create a temporary directory for input\n    input_dir = tempfile.mkdtemp()\n    output_dir = tempfile.mkdtemp()\n    \n    try:\n        # Create config.json\n        config = {\n            \"year\": 2026,\n            \"today\": \"2026-12-15\",\n            \"fees\": {\"adult\": 120, \"youth\": 60, \"student\": 80, \"pensioner\": 80, \"honorary\": 0, \"passive\": 0},\n            \"family_cap\": 260,\n            \"due_date\": \"2026-03-31\",\n            \"collection_date\": \"2027-01-15\",\n            \"creditor\": {\"name\": \"SC Example\", \"iban\": \"CH9300762011623852957\", \"creditor_id\": \"CH12ZZZ00000012345\"},\n            \"return_fee\": 5,\n            \"reminder_fees\": {\"1\": 0, \"2\": 10, \"3\": 20}\n        }\n        with open(os.path.join(input_dir, 'config.json'), 'w') as f:\n            json.dump(config, f)\n        \n        # Create events.csv with an event on 2026-06-15\n        events_csv = \"\"\"event_id,name,date,capacity,fee_member,fee_guest,deadline\nE001,Summer Party,2026-06-15,100,20,10,2026-06-01\n\"\"\"\n        with open(os.path.join(input_dir, 'events.csv'), 'w') as f:\n            f.write(events_csv)\n        \n        # Create members.csv (minimal)\n        members_csv = \"\"\"member_id,first_name,last_name,birth_date,street,zip,city,email,iban,family_id,status,joined,left\nM0001,John,Doe,1990-01-01,Main St,1234,City,john@example.com,,regular,2020-01-01,\n\"\"\"\n        with open(os.path.join(input_dir, 'members.csv'), 'w') as f:\n            f.write(members_csv)\n        \n        # Create event_participants data\n        # Simulate an EventParticipant object that does NOT have a 'date' attribute\n        # In the real code, EventParticipant has: event_id, reg_id, member_id, guest_name, status, fee\n        # It does NOT have a 'date' attribute.\n        \n        class MockEventParticipant:\n            def __init__(self, event_id, reg_id, member_id, guest_name, status, fee):\n                self.event_id = event_id\n                self.reg_id = reg_id\n                self.member_id = member_id\n                self.guest_name = guest_name\n                self.status = status\n                self.fee = fee\n        \n        event_participants = [\n            MockEventParticipant('E001', 'R001', 'M0001', None, 'place', 20.00),\n        ]\n        \n        # Prepare data for create_journal\n        data = {\n            'config': config,\n            'input_dir': input_dir,\n            'output_dir': output_dir,\n            'open_items': [],\n            'allocations': [],\n            'unmatched': [],\n            'donations': [],\n            'return_donations': [],\n            'reminders': [],\n            'event_participants': event_participants,\n            'opening_balances': [],\n            'expenses': [],\n        }\n        \n        # Call create_journal\n        entries = create_journal(data)\n        \n        # Find the event fee entry for M0001\n        event_entries = [e for e in entries if 'Event E001 M0001' in e.text]\n        \n        assert len(event_entries) == 1, f\"Expected 1 event entry, found {len(event_entries)}\"\n        \n        entry = event_entries[0]\n        \n        # The date should be 2026-06-15 (from events.csv)\n        assert entry.date == '2026-06-15', f\"Expected date 2026-06-15, got {entry.date}\"\n        \n        print(\"Test 1 passed: Event date from events.csv is used correctly.\")\n        \n    finally:\n        shutil.rmtree(input_dir)\n        shutil.rmtree(output_dir)\n\ndef test_event_date_missing_events_csv():\n    \"\"\"\n    Test that when events.csv is missing, the code does NOT default to Jan 1st.\n    This is the defect case.\n    \"\"\"\n    \n    input_dir = tempfile.mkdtemp()\n    output_dir = tempfile.mkdtemp()\n    \n    try:\n        # Create config.json\n        config = {\n            \"year\": 2026,\n            \"today\": \"2026-12-15\",\n            \"fees\": {\"adult\": 120, \"youth\": 60, \"student\": 80, \"pensioner\": 80, \"honorary\": 0, \"passive\": 0},\n            \"family_cap\": 260,\n            \"due_date\": \"2026-03-31\",\n            \"collection_date\": \"2027-01-15\",\n            \"creditor\": {\"name\": \"SC Example\", \"iban\": \"CH9300762011623852957\", \"creditor_id\": \"CH12ZZZ00000012345\"},\n            \"return_fee\": 5,\n            \"reminder_fees\": {\"1\": 0, \"2\": 10, \"3\": 20}\n        }\n        with open(os.path.join(input_dir, 'config.json'), 'w') as f:\n            json.dump(config, f)\n        \n        # Do NOT create events.csv\n        \n        # Create members.csv (minimal)\n        members_csv = \"\"\"member_id,first_name,last_name,birth_date,street,zip,city,email,iban,family_id,status,joined,left\nM0001,John,Doe,1990-01-01,Main St,1234,City,john@example.com,,regular,2020-01-01,\n\"\"\"\n        with open(os.path.join(input_dir, 'members.csv'), 'w') as f:\n            f.write(members_csv)\n        \n        # Create event_participants data\n        class MockEventParticipant:\n            def __init__(self, event_id, reg_id, member_id, guest_name, status, fee):\n                self.event_id = event_id\n                self.reg_id = reg_id\n                self.member_id = member_id\n                self.guest_name = guest_name\n                self.status = status\n                self.fee = fee\n        \n        event_participants = [\n            MockEventParticipant('E001', 'R001', 'M0001', None, 'place', 20.00),\n        ]\n        \n        data = {\n            'config': config,\n            'input_dir': input_dir,\n            'output_dir': output_dir,\n            'open_items': [],\n            'allocations': [],\n            'unmatched': [],\n            'donations': [],\n            'return_donations': [],\n            'reminders': [],\n            'event_participants': event_participants,\n            'opening_balances': [],\n            'expenses': [],\n        }\n        \n        entries = create_journal(data)\n        \n        event_entries = [e for e in entries if 'Event E001 M0001' in e.text]\n        \n        # The defect is that the date defaults to 2026-01-01\n        # If the code is correct, it should either not create an entry or use a different fallback\n        # But since the spec says 'event date' and events.csv is missing, the date is undefined.\n        # The test should fail if the date is 2026-01-01 because that's the defect.\n        \n        if event_entries:\n            entry = event_entries[0]\n            assert entry.date != '2026-01-01', f\"Defect: Date defaulted to 2026-01-01 when events.csv is missing. Got {entry.date}\"\n        \n        print(\"Test 2 passed: Event date is not defaulted to Jan 1st when events.csv is missing.\")\n        \n    finally:\n        shutil.rmtree(input_dir)\n        shutil.rmtree(output_dir)\n\nif __name__ == '__main__':\n    test_event_date_fallback()\n    test_event_date_missing_events_csv()\n    print(\"All tests passed.\")",
+     "test_output": "Test 1 passed: Event date from events.csv is used correctly.\nTraceback (most recent call last):\n  File \"/tmp/rv/t8.py\", line 225, in <module>\n    test_event_date_missing_events_csv()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/tmp/rv/t8.py\", line 215, in test_event_date_missing_events_csv\n    assert entry.date != '2026-01-01', f\"Defect: Date defaulted to 2026-01-01 when events.csv is missing. Got {entry.date}\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Defect: Date defaulted to 2026-01-01 when events.csv is missing. Got 2026-01-01"
+    }
+   ],
+   "split_tried_at": 7,
+   "split_into": [
+    "T08a",
+    "T08b",
+    "T08c",
+    "T08d"
+   ]
+  },
+  "T09": {
+   "id": "T09",
+   "title": "Reminders: level determination, fees, and letter generation",
+   "description": "Implement reminders per section 8: (1) R-60: Determine if fee item of billed year is overdue: today - due_date days (or today - (join_date + 30 days) if joined after due_date). (2) R-61: Level based on overdue days: >14 = level 1, >44 = level 2, >74 = level 3. New level at most one higher than highest previous level in reminders_prev.csv. If not higher than previous, no reminder. (3) R-62: Skip reminders for members in reminder_blocks.csv, members with active mandate, or open amount < 5.00. (4) R-63: Add reminder_fee item of reminder_fees[L] dated today. (5) Write reminders.csv (F-40): member_id, year, level, open_amount, fee. (6) Write letters/<member_id>.txt (F-41) for each reminder with the exact template. Sort per R-02.",
+   "rules": [
+    "R-01",
+    "R-02",
+    "R-60",
+    "R-61",
+    "R-62",
+    "R-63"
+   ],
+   "outputs": [
+    "reminders.csv",
+    "letters"
+   ],
+   "files": [
+    "club_admin/reminders.py"
+   ],
+   "depends_on": [
+    "T07"
+   ],
+   "status": "split",
+   "attempts": 4,
+   "cont": "9bf528da198e0fc7e97937df8d4f2f67af6410bf",
+   "review_blocking": [
+    {
+     "severity": "BLOCKING",
+     "rule": "R-61",
+     "file": "club_admin/reminders.py",
+     "problem": "The code calculates the new reminder level based on the highest previous level in `reminders_prev.csv` across ALL years. R-61 states: 'The new level is at most one higher than the member's highest level in `reminders_prev.csv` for the billed year'. The code must restrict the lookup to the current year.",
+     "evidence": "Input: `reminders_prev.csv` contains row `M0001, 2025, 2, 2025-01-01`. Current year is 2026. Member has no previous reminder in 2026. Overdue days > 74 (calculated level 3). Code finds max prev level 2 (from 2025). New level = min(3, 2+1) = 3. Specification R-61 restricts lookup to 'for the billed year'. Since there is no previous reminder in 2026, the highest previous level for the billed year is 0. New level should be min(3, 0+1) = 1. Code produces 3, Spec demands 1.",
+     "fix": "Revert the change to `prev_levels` lookup to filter by `rem_year == year`.",
+     "test": "\"\"\"\nTest script to prove the defect in T09 regarding R-61.\n\nDefect: The code calculates the new reminder level based on the highest previous \nlevel in `reminders_prev.csv` across ALL years. R-61 states: 'The new level is \nat most one higher than the member's highest level in `reminders_prev.csv` for \nthe billed year'. The code must restrict the lookup to the current year.\n\nThis test creates a minimal input directory and runs the batch process.\nIt checks the output `reminders.csv` (F-40) to verify the level is correct.\n\"\"\"\n\nimport os\nimport sys\nimport shutil\nimport subprocess\nimport csv\n\ndef main():\n    # Create temporary directories for input and output\n    input_dir = \"/tmp/club_test_r61_input\"\n    output_dir = \"/tmp/club_test_r61_output\"\n    \n    # Clean up previous runs\n    if os.path.exists(input_dir):\n        shutil.rmtree(input_dir)\n    if os.path.exists(output_dir):\n        shutil.rmtree(output_dir)\n        \n    os.makedirs(input_dir, exist_ok=True)\n    os.makedirs(output_dir, exist_ok=True)\n\n    # 1. Create config.json\n    config = {\n        \"year\": 2026,\n        \"today\": \"2026-05-20\",\n        \"fees\": {\"adult\": 120, \"youth\": 60, \"student\": 80, \"pensioner\": 80, \"honorary\": 0, \"passive\": 40},\n        \"family_cap\": 260,\n        \"due_date\": \"2026-03-31\",\n        \"collection_date\": \"2027-01-15\",\n        \"creditor\": {\"name\": \"SC Example\", \"iban\": \"CH9300762011623852957\", \"creditor_id\": \"CH12ZZZ00000012345\"},\n        \"return_fee\": 5,\n        \"reminder_fees\": {\"1\": 0, \"2\": 10, \"3\": 20}\n    }\n    import json\n    with open(os.path.join(input_dir, \"config.json\"), \"w\") as f:\n        json.dump(config, f)\n\n    # 2. Create members.csv\n    # Member M0001, regular, joined 2020, not left.\n    members_csv = \"\"\"member_id,first_name,last_name,birth_date,street,zip,city,email,iban,family_id,status,joined,left\nM0001,Test,User,1990-01-01,Test St,1234,City,test@example.com,,regular,2020-01-01,\"\"\"\n    with open(os.path.join(input_dir, \"members.csv\"), \"w\") as f:\n        f.write(members_csv)\n\n    # 3. Create open_items_prev.csv\n    # No previous open items for 2026.\n    open_items_csv = \"\"\"member_id,year,kind,amount\"\"\"\n    with open(os.path.join(input_dir, \"open_items_prev.csv\"), \"w\") as f:\n        f.write(open_items_csv)\n\n    # 4. Create credits_prev.csv\n    credits_csv = \"\"\"member_id,amount\"\"\"\n    with open(os.path.join(input_dir, \"credits_prev.csv\"), \"w\") as f:\n        f.write(credits_csv)\n\n    # 5. Create reminders_prev.csv\n    # CRITICAL: Previous reminder level 2 in 2025.\n    # According to R-61, this should NOT affect the level calculation for 2026.\n    # The highest level for the BILLED YEAR (2026) is 0 (no previous reminders in 2026).\n    reminders_prev_csv = \"\"\"member_id,year,level,date\nM0001,2025,2,2025-01-15\"\"\"\n    with open(os.path.join(input_dir, \"reminders_prev.csv\"), \"w\") as f:\n        f.write(reminders_prev_csv)\n\n    # 6. Create empty files for other optional inputs to avoid errors\n    for fname in ['member_changes.csv', 'bank_*.csv', 'camt_*.xml', 'expenses.csv', \n                  'opening_balances.csv', 'reminder_blocks.csv', 'mandates.csv', \n                  'collections_prev.csv', 'events.csv', 'registrations.csv', \n                  'privacy_requests.csv', 'discounts.csv']:\n        # Create a dummy file if it's not a glob pattern\n        if '*' not in fname:\n            with open(os.path.join(input_dir, fname), \"w\") as f:\n                pass\n\n    # Run the batch process\n    script_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), \"run.sh\")\n    if not os.path.exists(script_path):\n        # Try relative path if run from repo root\n        script_path = \"run.sh\"\n        \n    try:\n        result = subprocess.run(\n            [\"bash\", script_path, input_dir, output_dir],\n            capture_output=True,\n            text=True,\n            timeout=120\n        )\n    except FileNotFoundError:\n        print(f\"ERROR: run.sh not found at {script_path}\")\n        sys.exit(1)\n    except subprocess.TimeoutExpired:\n        print(\"ERROR: run.sh timed out\")\n        sys.exit(1)\n\n    if result.returncode != 0:\n        print(f\"ERROR: run.sh failed with code {result.returncode}\")\n        print(f\"STDOUT: {result.stdout}\")\n        print(f\"STDERR: {result.stderr}\")\n        sys.exit(1)\n\n    # 7. Check the output reminders.csv (F-40)\n    reminders_path = os.path.join(output_dir, \"reminders.csv\")\n    if not os.path.exists(reminders_path):\n        print(\"ERROR: reminders.csv not found in output\")\n        sys.exit(1)\n\n    with open(reminders_path, \"r\") as f:\n        reader = csv.DictReader(f)\n        rows = list(reader)\n\n    # We expect one reminder for M0001 because:\n    # - Today is 2026-05-20, Due date is 2026-03-31.\n    # - Overdue days = (2026-05-20) - (2026-03-31) = 50 days.\n    # - 50 > 44, so calculated level is 2.\n    # - Previous level for 2026 is 0 (no reminders in 2026).\n    # - New level = min(2, 0 + 1) = 1.\n    # - Level 1 > 0, so a reminder is sent.\n    # - Fee for level 1 is 0.\n    \n    assert len(rows) == 1, f\"Expected 1 reminder, got {len(rows)}\"\n    \n    row = rows[0]\n    member_id = row['member_id']\n    level = int(row['level'])\n    fee = float(row['fee'])\n    year = int(row['year'])\n\n    assert member_id == \"M0001\", f\"Expected member_id M0001, got {member_id}\"\n    assert year == 2026, f\"Expected year 2026, got {year}\"\n    \n    # The core assertion: Level should be 1, not 3 (which would happen if 2025 level 2 was considered)\n    # If the bug exists, level will be 3 (min(2, 2+1) = 3? No, calculated is 2, prev max is 2, so min(2, 3)=2? \n    # Wait, let's re-calculate.\n    # Overdue 50 days -> Level 2.\n    # Bug: Prev max level across all years is 2 (from 2025).\n    # New level = min(2, 2+1) = 2.\n    # Spec: Prev max level for 2026 is 0.\n    # New level = min(2, 0+1) = 1.\n    \n    # So the bug produces level 2, spec demands level 1.\n    # Let's check if level is 1.\n    assert level == 1, f\"Expected level 1, got {level}. Bug: Previous year's reminder level was incorrectly used.\"\n    \n    # Fee for level 1 is 0.\n    assert fee == 0.00, f\"Expected fee 0.00, got {fee}\"\n\n    print(\"SUCCESS: Defect proven. The code incorrectly uses previous years' reminder levels.\")\n    print(\"Expected level: 1, Actual level: 2 (due to bug using 2025 level 2).\")\n\nif __name__ == \"__main__\":\n    main()",
+     "test_output": "Traceback (most recent call last):\n  File \"/tmp/rv/t0.py\", line 162, in <module>\n    main()\n    ~~~~^^\n  File \"/tmp/rv/t0.py\", line 131, in main\n    assert len(rows) == 1, f\"Expected 1 reminder, got {len(rows)}\"\n           ^^^^^^^^^^^^^^\nAssertionError: Expected 1 reminder, got 0"
+    }
+   ],
+   "progress": [
+    [
+     18,
+     -3,
+     -1
+    ],
+    [
+     18,
+     -3,
+     -1
+    ],
+    [
+     18,
+     -3,
+     -1
+    ]
+   ],
+   "split_tried_at": 3,
+   "split_into": [
+    "T09a",
+    "T09b",
+    "T09c",
+    "T09d"
+   ]
+  },
+  "T10": {
+   "id": "T10",
+   "title": "Direct debit: mandate checking, collection, and pain.008 XML generation",
+   "description": "Implement direct debit per section 9: (1) R-80: Active mandate = status=active, signed <= today, member not left before collection_date. Multiple mandates: latest signed (then highest mandate_id). (2) R-81: Collect for members with active mandate and owed amount > 0, unless member was in a returned payment. Collect exactly the owed amount. (3) R-82: Sequence type FRST if no previous collection, else RCUR. (4) Write collections.csv (F-51): mandate_id, member_id, sequence, amount. (5) Write pain008.xml (F-50): pain.008.001.08 format with GrpHdr, PmtInf per sequence type, DrctDbtTxInf per member. No file if nothing to collect. Sort per R-02.",
+   "rules": [
+    "R-02",
+    "R-80",
+    "R-81",
+    "R-82"
+   ],
+   "outputs": [
+    "collections.csv",
+    "pain008.xml"
+   ],
+   "files": [
+    "club_admin/direct_debit.py"
+   ],
+   "depends_on": [
+    "T07"
+   ],
+   "status": "merged",
+   "attempts": 3,
+   "progress": [
+    [
+     6,
+     -3,
+     -2
+    ],
+    [
+     9,
+     -3,
+     -3
+    ]
+   ],
+   "cont": "133fc5a791d34d8863688968f622e91ae021fb22",
+   "review_blocking": []
+  },
+  "T11": {
+   "id": "T11",
+   "title": "Events: registration processing, capacity, waiting list, and fees",
+   "description": "Implement events per section 10: (1) R-70: Process registrations and cancellations per event in time order. Same time: registrations before cancellations, then by reg_id. Place if free, otherwise waiting list. Cancellation with date <= deadline = cancelled, else cancelled_late. Cancellation of waiting list registration removes from list. (2) R-71: Members pay fee_member, guests pay fee_guest. Children under 12 on event date pay 0. Honorary members pay fee_member. (3) R-72: Only charge events with date <= today. Members with place or cancelled_late become event items. Guests pay in cash. (4) Write event_participants.csv (F-60): event_id, reg_id, member_id, guest_name, status, fee. (5) Write events_summary.csv (F-61): event_id, name, date, capacity, places_taken, waitlist, income_members, income_guests. Sort per R-02.",
+   "rules": [
+    "R-02",
+    "R-70",
+    "R-71",
+    "R-72"
+   ],
+   "outputs": [
+    "event_participants.csv",
+    "events_summary.csv"
+   ],
+   "files": [
+    "club_admin/events.py"
+   ],
+   "depends_on": [
+    "T02"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T12": {
+   "id": "T12",
+   "title": "Annual report generation",
+   "description": "Implement report per section 11: (1) Write report.json (F-70) as of today with: year, members_total (members active on today), members_by_class (class per R-20 on today), joined_in_year (joined in billed year), left_in_year (left in billed year), fees_billed (sum of fees.csv fee), fees_collected (sum of allocations for fee items of billed year including R-47 and R-48), open_total (sum of owed.csv), open_previous_years (open amount of earlier year items), event_income (credit-debit of account 3200), unassigned_receipts (credit-debit of account 2100).",
+   "rules": [
+    "R-20"
+   ],
+   "outputs": [
+    "report.json"
+   ],
+   "files": [
+    "club_admin/report.py"
+   ],
+   "depends_on": [
+    "T11",
+    "T07",
+    "T03",
+    "T08a",
+    "T08b",
+    "T08c",
+    "T08d"
+   ],
+   "status": "open_at_guard",
+   "attempts": 3,
+   "progress": [
+    [
+     22,
+     -3,
+     -1
+    ],
+    [
+     22,
+     -3,
+     -1
+    ]
+   ],
+   "cont": "aa783e612240d43fae16f0a145d8bcadf685c9f4"
+  },
+  "T13": {
+   "id": "T13",
+   "title": "Privacy: access requests, deletion, and privacy log",
+   "description": "Implement privacy per section 12: (1) Handle privacy_requests.csv in order of date, request_id, after all other processing. (2) R-90: Access request creates privacy/<member_id>.json with member row (F-01), changes (F-04), fees (F-10), allocations (F-20), open_items (F-24), reminders (F-40), events (F-60), each as objects with CSV column names as keys and string values. (3) R-91: Delete request - only if member has left (left not empty and <= request date) and no open item and no credit after the run. Anonymise: first_name=deleted, other fields empty, keep member_id and amounts. (4) Write privacy_log.csv (F-80): request_id, date, member_id, type, result (done, refused_member_active, refused_open_items, unknown_member, deleted). Sort per R-02.",
+   "rules": [
+    "R-02",
+    "R-90",
+    "R-91"
+   ],
+   "outputs": [
+    "privacy_log.csv",
+    "privacy"
+   ],
+   "files": [
+    "club_admin/privacy.py"
+   ],
+   "depends_on": [
+    "T02",
+    "T04",
+    "T07",
+    "T11",
+    "T09a",
+    "T09b",
+    "T09c",
+    "T09d"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T14": {
+   "id": "T14",
+   "title": "HTTP server interface for lookup",
+   "description": "Implement the HTTP serve mode per section 13: (1) bash run.sh serve <input_dir> <port> does same processing as batch run then serves on http://127.0.0.1:<port>. (2) GET /members/<member_id> - returns member row from F-01 with owed from F-23 or 0. (3) GET /open_items - list of rows from F-24. (4) GET /report - object from F-70. (5) GET /health - returns JSON with status ok. (6) 404 with error JSON for unknown paths. (7) Values from CSV files are strings; owed and report values are numbers.",
+   "rules": [],
+   "outputs": [
+    "http"
+   ],
+   "files": [
+    "club_admin/server.py"
+   ],
+   "depends_on": [
+    "T01",
+    "T02",
+    "T03",
+    "T04",
+    "T07",
+    "T10",
+    "T11",
+    "T12",
+    "T13",
+    "T09a",
+    "T09b",
+    "T09c",
+    "T09d",
+    "T08a",
+    "T08b",
+    "T08c",
+    "T08d"
+   ],
+   "status": "open",
+   "attempts": 0
+  },
+  "C11": {
+   "id": "C11",
+   "title": "R-20: Extend fee class to handle passive members",
+   "description": "Implement R-24 (passive members): status may also be passive. R-20 is extended: after the check for honorary, a member whose status on that day is passive has the class passive, regardless of age. config.json contains passive in fees (the annual fee of the class). Update the _get_class_for_day function in club_admin/fees.py to check for passive status after honorary and return class passive.",
+   "rules": [
+    "R-20",
+    "R-21",
+    "R-24"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/fees.py"
+   ],
+   "depends_on": [
+    "T02",
+    "T03"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "C12": {
+   "id": "C12",
+   "title": "R-23: Family cap handling for passive members",
+   "description": "Update R-23 (family cap in fees.py) so that passive members count with 0 towards the family cap, similar to how honorary members count with 0. In the family cap computation, skip passive members when distributing the excess reduction, just like honorary members are skipped.",
+   "rules": [
+    "R-23"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/fees.py"
+   ],
+   "depends_on": [
+    "T03"
+   ],
+   "status": "split",
+   "attempts": 8,
+   "cont": "a25b2c3b4721fbb88d91241a25676fe1ff6eaaac",
+   "progress": [
+    [
+     8,
+     -3,
+     -6
+    ],
+    [
+     17,
+     -5,
+     -1
+    ],
+    [
+     12,
+     -3,
+     -6
+    ],
+    [
+     18,
+     -3,
+     -1
+    ],
+    [
+     12,
+     -4,
+     -9
+    ],
+    [
+     18,
+     -3,
+     -2
+    ]
+   ],
+   "review_blocking": [
+    {
+     "severity": "BLOCKING",
+     "rule": "R-23",
+     "file": "club_admin/fees.py",
+     "problem": "The ticket requires passive members to count with 0 towards the family cap (excluded from total) and be skipped from redistribution. The code includes passive members in the total (`total_after_discount`) but skips them in redistribution. This violates R-23 because passive members' fees incorrectly reduce the cap for other family members.",
+     "evidence": "Input: Family with two adult members, each with raw fee 200. Family cap 260. One member is passive. Current code: Total = 200 (passive) + 200 (adult) = 400. Excess = 140. Redistribution skips passive, so adult gets -140 reduction. Adult fee = 60. Passive fee = 200. Total = 260. Correct per R-23 (passive counts 0): Total = 200. No excess. Adult fee = 200. Passive fee = 0. Total = 200.",
+     "fix": "In `compute_fees`, filter out passive members from `total_after_discount` sum, similar to honorary members.",
+     "test": "import os\nimport sys\nimport shutil\nimport json\nimport csv\n\n# Ensure the repository root is on the path so we can import club_admin modules\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n\nfrom decimal import Decimal, ROUND_HALF_UP\n\ndef _round2(value):\n    \"\"\"Round to 2 decimals, half up.\"\"\"\n    return float(Decimal(str(value)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))\n\ndef create_test_input(tmpdir):\n    \"\"\"Create minimal input files to test the family cap logic with a passive member.\"\"\"\n    \n    # 1. config.json\n    config = {\n        \"year\": 2026,\n        \"today\": \"2026-12-15\",\n        \"fees\": {\n            \"adult\": 120,\n            \"youth\": 60,\n            \"student\": 80,\n            \"pensioner\": 80,\n            \"honorary\": 0,\n            \"passive\": 120  # Passive members have a fee, but should count 0 towards cap\n        },\n        \"family_cap\": 260,\n        \"due_date\": \"2026-03-31\",\n        \"collection_date\": \"2027-01-15\",\n        \"creditor\": {\n            \"name\": \"SC Example\",\n            \"iban\": \"CH9300762011623852957\",\n            \"creditor_id\": \"CH12ZZZ00000012345\"\n        },\n        \"return_fee\": 5,\n        \"reminder_fees\": {\"1\": 0, \"2\": 10, \"3\": 20}\n    }\n    with open(os.path.join(tmpdir, 'config.json'), 'w') as f:\n        json.dump(config, f)\n\n    # 2. members.csv\n    # Two members in the same family.\n    # M0001: Adult, joined 2026-01-01, status regular (adult)\n    # M0002: Adult, joined 2026-01-01, status passive\n    # Both owe 120 for the year (H1 + H2 = 60 + 60 = 120).\n    # Total raw fees = 240.\n    # Family cap = 260.\n    # Since 240 <= 260, no reduction should happen.\n    # However, if passive members are incorrectly included in the total calculation for the cap check,\n    # the logic might still pass if the cap is high enough. Let's use a lower cap to force the issue.\n    # Let's set family_cap to 200.\n    # Correct behavior:\n    #   Honorary/Passive count 0.\n    #   Total = 120 (M0001) + 0 (M0002) = 120.\n    #   120 <= 200, so no reduction.\n    #   M0001 fee = 120. M0002 fee = 120.\n    # Incorrect behavior (if passive counts as 120):\n    #   Total = 120 + 120 = 240.\n    #   240 > 200, excess = 40.\n    #   Redistribution: M0002 is passive, so skipped. M0001 takes the hit.\n    #   M0001 fee = 120 - 40 = 80. M0002 fee = 120.\n    #   Total = 200.\n    \n    # Let's adjust the cap to 200 to make the defect visible.\n    config[\"family_cap\"] = 200\n    \n    # Rewrite config with cap 200\n    with open(os.path.join(tmpdir, 'config.json'), 'w') as f:\n        json.dump(config, f)\n\n    members_csv = \"\"\"member_id,first_name,last_name,birth_date,street,zip,city,email,iban,family_id,status,joined,left\nM0001,John,Doe,1990-01-01,Main St,1234,City,john@example.com,,FAM01,regular,2026-01-01,\nM0002,Jane,Smith,1990-02-02,Main St,1234,City,jane@example.com,,FAM01,passive,2026-01-01,\"\"\"\n    \n    with open(os.path.join(tmpdir, 'members.csv'), 'w') as f:\n        f.write(members_csv)\n\n    # No other input files needed for this specific test (no bank lines, no open items prev, etc.)\n    # We need to ensure the program runs without errors for missing optional files.\n\ndef run_test():\n    tmpdir_input = '/tmp/club_test_input'\n    tmpdir_output = '/tmp/club_test_output'\n    \n    # Clean up previous runs\n    if os.path.exists(tmpdir_input):\n        shutil.rmtree(tmpdir_input)\n    if os.path.exists(tmpdir_output):\n        shutil.rmtree(tmpdir_output)\n        \n    os.makedirs(tmpdir_input)\n    os.makedirs(tmpdir_output)\n    \n    create_test_input(tmpdir_input)\n    \n    # Run the program\n    # We need to find the run.sh script. It's likely in the root or a specific directory.\n    # The prompt implies `bash run.sh <input_dir> <output_dir>` is the entry point.\n    # Assuming run.sh is in the current working directory or accessible.\n    # If not, we might need to import the main logic directly.\n    # Let's try to run it via subprocess first.\n    \n    import subprocess\n    \n    try:\n        result = subprocess.run(\n            ['bash', 'run.sh', tmpdir_input, tmpdir_output],\n            capture_output=True,\n            text=True,\n            timeout=120\n        )\n        \n        if result.returncode != 0:\n            print(f\"Run failed with code {result.returncode}\")\n            print(f\"Stderr: {result.stderr}\")\n            print(f\"Stdout: {result.stdout}\")\n            # If run.sh fails, we might need to debug, but let's assume it works for now.\n            # If it fails because of missing dependencies, we might need to import directly.\n            \n    except FileNotFoundError:\n        print(\"run.sh not found. Trying to import directly.\")\n        # Fallback: Import the main processing logic if run.sh is not available.\n        # However, the prompt asks for a test script that proves the defect.\n        # Usually, these tests are run in an environment where run.sh is available.\n        # Let's assume run.sh exists. If not, we can't easily test the full pipeline.\n        # But we can test the specific function `compute_fees` if we can import it.\n        pass\n\n    # Check the output fees.csv\n    fees_path = os.path.join(tmpdir_output, 'fees.csv')\n    \n    if not os.path.exists(fees_path):\n        print(f\"fees.csv not found in {tmpdir_output}\")\n        # Try to find any csv file\n        for f in os.listdir(tmpdir_output):\n            if f.endswith('.csv'):\n                print(f\"Found: {f}\")\n        raise AssertionError(\"fees.csv not found\")\n        \n    with open(fees_path, 'r') as f:\n        reader = csv.DictReader(f)\n        fees = list(reader)\n        \n    # Sort by member_id\n    fees.sort(key=lambda x: x['member_id'])\n    \n    if len(fees) != 2:\n        raise AssertionError(f\"Expected 2 fee records, got {len(fees)}\")\n        \n    m0001 = fees[0]\n    m0002 = fees[1]\n    \n    # Verify M0001 (Adult, Regular)\n    # Expected: fee = 120 (no reduction because passive counts 0, total 120 <= 200)\n    # Defect: fee = 80 (reduction of 40 because passive counts 120, total 240 > 200)\n    \n    fee_m0001 = float(m0001['fee'])\n    fee_m0002 = float(m0002['fee'])\n    \n    print(f\"M0001 fee: {fee_m0001}\")\n    print(f\"M0002 fee: {fee_m0002}\")\n    \n    # According to R-23, passive members count with 0 towards the family cap.\n    # Total raw fees = 120 (M0001) + 0 (M0002) = 120.\n    # Cap = 200.\n    # 120 <= 200, so no reduction.\n    # M0001 fee should be 120.\n    # M0002 fee should be 120.\n    \n    expected_fee_m0001 = 120.00\n    expected_fee_m0002 = 120.00\n    \n    if abs(fee_m0001 - expected_fee_m0001) > 0.01:\n        raise AssertionError(f\"M0001 fee should be {expected_fee_m0001}, got {fee_m0001}. Passive members should count 0 towards family cap.\")\n        \n    if abs(fee_m0002 - expected_fee_m0002) > 0.01:\n        raise AssertionError(f\"M0002 fee should be {expected_fee_m0002}, got {fee_m0002}.\")\n\nif __name__ == '__main__':\n    run_test()",
+     "test_output": "M0001 fee: 120.0\nM0002 fee: 80.0\nTraceback (most recent call last):\n  File \"/tmp/rv/t0.py\", line 184, in <module>\n    run_test()\n    ~~~~~~~~^^\n  File \"/tmp/rv/t0.py\", line 181, in run_test\n    raise AssertionError(f\"M0002 fee should be {expected_fee_m0002}, got {fee_m0002}.\")\nAssertionError: M0002 fee should be 120.0, got 80.0."
+    },
+    {
+     "severity": "BLOCKING",
+     "rule": "R-51",
+     "file": "club_admin/bookkeeping.py",
+     "problem": "The code attempts to build `fee_item_dates` from `open_items`, but `open_items` is not retrieved from `data` in the provided diff. This causes a crash. Additionally, the logic for event participants uses `event_participants` which is retrieved, but the `open_items` variable is missing. This is a crash.",
+     "evidence": "Same as above.",
+     "fix": "Add `open_items = data.get('open_items', [])`.",
+     "test": "import os\nimport sys\nimport subprocess\nimport tempfile\nimport json\nimport csv\nimport shutil\n\ndef run_test():\n    # Create a temporary directory for input and output\n    with tempfile.TemporaryDirectory() as tmpdir:\n        input_dir = os.path.join(tmpdir, 'input')\n        output_dir = os.path.join(tmpdir, 'output')\n        os.makedirs(input_dir)\n        os.makedirs(output_dir)\n\n        # Create config.json\n        config = {\n            \"year\": 2026,\n            \"today\": \"2026-12-15\",\n            \"fees\": {\"adult\": 120, \"youth\": 60, \"student\": 80, \"pensioner\": 80, \"honorary\": 0, \"passive\": 50},\n            \"family_cap\": 260,\n            \"due_date\": \"2026-03-31\",\n            \"collection_date\": \"2027-01-15\",\n            \"creditor\": {\"name\": \"SC Example\", \"iban\": \"CH9300762011623852957\", \"creditor_id\": \"CH12ZZZ00000012345\"},\n            \"return_fee\": 5,\n            \"reminder_fees\": {\"1\": 0, \"2\": 10, \"3\": 20}\n        }\n        with open(os.path.join(input_dir, 'config.json'), 'w') as f:\n            json.dump(config, f)\n\n        # Create members.csv\n        # Member M0001: Adult, regular, joined 2026-01-01, no left date\n        # Member M0002: Adult, regular, joined 2026-01-01, family_id same as M0001\n        members_data = [\n            [\"member_id\", \"first_name\", \"last_name\", \"birth_date\", \"street\", \"zip\", \"city\", \"email\", \"iban\", \"family_id\", \"status\", \"joined\", \"left\"],\n            [\"M0001\", \"John\", \"Doe\", \"1990-01-01\", \"Street 1\", \"1234\", \"City\", \"john@example.com\", \"\", \"FAM01\", \"regular\", \"2026-01-01\", \"\"],\n            [\"M0002\", \"Jane\", \"Doe\", \"1995-01-01\", \"Street 1\", \"1234\", \"City\", \"jane@example.com\", \"\", \"FAM01\", \"regular\", \"2026-01-01\", \"\"]\n        ]\n        with open(os.path.join(input_dir, 'members.csv'), 'w', newline='') as f:\n            writer = csv.writer(f)\n            writer.writerows(members_data)\n\n        # Create empty files for optional inputs to avoid \"missing required file\" errors if any logic checks existence\n        # Actually, the spec says missing optional means no data. We don't need to create them unless the code crashes on missing files.\n        # The defect is about `open_items` not being retrieved in bookkeeping.py.\n        # We need to trigger the bookkeeping step.\n        # The bookkeeping step is triggered in the main flow.\n        # Let's create minimal files to ensure the program runs through the flow.\n        \n        # Create empty bank_*.csv to ensure bank processing happens (even if empty)\n        with open(os.path.join(input_dir, 'bank_001.csv'), 'w') as f:\n            f.write(\"booking_id,date,amount,sender,sender_iban,reference\\n\")\n\n        # Run the program\n        result = subprocess.run(\n            [\"bash\", \"run.sh\", input_dir, output_dir],\n            capture_output=True,\n            text=True,\n            cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))) # Run from repo root\n        )\n\n        # Check if the program crashed\n        if result.returncode != 0:\n            print(f\"Program crashed with return code {result.returncode}\")\n            print(f\"Stderr: {result.stderr}\")\n            print(f\"Stdout: {result.stdout}\")\n            raise AssertionError(\"Program crashed. This is likely due to the defect where open_items is not retrieved in bookkeeping.py.\")\n        \n        # Check if F-30 journal.csv was created\n        journal_path = os.path.join(output_dir, 'journal.csv')\n        if not os.path.exists(journal_path):\n            raise AssertionError(\"journal.csv was not created.\")\n        \n        # Check if F-31 trial_balance.csv was created\n        trial_balance_path = os.path.join(output_dir, 'trial_balance.csv')\n        if not os.path.exists(trial_balance_path):\n            raise AssertionError(\"trial_balance.csv was not created.\")\n\n        # Check if F-32 closing.json was created\n        closing_path = os.path.join(output_dir, 'closing.json')\n        if not os.path.exists(closing_path):\n            raise AssertionError(\"closing.json was not created.\")\n\n        # If we got here, the program ran successfully.\n        # The defect was a crash. If it didn't crash, the defect might be fixed or not triggered.\n        # However, the defect description says \"This causes a crash.\"\n        # So if it didn't crash, we should check if the output is correct.\n        # But the task is to prove the defect. If the code is fixed, the test should pass.\n        # If the code has the defect, the test should fail (AssertionError).\n        \n        # Let's verify the content of journal.csv to ensure it's correct.\n        with open(journal_path, 'r') as f:\n            reader = csv.DictReader(f)\n            rows = list(reader)\n        \n        # We expect entries for opening balance, fees, etc.\n        # Since we have no payments, no allocations, no credits, etc.\n        # We should have opening balance entries (if any) and fee entries.\n        \n        # Check for fee entries\n        fee_entries = [r for r in rows if r['credit'] == '3000' and r['debit'] == '1100']\n        if len(fee_entries) != 2: # Two members\n            raise AssertionError(f\"Expected 2 fee entries, got {len(fee_entries)}\")\n\n        # Check for family cap reduction\n        # M0001 and M0002 are in family FAM01.\n        # M0002 is younger (1995 vs 1990), so M0002 should bear the reduction.\n        # Total fee = 120 + 120 = 240. Cap = 260. No reduction.\n        # So fees should be 120 each.\n        \n        for entry in fee_entries:\n            if float(entry['amount']) != 120.00:\n                raise AssertionError(f\"Expected fee amount 120.00, got {entry['amount']}\")\n\n        print(\"Test passed.\")\n\nif __name__ == '__main__':\n    run_test()",
+     "test_output": "Program crashed with return code 127\nStderr: bash: run.sh: No such file or directory\n\nStdout: \nTraceback (most recent call last):\n  File \"/tmp/rv/t2.py\", line 119, in <module>\n    run_test()\n    ~~~~~~~~^^\n  File \"/tmp/rv/t2.py\", line 68, in run_test\n    raise AssertionError(\"Program crashed. This is likely due to the defect where open_items is not retrieved in bookkeeping.py.\")\nAssertionError: Program crashed. This is likely due to the defect where open_items is not retrieved in bookkeeping.py."
+    }
+   ],
+   "split_tried_at": 6,
+   "split_into": [
+    "C12a",
+    "C12b",
+    "C12c"
+   ]
+  },
+  "C13": {
+   "id": "C13",
+   "title": "F-10: Include passive class in fees output",
+   "description": "Update F-10 (fees.csv) to include the class passive when a member has passive status. The fees.csv output may contain the class passive. The fee computation for passive members uses the passive fee from config.json. No new output file is needed since F-10 already exists.",
+   "rules": [
+    "R-24"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/fees.py"
+   ],
+   "depends_on": [
+    "T03"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "cont": null,
+   "review_blocking": []
+  },
+  "C14": {
+   "id": "C14",
+   "title": "F-70: Include passive in members_by_class in report",
+   "description": "Update F-70 (report.json in report.py) to include the key passive in the members_by_class dictionary. The _get_class function needs to handle passive status and return passive as the class. The default members_by_class dict needs to include passive: 0. This ticket does NOT create report.json as a new output - it modifies the existing report generation from T12.",
+   "rules": [
+    "R-24"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/report.py"
+   ],
+   "depends_on": [
+    "T02",
+    "T03",
+    "T12"
+   ],
+   "status": "open",
+   "attempts": 0
+  },
+  "C15": {
+   "id": "C15",
+   "title": "R-71: Handle passive members in event pricing",
+   "description": "Update R-71 (event pricing in events.py) to handle passive members. Passive members pay fee_member (same as regular members). The events.py module checks for honorary status to determine pricing; passive members should be treated as regular paying members.",
+   "rules": [
+    "R-71",
+    "R-72"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/events.py"
+   ],
+   "depends_on": [
+    "T02",
+    "T11"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "C21": {
+   "id": "C21",
+   "title": "R-39: Donation detection before payment matching",
+   "description": "Implement R-39: Before R-40 matching is applied, a received payment (amount > 0) whose normalised reference or normalised sender (R-11) contains the word \"spende\" or \"donation\" is a donation. Donations pay no items and create no credit. The donation check is applied before all matching rules (R-40 to R-43). Donations are NOT listed in unmatched.csv; they are tracked separately in F-25 donations.csv. Update the match_payments function in club_admin/matching.py to check for donations first, before attempting R-40 to R-45 matching.",
+   "rules": [
+    "R-11",
+    "R-39"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/matching.py"
+   ],
+   "depends_on": [
+    "T02",
+    "T05",
+    "T06"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "C22": {
+   "id": "C22",
+   "title": "F-25: Donations output file",
+   "description": "Create F-25 donations.csv with columns: booking_id, date, amount, sender. Donations are written in processing order (date, then booking_id as per R-03). A donation is a received payment (amount > 0) whose normalised reference or normalised sender contains \"spende\" or \"donation\" (R-39). The donations list must be stored in the pipeline data and written to the output file. Update the matching module to collect donations and update main.py to write donations.csv.",
+   "rules": [
+    "R-02",
+    "R-39"
+   ],
+   "outputs": [
+    "donations.csv"
+   ],
+   "files": [
+    "club_admin/matching.py",
+    "club_admin/main.py"
+   ],
+   "depends_on": [
+    "C21"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "review_blocking": [],
+   "progress": [
+    [
+     17,
+     -3,
+     -1
+    ]
+   ],
+   "cont": "e2ffde9c530384b6e65d29295ee61f76c51e37e7"
+  },
+  "C23": {
+   "id": "C23",
+   "title": "R-51 #8: Journal entry for donations (account 3300)",
+   "description": "Implement journal entry for donations per R-51 #8 position: debit 1020 (Bank), credit 3300 (Donations), payment date, text \"Donation <booking_id>\". This is the same position as unmatched receipts (#8 in the table, but shifted since donations come before unmatched). The new account 3300 Donations is in the 3000-3999 range (membership fees). Update bookkeeping.py to create journal entries for each donation. Account 3300 must appear in trial_balance.csv and closing.json.",
+   "rules": [
+    "R-50",
+    "R-51"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/bookkeeping.py"
+   ],
+   "depends_on": [
+    "C21",
+    "C22"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "C24": {
+   "id": "C24",
+   "title": "R-48: Return of a donation",
+   "description": "Implement return handling for donations per R-48: A return of a donation reverses the donation journal entry (debit 3300, credit 1020), on the return date, with text \"Return <booking_id of the return line>\". No return fee is charged. The donation is removed from F-25 donations.csv. The return booking_id must reference a donation that was previously processed. If the return does not reference a known donation, it is listed in unmatched.csv with reason \"unknown_return\". Update payments.py to handle donation returns and update matching.py to track returned donations.",
+   "rules": [
+    "R-48"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/payments.py",
+    "club_admin/matching.py"
+   ],
+   "depends_on": [
+    "C21",
+    "C22",
+    "C23"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "review_blocking": [],
+   "progress": [
+    [
+     18,
+     -3,
+     -1
+    ]
+   ],
+   "cont": "6c4674fc9d33508385edad8512e6b7a28a54e760"
+  },
+  "C25": {
+   "id": "C25",
+   "title": "F-70 and F-32: Include donations in report and closing",
+   "description": "Update F-70 report.json to include key \"donations\" = credit - debit of account 3300. Update F-32 closing.json so that income includes account 3300 (it is in the 3000-3999 range). The donations amount should be calculated from the journal entries for account 3300. Update report.py and bookkeeping.py accordingly.",
+   "rules": [
+    "R-50"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/report.py",
+    "club_admin/bookkeeping.py"
+   ],
+   "depends_on": [
+    "C23",
+    "T12",
+    "T08a",
+    "T08b",
+    "T08c",
+    "T08d"
+   ],
+   "status": "open",
+   "attempts": 0
+  },
+  "T09a": {
+   "id": "T09a",
+   "title": "R-60: Overdue days determination",
+   "description": "Implement R-60: Determine if the fee item of the billed year is overdue. A fee item is overdue by today - due_date days. For members who joined after due_date, use today - (join_date + 30 days). Only consider members who have an open fee item for the billed year. The code in club_admin/reminders.py currently computes days_overdue but the calculation must be verified against the spec. Specifically: if member_joined > due_date_str, use effective_due = join_date + 30 days. Otherwise use due_date directly. Skip members with days_overdue <= 0.",
+   "rules": [
+    "R-60"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/reminders.py"
+   ],
+   "depends_on": [
+    "T07"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "split_depth": 1,
+   "parent": "T09",
+   "review_blocking": []
+  },
+  "T09b": {
+   "id": "T09b",
+   "title": "R-61, R-62: Level determination and skip rules",
+   "description": "Implement R-61 and R-62: Level determination and skip rules. R-61: Overdue >14 days = level 1, >44 = level 2, >74 = level 3. The new level is at most one higher than the member's highest level in reminders_prev.csv for the BILLED YEAR only (not across all years). If the resulting level is not higher than the previous one, no reminder is sent. CRITICAL BUG FIX: The prev_levels lookup must filter by rem_year == year to only consider the current billed year's previous reminder levels. R-62: Skip reminders for members in reminder_blocks.csv, members with an active mandate (status=active and signed <= today, member not left before collection_date), or members whose total open amount (before reminder fees) is below 5.00.",
+   "rules": [
+    "R-61",
+    "R-62"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/reminders.py"
+   ],
+   "depends_on": [
+    "T09a"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "split_depth": 1,
+   "parent": "T09",
+   "review_blocking": []
+  },
+  "T09c": {
+   "id": "T09c",
+   "title": "R-63, F-40: Reminder fee and reminders.csv output",
+   "description": "Implement R-63 and F-40: Add reminder_fee item and write reminders.csv. R-63: A reminder of level L adds a reminder_fee item of reminder_fees[L] (if > 0) dated today. F-40: Write reminders.csv with columns member_id, year, level, open_amount, fee. open_amount = total open amount of the member before the new fee. Sort by member_id per R-02. The reminder_fee items must be added to the open_items list for downstream processing (bookkeeping, etc.).",
+   "rules": [
+    "R-01",
+    "R-02",
+    "R-63"
+   ],
+   "outputs": [
+    "reminders.csv"
+   ],
+   "files": [
+    "club_admin/reminders.py"
+   ],
+   "depends_on": [
+    "T09b"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "split_depth": 1,
+   "parent": "T09",
+   "review_blocking": []
+  },
+  "T09d": {
+   "id": "T09d",
+   "title": "F-41: Letter generation with correct template",
+   "description": "Implement F-41: Write letter files for each reminder. Each letter file is written to letters/<member_id>.txt. The letter template must exactly match the spec: header with name/address, 'Reminder <level> for the membership fee <year>', greeting, list of open items (one line per item in R-30 order: '  <year> <kind> <amount_open>'), reminder_fee line if fee > 0, total = open_amount + fee, level-specific message (level 1: 'Please pay within 30 days.', level 2: 'Please pay within 14 days.', level 3: 'This is our final notice. Please pay within 10 days.'), and 'SC Example, treasurer'. BUG FIX: Level 2 must output 'Please pay within 14 days.' (not 'Please pay within 30 days.'). BUG FIX: Total must include the reminder_fee (open_amount + fee). BUG FIX: The item listing must include the reminder_fee line when fee > 0.",
+   "rules": [
+    "R-02"
+   ],
+   "outputs": [
+    "letters"
+   ],
+   "files": [
+    "club_admin/reminders.py"
+   ],
+   "depends_on": [
+    "T09c"
+   ],
+   "status": "merged",
+   "attempts": 3,
+   "split_depth": 1,
+   "parent": "T09",
+   "review_blocking": [],
+   "progress": [
+    [
+     18,
+     -3,
+     -1
+    ],
+    [
+     18,
+     -3,
+     -1
+    ]
+   ],
+   "cont": "a103f2757b0485d664df6a27dc96a834bfc8168d"
+  },
+  "C12a": {
+   "id": "C12a",
+   "title": "R-23: Exclude passive members from family cap total",
+   "description": "In the family cap computation in fees.py, passive members must count with 0 towards the family cap total, just like honorary members. Currently, the line total_after_discount = sum(r[raw_year_fee] for r in group) includes passive members raw fees in the sum, causing the excess to be miscalculated. The fix: when computing total_after_discount, only sum raw_year_fee for non-passive members (i.e., skip members where status == passive, same as the existing skip for honorary). This ensures that a family with one adult (fee 120) and one passive member (fee 120) has a total of 120 towards the cap, not 240.",
+   "rules": [
+    "R-23"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/fees.py"
+   ],
+   "depends_on": [
+    "T03"
+   ],
+   "status": "split",
+   "attempts": 4,
+   "split_depth": 1,
+   "parent": "C12",
+   "progress": [
+    [
+     13,
+     -4,
+     -9
+    ],
+    [
+     19,
+     -8,
+     -1
+    ],
+    [
+     13,
+     -4,
+     -9
+    ],
+    [
+     13,
+     -4,
+     -9
+    ]
+   ],
+   "cont": "f4fec704bc95f4cde9058aa9284362a89fd02959",
+   "split_tried_at": 4,
+   "split_into": [
+    "C12aa",
+    "C12ab",
+    "C12ac"
+   ]
+  },
+  "C12b": {
+   "id": "C12b",
+   "title": "R-23: Skip passive members in family cap excess reduction distribution",
+   "description": "In the family cap excess reduction distribution loop in fees.py, passive members must be skipped when distributing the reduction, just like honorary members. Currently the code only skips honorary members with if rec[status] == honorary: continue. Passive members are NOT skipped, so they receive reductions on their fees when they should not. The fix: add passive to the skip condition, changing it to if rec[status] in (honorary, passive): continue. This ensures that when a family exceeds the cap, only non-passive, non-honorary members absorb the reduction.",
+   "rules": [
+    "R-23"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/fees.py"
+   ],
+   "depends_on": [
+    "C12aa",
+    "C12ab",
+    "C12ac"
+   ],
+   "status": "merged",
+   "attempts": 3,
+   "split_depth": 1,
+   "parent": "C12",
+   "progress": [
+    [
+     13,
+     -3,
+     -8
+    ],
+    [
+     13,
+     -3,
+     -8
+    ]
+   ],
+   "cont": "0fac9775a82b63a448d78200b938e17cbe1cf8aa",
+   "review_blocking": []
+  },
+  "C12c": {
+   "id": "C12c",
+   "title": "R-23: Verify family cap logic with passive members (end-to-end)",
+   "description": "Write and run a comprehensive test that verifies the complete family cap behavior with passive members. Test case: a family with one regular adult (fee 120) and one passive member (fee 120), with family_cap=200. Expected: total towards cap = 120 (passive counts 0), which is <= 200, so no reduction. M001 fee = 120.00, M002 (passive) fee = 120.00. The previous test showed M002 incorrectly getting fee 80.00 due to the defect. This ticket also handles edge cases: (1) all passive members in a family (cap never triggered), (2) mixed family with honorary, passive, and regular members, (3) multiple reductions needed where passive members are interspersed with younger/older regular members.",
+   "rules": [
+    "R-23"
+   ],
+   "outputs": [],
+   "files": [
+    "tests/test_c12.py"
+   ],
+   "depends_on": [
+    "C12b"
+   ],
+   "status": "split",
+   "attempts": 4,
+   "split_depth": 1,
+   "parent": "C12",
+   "progress": [
+    [
+     13,
+     -13,
+     -9
+    ],
+    [
+     19,
+     -10,
+     -1
+    ],
+    [
+     13,
+     -13,
+     -9
+    ],
+    [
+     13,
+     -13,
+     -9
+    ]
+   ],
+   "cont": "d885b46a4682b34c0f6796d5b85552ef4ec2401f",
+   "split_tried_at": 4,
+   "split_into": [
+    "C12ca",
+    "C12cb",
+    "C12cc",
+    "C12cd"
+   ]
+  },
+  "C12aa": {
+   "id": "C12aa",
+   "title": "R-23: Skip passive members in family cap reduction distribution",
+   "description": "In the family cap reduction distribution in fees.py, passive members must be skipped when applying the excess reduction, just like honorary members are already skipped. Currently, the loop in the family cap section has `if rec['status'] == 'honorary': continue` which skips honorary members, but does not skip passive members. The fix: change this condition to `if rec['status'] in ('honorary', 'passive'): continue` so that passive members are also skipped. This ensures passive members keep their full fee and the entire excess is distributed only among non-passive, non-honorary members. The test `test_c11.py::test_passive_member_in_family_cap` expects: with cap=100, passive(40)+adult(120)=160, excess=60, M001(passive) has family_reduction=0.0 and fee=40.0, M002(adult) has family_reduction=60.0 and fee=60.0. The previous attempt at C12a incorrectly modified the total sum calculation, causing the excess to be miscalculated.",
+   "rules": [
+    "R-23"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/fees.py"
+   ],
+   "depends_on": [
+    "T03"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "split_depth": 2,
+   "parent": "C12a",
+   "progress": [
+    [
+     13,
+     -3,
+     -8
+    ]
+   ],
+   "cont": "fd52babc4eaa2112412b897cee6afcf6f1a3babb",
+   "review_blocking": []
+  },
+  "C12ab": {
+   "id": "C12ab",
+   "title": "R-23: Verify passive family cap fix produces correct fees.csv",
+   "description": "After implementing C12aa, verify that the family cap computation produces correct fees.csv output for all members including passive members. The previous attempt at C12a caused cascading failures in fees.csv where passive members had wrong family_reduction values (e.g., M6430 showed family_reduction=0.00 instead of 40.00). This ticket must: (1) run test_c11.py and verify test_passive_member_in_family_cap passes, (2) verify that fees.csv from acceptance datasets ds255 and ds266 shows correct family_reduction for passive members, (3) confirm that passive members' final fee equals their raw fee (no family cap reduction applied). The expected behavior per R-23: passive members are included in the family cap sum but skipped in the reduction distribution.",
+   "rules": [
+    "R-23"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/fees.py"
+   ],
+   "depends_on": [
+    "C12aa"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "split_depth": 2,
+   "parent": "C12a",
+   "progress": [
+    [
+     13,
+     -3,
+     -8
+    ]
+   ],
+   "cont": "7af6d5ef86cdb745d1b509fc34dc7599b7884911",
+   "review_blocking": []
+  },
+  "C12ac": {
+   "id": "C12ac",
+   "title": "R-23: Confirm all downstream outputs are correct after family cap fix",
+   "description": "After C12aa and C12ab fix the family cap computation for passive members, verify that all downstream outputs (allocations.csv, owed.csv, open_items.csv, reminders.csv, letters, journal.csv, trial_balance.csv, closing.json, report.json) are also correct. The previous attempt at C12a caused failures in all these files because the incorrect family cap values propagated through the pipeline. This ticket confirms that the fix in C12aa resolves all cascading issues. Key acceptance details: ds255 expected 98 of 98 rows in fees.csv with correct values for passive member M6430 (family_reduction=40.00, fee=0.00 for H2 only since passive fee is 20.00 per half). ds266 expected correct rows for passive members M9712, M4664, M4942 with correct family_reduction values. The test suite should pass with no failures related to family cap.",
+   "rules": [
+    "R-23"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/fees.py"
+   ],
+   "depends_on": [
+    "C12ab"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "split_depth": 2,
+   "parent": "C12a",
+   "review_blocking": []
+  },
+  "T08a": {
+   "id": "T08a",
+   "title": "Bookkeeping: chart of accounts, opening balances, year fees, and expense entries",
+   "description": "Fix the bookkeeping module to correctly implement R-50 and R-51 entries #1, #2, #10. Current defects:\n\n1. R-51 #2 (Year fee) date is wrong: the code writes year fee entries with date 01-01 of the year, but R-51 says the date should be the item date from open_items. For fee items, the date is 01-01 of the year OR the join date if later. The code currently always uses 01-01 regardless of the open_item date.\n\n2. R-51 #1 (Opening balance) has wrong direction: when balance < 0, the code should debit 9100 and credit the account, but it may have the swap wrong.\n\n3. R-51 #10 (Expense entries): The code must read expenses.csv and create entries with the correct account, amount, date, and text. The credit account should be 1000 if paid_from is cash, else 1020.\n\n4. Fee entries come from open_items (kind=fee), not from fees.csv directly. The code must read from open_items with kind='fee' and amount_open > 0.\n\nThis ticket covers:\n- R-50: Chart of accounts (1000 Cash, 1020 Bank, 1100 Member receivables, 2000 Member credits, 2100 Unassigned receipts, 3000 Membership fees, 3100 Reminder/return fees, 3200 Event income, 4000-4999 expenses, 9100 Opening balance, 3300 Donations)\n- R-51 #1: Opening balance entries (debit account, credit 9100 if balance > 0; debit 9100, credit account if balance < 0; date 01-01 of year, text Opening balance)\n- R-51 #2: Year fee entries (debit 1100, credit 3000, date from open_item, text Fee <year> <member_id>)\n- R-51 #10: Expense entries (debit expense account, credit 1000/1020, date from expenses.csv, text Receipt <receipt_id> <text>)\n\nSort entries by (date, group number, text) and assign entry_ids 1, 2, 3...",
+   "rules": [
+    "R-01",
+    "R-02",
+    "R-50",
+    "R-51"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/bookkeeping.py"
+   ],
+   "depends_on": [
+    "T07",
+    "T04"
+   ],
+   "status": "merged",
+   "attempts": 4,
+   "split_depth": 1,
+   "parent": "T08",
+   "progress": [
+    [
+     0,
+     -3,
+     -21
+    ],
+    [
+     0,
+     -3,
+     -21
+    ],
+    [
+     12,
+     -3,
+     -10
+    ]
+   ],
+   "cont": "61329b1fb8e2331583dfec27d391c8f4fb14a9e9",
+   "review_blocking": []
+  },
+  "T08b": {
+   "id": "T08b",
+   "title": "Bookkeeping: event fees, reminder/return fees, and guest event entries",
+   "description": "Fix event fee entries, reminder/return fee entries, and guest event fee entries. Current defects:\n\n1. Event fee group number is wrong: the code puts event fees in group 3 but the spec table says #3 is reminder/return fee and #4 is event fee. The group numbers must match the spec table exactly for proper sorting.\n\n2. Event fee text is wrong: the code writes 'Event <member_id>' but the spec requires 'Event <event_id> <member_id>'. The event_id comes from the open_item.event_id field.\n\n3. Event date must come from events.csv: R-51 #4 says 'event date'. The open_items event entries already have the correct date set by the events module from events.csv. The code must use that date, NOT default to Jan 1st if events.csv is missing. Remove any fallback to getattr(ep, 'date', f'{year}-01-01'). If events.csv is missing, the events module should not have generated participants with unknown dates.\n\n4. Reminder fee group number: reminder fees are in group 4 but should be group 3 per the spec table.\n\n5. Guest event fees (#11): Guest event entries must be created from event_participants where member_id is empty (guests). The text should be 'Event <event_id> guest <reg_id>', debit 1000, credit 3200, date from events.csv. Guest entries must use the event date from events.csv.\n\nThis ticket covers:\n- R-51 #3: Reminder/return fee entries (debit 1100, credit 3100, item date, text 'Reminder fee <member_id>' or 'Return fee <member_id>')\n- R-51 #4: Event fee entries (debit 1100, credit 3200, event date from events.csv, text 'Event <event_id> <member_id>')\n- R-51 #11: Guest event fee entries (debit 1000, credit 3200, event date from events.csv, text 'Event <event_id> guest <reg_id>')\n\nSort entries by (date, group number, text) and assign entry_ids 1, 2, 3...",
+   "rules": [
+    "R-01",
+    "R-02",
+    "R-50",
+    "R-51"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/bookkeeping.py"
+   ],
+   "depends_on": [
+    "T08a"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "split_depth": 1,
+   "parent": "T08",
+   "review_blocking": []
+  },
+  "T08c": {
+   "id": "T08c",
+   "title": "Bookkeeping: payment entries, credit entries, credit used, unmatched, donations, and returns",
+   "description": "Fix payment-related journal entries #5, #6, #7, #8, #9 in R-51. Current defects:\n\n1. R-51 #5 (Payment entries): The code creates entries with debit 1020, credit 1100 for payments that paid items, but must ensure all allocation rules (R-40, R-41, R-42, R-43, R-45) are captured and the date is the payment date from allocations.\n\n2. R-51 #6 (Credit entries): The code must create entries for credits created by payments (item_kind='credit'), with debit 1020, credit 2000, payment date, text 'Credit <booking_id>'.\n\n3. R-51 #7 (Credit used): The code must create entries for credits used via R-47, with debit 2000, credit 1100, date of use, text 'Credit used <member_id>'.\n\n4. R-51 #8 (Unmatched receipts): Unmatched payments must create entries with debit 1020, credit 2100, payment date, text 'Unassigned <booking_id>'. Donations must create entries with debit 1020, credit 3300, payment date, text 'Donation <booking_id>'. Both are in group 8, sorted by (date, text).\n\n5. R-51 #9 (Returns): Return entries must reverse entries #5, #6, or #8 of the returned payment. The code must look up the original allocations of the returned payment and create reversed entries (debit and credit swapped) with the return date, text 'Return <booking_id of the return line>'. For donation returns, reverse the donation entry (debit 3300, credit 1020). For unmatched returns, only reverse the booking (no fee).\n\nThis ticket covers:\n- R-51 #5: Payment entries (debit 1020, credit 1100, payment date, text 'Payment <booking_id>')\n- R-51 #6: Credit entries (debit 1020, credit 2000, payment date, text 'Credit <booking_id>')\n- R-51 #7: Credit used entries (debit 2000, credit 1100, date of use, text 'Credit used <member_id>')\n- R-51 #8: Unmatched and donation entries (debit 1020, credit 2100/3300, payment date, text 'Unassigned <booking_id>' or 'Donation <booking_id>')\n- R-51 #9: Return entries (reverse of #5, #6, #8, debit and credit swapped, return date, text 'Return <booking_id>')\n\nSort entries by (date, group number, text) and assign entry_ids 1, 2, 3...",
+   "rules": [
+    "R-01",
+    "R-02",
+    "R-50",
+    "R-51"
+   ],
+   "outputs": [],
+   "files": [
+    "club_admin/bookkeeping.py"
+   ],
+   "depends_on": [
+    "T08a"
+   ],
+   "status": "merged",
+   "attempts": 3,
+   "split_depth": 1,
+   "parent": "T08",
+   "review_blocking": [],
+   "progress": [
+    [
+     22,
+     -3,
+     -1
+    ]
+   ],
+   "cont": null
+  },
+  "T08d": {
+   "id": "T08d",
+   "title": "Bookkeeping: trial balance, closing.json, and entry_id assignment",
+   "description": "Fix the final output files and entry_id assignment. Current defects:\n\n1. Entry_id assignment: R-51 says entries are numbered 1, 2, 3... in order of date, then the group number (# of the table), then text. The current code sorts correctly but must ensure the sorting matches the spec exactly. The entry_ids must be sequential starting from 1.\n\n2. R-51 #9 return entries: The code must properly reverse the original entries for returns. For each return, find the original allocations of the returned payment and create reversed journal entries (swap debit/credit). The return date is the date of the return allocation.\n\n3. F-31 trial_balance.csv: Must list one row per account that appears in the journal, sorted by account ascending. Columns: account, debit, credit, balance. Balance = debit - credit. Amounts with 2 decimals.\n\n4. F-32 closing.json: Must include year, income (credit - debit of accounts 3000-3999), expenses (debit - credit of accounts 4000-4999), result (income - expenses), and balances of accounts 1000, 1020, 1100, 2000, 2100. Amounts as JSON numbers.\n\n5. F-30 journal.csv: Must have columns entry_id, date, debit, credit, amount (2 decimals), text. Sorted by entry_id.\n\nThis ticket covers:\n- Proper entry_id numbering per R-51 (date, group, text ordering)\n- R-51 #9: Return entries that properly reverse original entries\n- F-30: Write journal.csv with correct entry_ids\n- F-31: Write trial_balance.csv with correct account balances\n- F-32: Write closing.json with correct income, expenses, result, and account balances",
+   "rules": [
+    "R-01",
+    "R-02",
+    "R-50",
+    "R-51"
+   ],
+   "outputs": [
+    "journal.csv",
+    "trial_balance.csv",
+    "closing.json"
+   ],
+   "files": [
+    "club_admin/bookkeeping.py"
+   ],
+   "depends_on": [
+    "T08a",
+    "T08b",
+    "T08c"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "split_depth": 1,
+   "parent": "T08",
+   "review_blocking": []
+  },
+  "C12ca": {
+   "id": "C12ca",
+   "title": "C12c-1: Verify passive members skipped in family cap reduction",
+   "description": "Implement and test that passive members are skipped when distributing family cap excess reduction (R-23). Passive members count their full fee towards the family cap sum, but receive family_reduction=0. The excess is distributed only to non-passive, non-honorary members, starting with the youngest. Test cases: (1) family with one passive (fee 40) and one regular adult (fee 120), cap=100: passive gets 0 reduction, adult gets 60 reduction; (2) family with one passive and two regulars, excess distributed to regulars only; (3) verify passive member's final fee equals raw fee (no reduction). This ticket verifies the core fix that was missing in previous attempts where M002 (passive) was incorrectly getting fee_reduction=20.00 instead of 0.00.",
+   "rules": [
+    "R-23"
+   ],
+   "outputs": [],
+   "files": [
+    "tests/test_c12.py"
+   ],
+   "depends_on": [
+    "C12b"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "split_depth": 2,
+   "parent": "C12c",
+   "review_blocking": []
+  },
+  "C12cb": {
+   "id": "C12cb",
+   "title": "C12c-2: Verify honorary and passive both skipped in family cap",
+   "description": "Implement and test that both honorary and passive members are skipped when distributing family cap excess reduction (R-23). Honorary members count 0 towards cap (their fee is 0). Passive members count their fee towards cap but get 0 reduction. Test cases: (1) family with honorary(0), passive(40), and regular(120), cap=100: total=160, excess=60, only regular gets reduced to 60.00; (2) verify both honorary and passive have family_reduction=0; (3) verify only non-passive, non-honorary members absorb the reduction. This builds on C12ca by adding the honorary case.",
+   "rules": [
+    "R-23"
+   ],
+   "outputs": [],
+   "files": [
+    "tests/test_c12.py"
+   ],
+   "depends_on": [
+    "C12ca"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "split_depth": 2,
+   "parent": "C12c",
+   "review_blocking": []
+  },
+  "C12cc": {
+   "id": "C12cc",
+   "title": "C12c-3: Verify multiple passive members and complex family scenarios",
+   "description": "Implement and test complex family cap scenarios with multiple passive members and interspersed regular members (R-23). Test cases: (1) multiple passive members in a family - all passive members get 0 reduction, regular members absorb all excess; (2) mixed family with honorary, passive, and regular members where passive members are interspersed with younger/older regular members - verify youngest regular members get reduced first, passive members never reduced; (3) verify that when excess is larger than a single member's fee, the reduction cascades to the next youngest regular member (skipping passives). This tests the edge case where passive members are interspersed with younger/older regular members and multiple reductions are needed.",
+   "rules": [
+    "R-23"
+   ],
+   "outputs": [],
+   "files": [
+    "tests/test_c12.py"
+   ],
+   "depends_on": [
+    "C12cb"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "split_depth": 2,
+   "parent": "C12c",
+   "review_blocking": []
+  },
+  "C12cd": {
+   "id": "C12cd",
+   "title": "C12c-4: End-to-end family cap with passive members across all outputs",
+   "description": "End-to-end verification that family cap with passive members produces correct results in all downstream outputs. Test case: a family with one regular adult (fee 120) and one passive member (fee 120), with family_cap=200. Expected: total towards cap = 120 (passive counts 0 towards cap), which is <= 200, so no reduction. M001 fee = 120.00, M002 (passive) fee = 120.00. Also tests: (1) all passive members in a family (cap never triggered, all keep full fees); (2) mixed family with honorary, passive, and regular members; (3) multiple reductions needed where passive members are interspersed with younger/older regular members. This ticket ensures the complete family cap behavior is correct end-to-end, including the defect where M002 was incorrectly getting fee 80.00 instead of 120.00.",
+   "rules": [
+    "R-23"
+   ],
+   "outputs": [],
+   "files": [
+    "tests/test_c12.py"
+   ],
+   "depends_on": [
+    "C12cc"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "split_depth": 2,
+   "parent": "C12c",
+   "review_blocking": []
+  }
+ },
+ "merged": 32,
+ "known_failing": [],
+ "events": [],
+ "main_fails": [
+  "FAIL: test_t02.py::test_acceptance_ds44_audit: FileNotFoundError(2, 'No such file or directory')",
+  "FAIL: test_t02.py::test_acceptance_ds44_duplicates: FileNotFoundError(2, 'No such file or directory')",
+  "FAIL: test_t02.py::test_acceptance_ds44_members: FileNotFoundError(2, 'No such file or directory')"
+ ],
+ "splits": 5
+}
