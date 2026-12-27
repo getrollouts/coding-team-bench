@@ -507,7 +507,7 @@ def generate_pain008(collections, config, members, mandates_raw):
             lines.append('          </Dbtr>')
             lines.append('          <DbtrAcct>')
             lines.append('            <Id>')
-            lines.append(f'              <IBAN>{members[mid].get("iban", "")}</IBAN>')
+            lines.append(f'              <IBAN>{mand_info.get("iban", "")}</IBAN>')
             lines.append('            </Id>')
             lines.append('          </DbtrAcct>')
             lines.append('          <DbtrAgt>')
@@ -1240,7 +1240,7 @@ def main():
     privacy_dir = os.path.join(output_dir, "privacy")
     os.makedirs(privacy_dir, exist_ok=True)
     privacy_requests_raw.sort(key=lambda r: (r.get("date", ""), r.get("request_id", "")))
-    deleted_members = set()
+    deleted_members = []
     for pr in privacy_requests_raw:
         req_id, mid, req_type, req_date = pr["request_id"], pr["member_id"], pr["type"], pr["date"]
         if mid in deleted_members:
@@ -1250,13 +1250,13 @@ def main():
             privacy_log.append({"request_id": req_id, "date": req_date, "member_id": mid, "type": req_type, "result": "unknown_member"})
             continue
         if req_type == "access":
-            member_data = dict(members[mid])
+            member_data = {k: v for k, v in members[mid].items() if not k.startswith('_orig_')}
             changes_data = [a for a in audit_lines if a["member_id"] == mid]
             fees_data = [f for f in fees_rows if f["member_id"] == mid]
             alloc_data = [a for a in all_allocations if a["member_id"] == mid]
-            open_items_data = [o for o in open_items.get(mid, []) if o["amount_open"] > 0]
+            open_items_data = [{"member_id": mid, "year": str(o["year"]), "kind": o["kind"], "date": o["date"], "amount_original": fmt(o["amount_original"]), "amount_open": fmt(o["amount_open"])} for o in open_items.get(mid, []) if o["amount_open"] > 0]
             rem_data = [r for r in reminders if r["member_id"] == mid]
-            event_data = [ep for ep in event_participants if ep["member_id"] == mid]
+            event_data = [{k: v for k, v in ep.items() if k not in ('registered_at', 'event_dates')} for ep in event_participants if ep.get('member_id') == mid]
             privacy_file = {"member": {k: str(v) for k, v in member_data.items()},
                            "changes": [{k: str(v) for k, v in c.items()} for c in changes_data],
                            "fees": [{k: str(v) for k, v in f.items()} for f in fees_data],
@@ -1273,7 +1273,7 @@ def main():
                 has_open = any(float(o["amount_open"]) > 0 for o in open_items.get(mid, []) if o["kind"] != "credit")
                 has_credit = any(float(o["amount_open"]) > 0 for o in open_items.get(mid, []) if o["kind"] == "credit")
                 if not has_open and not has_credit:
-                    deleted_members.add(mid)
+                    deleted_members.append(mid)
                     privacy_log.append({"request_id": req_id, "date": req_date, "member_id": mid, "type": req_type, "result": "done"})
                 else:
                     privacy_log.append({"request_id": req_id, "date": req_date, "member_id": mid, "type": req_type, "result": "refused_open_items"})
@@ -1310,7 +1310,16 @@ def main():
         audit_output.append({"date": req_date, "change_id": req_id, "member_id": mid, "field": "*", "old_value": "", "new_value": "deleted"})
     write_csv_file(os.path.join(output_dir, "audit.csv"), audit_output, ["date", "change_id", "member_id", "field", "old_value", "new_value"])
     write_csv_file(os.path.join(output_dir, "fees.csv"), fees_rows, ["member_id", "year", "class_h1", "class_h2", "fee_h1", "fee_h2", "discount", "family_reduction", "fee"])
-    alloc_output = sorted(list(all_allocations), key=lambda a: (a["date"], a["booking_id"], a["member_id"], a["item_year"], a["item_kind"]))
+    # Aggregate allocations by (booking_id, date, member_id, rule, item_year, item_kind)
+    alloc_groups = {}
+    for a in all_allocations:
+        key = (a["booking_id"], a["date"], a["member_id"], a["rule"], a["item_year"], a["item_kind"])
+        if key in alloc_groups:
+            alloc_groups[key]["amount"] = fmt(round2(float(alloc_groups[key]["amount"]) + float(a["amount"])))
+        else:
+            alloc_groups[key] = dict(a)
+    alloc_ko = {"fee": 0, "event": 1, "return_fee": 2, "reminder_fee": 3, "credit": 99}
+    alloc_output = sorted(alloc_groups.values(), key=lambda a: (a["date"], a["booking_id"], a["member_id"], a["item_year"], alloc_ko.get(a["item_kind"], 50), a["rule"]))
     write_csv_file(os.path.join(output_dir, "allocations.csv"), alloc_output, ["booking_id", "date", "member_id", "rule", "item_year", "item_kind", "amount"])
     write_csv_file(os.path.join(output_dir, "unmatched.csv"), unmatched, ["booking_id", "date", "amount", "sender", "reference", "reason"])
     # Credits from remaining credits_prev AND bank overpayments
@@ -1367,7 +1376,9 @@ def main():
         if left and left.year == year: left_in_year += 1
         if mid in deleted_members:
             continue
-        if not left or left > today:
+        if joined and joined > today:
+            continue
+        if not left or left >= today:
             members_total += 1
             eff_status = get_eff_status(m, changes_by_member.get(mid, []), today)
             cls = get_fee_class(eff_status, m, today, fees_config)
