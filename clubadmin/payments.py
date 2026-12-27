@@ -44,7 +44,7 @@ def levenshtein_distance(s1, s2):
         return levenshtein_distance(s2, s1)
     if len(s2) == 0:
         return len(s1)
-    previous_row = range(len(s2) + 1)
+    previous_row = list(range(len(s2) + 1))
     for i, c1 in enumerate(s1):
         current_row = [i + 1]
         for j, c2 in enumerate(s2):
@@ -70,7 +70,6 @@ def _extract_member_ids_from_reference(reference):
 
 
 def _find_r41_match(bank_line, members):
-    norm_ref = normalize_name(bank_line.reference)
     norm_sender = normalize_name(bank_line.sender)
     family_keywords = ["familie", "family", "fam"]
     family_members = {}  # family_id -> list of member_ids
@@ -116,14 +115,9 @@ def _find_r41_match(bank_line, members):
                                                 family_members[fid].append(m2["member_id"])
                             all_matching_members.extend(matching_members)
 
-    if len(family_members) == 1:
-        family_id, member_ids = list(family_members.items())[0]
-        return {"matched": True, "member_ids": sorted(member_ids), "family_id": family_id, "rule": "R-41"}
     if len(family_members) > 1:
-        family_set = set(family_members.keys())
         # R-42: try IBAN to disambiguate
         if bank_line.sender_iban:
-            clean_iban = bank_line.sender_iban.replace(" ", "").upper()
             for m in members:
                 member_iban = m.get("iban", "").replace(" ", "").upper()
                 if member_iban and member_iban == clean_iban and m.get("family_id") in family_set:
@@ -131,20 +125,19 @@ def _find_r41_match(bank_line, members):
                     all_members_of_family = sorted(family_members.get(fid, [m["member_id"]]))
                     return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
         # R-43: try sender name to disambiguate (applied to sender only)
-        norm_words_sender = norm_sender.split() if norm_sender else []
-        if len(norm_words_sender) >= 2:
             best = {}  # member_id -> (best_score) where score = (-seq_len, dist)
-            for m in members:
                 if m.get("family_id") not in family_set:
                     continue
                 if not _is_active_on_date(m, bank_line.date):
                     continue
-                # Skip members who joined in the current year (new members)
+                ln = normalize_name(m.get("last_name", ""))
                 joined = m.get("joined", "")
                 if joined and joined.startswith(bank_line.date[:4]):
-                    continue
-                fn = normalize_name(m.get("first_name", ""))
-                ln = normalize_name(m.get("last_name", ""))
+                # Check for exact sender name match
+                if norm_sender == normalize_name(f"{fn} {ln}") or norm_sender == normalize_name(f"{ln} {fn}"):
+                    mid = m["member_id"]
+                    best[mid] = (-99, 0)  # Exact match gets best score
+                    break
                 for name_combination in [[fn, ln], [ln, fn]]:
                     if not name_combination[0]:
                         continue
@@ -164,14 +157,11 @@ def _find_r41_match(bank_line, members):
                                             break
                                         total_dist += d
                                     if total_dist < 3:
-                                        mid = m["member_id"]
                                         actual_seq_len = len(seq)
                                         score = (-actual_seq_len, total_dist)
                                         if mid not in best or score < best[mid]:
                                             best[mid] = score
-            if best:
-                best_val = min(best.values())
-                best_members = set(mid for mid in best if best[mid] == best_val)
+                import sys
                 best_seq_len = -best_val[0]
                 members_with_best_seq = set(mid for mid in best_members
                                              if -best[mid][0] == best_seq_len)
@@ -183,6 +173,19 @@ def _find_r41_match(bank_line, members):
                         fid = m["family_id"]
                         all_members_of_family = sorted(family_members.get(fid, [m["member_id"]]))
                         return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
+                # If multiple members have same best score, check if they all belong to same family
+                if members_with_best_seq:
+                    fids = set()
+                    for mid in members_with_best_seq:
+                        for m in members:
+                            if m["member_id"] == mid and m.get("family_id") in family_set:
+                                fids.add(m["family_id"])
+                                break
+                    if len(fids) == 1:
+                        fid = list(fids)[0]
+                        all_members_of_family = sorted(family_members.get(fid, []))
+                        if all_members_of_family:
+                            return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
     return None
 
 
