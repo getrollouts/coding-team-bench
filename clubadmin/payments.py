@@ -140,9 +140,9 @@ def _find_r41_match(bank_line, members):
                     all_members_of_family = sorted(family_members.get(fid, [m["member_id"]]))
                     return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
         # R-43: try sender name to disambiguate (applied to sender only)
+        family_set = set(family_members.keys())
         norm_words_sender = norm_sender.split() if norm_sender else []
         best = {}  # member_id -> (best_score) where score = (-seq_len, dist)
-        family_set = set(family_members.keys())
         for m in members:
             if m.get("family_id") not in family_set:
                 continue
@@ -185,6 +185,32 @@ def _find_r41_match(bank_line, members):
                 matching = [m for m in members if m["member_id"] == mid and m.get("family_id") in family_set]
                 if len(matching) == 1:
                     m = matching[0]
+                    # Check if the sender exactly matches this member
+                    fn = normalize_name(m.get("first_name", ""))
+                    ln = normalize_name(m.get("last_name", ""))
+                    sender_exact = (norm_sender == normalize_name(f"{fn} {ln}") or
+                                   norm_sender == normalize_name(f"{ln} {fn}"))
+                    if sender_exact:
+                        # Check if the member joined in the current year
+                        joined = m.get("joined", "")
+                        if joined and joined[:4] == bank_line.date[:4]:
+                            # Sender joined in the current year - check if the family
+                            # has other members with the same last name who joined
+                            # before the current year
+                            last_name_match = normalize_name(m.get("last_name", ""))
+                            has_older_member = False
+                            for mm in members:
+                                if mm.get("family_id") != fid:
+                                    continue
+                                if normalize_name(mm.get("last_name", "")) == last_name_match:
+                                    mm_joined = mm.get("joined", "")
+                                    if mm_joined and mm_joined[:4] < bank_line.date[:4]:
+                                        has_older_member = True
+                                        break
+                            if not has_older_member:
+                                # Sender is the only family member with that last name
+                                # who joined before the current year - don't match
+                                return None
                     fid = m["family_id"]
                     all_members_of_family = sorted(family_members.get(fid, [m["member_id"]]))
                     return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
