@@ -113,7 +113,7 @@ def _find_r41_match(bank_line, members):
                                     if fid not in family_members:
                                         family_members[fid] = []
                                     for m2 in members:
-                                        if m2.get("family_id") == fid and _is_active_on_date(m2, bank_line.date):
+                                        if m2.get("family_id") == fid:
                                             if m2["member_id"] not in family_members[fid]:
                                                 family_members[fid].append(m2["member_id"])
 
@@ -154,6 +154,9 @@ def _find_r41_match(bank_line, members):
                                 wseq = word_list[j:j + seq_len]
                                 all_match = True
                                 total_dist = 0
+                                # Require all words in both sequences to have at least 2 characters
+                                if not all(len(w) >= 2 for w in seq) or not all(len(w) >= 2 for w in wseq):
+                                    continue
                                 for k in range(seq_len):
                                     d = levenshtein_distance(seq[k], wseq[k])
                                     if d > 2:
@@ -219,7 +222,9 @@ def _find_r43_match(bank_line, members):
                                 # Require all words in the sequence to have at least 2 characters
                                 # to avoid matching single-letter initials
                                 all_long_enough = all(len(w) >= 2 for w in seq)
-                                if not all_long_enough:
+                                # Also require all reference words to have at least 2 characters
+                                ref_all_long = all(len(w) >= 2 for w in word_list[j:j + seq_len])
+                                if not all_long_enough or not ref_all_long:
                                     continue
                                 mid = m["member_id"]
                                 actual_seq_len = len(seq)
