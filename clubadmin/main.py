@@ -192,6 +192,10 @@ def run_batch(input_dir: str, output_dir: str):
         allocations, unmatched_list, open_items = process_returns(
             all_bank, allocations, open_items, unmatched_list, config
         )
+        # Recompute credits and owed after returns
+        from clubadmin.payments import _compute_credits_from_allocations, compute_owed
+        credits_list = _compute_credits_from_allocations(allocations, credits_prev)
+        owed_list = compute_owed(open_items)
     except NotImplementedError:
         print("Warning: payments module not implemented yet", file=sys.stderr)
     except Exception as e:

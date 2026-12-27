@@ -342,8 +342,7 @@ def allocate_payments(bank_lines, open_items, config, credits_prev, today, year)
         if remaining > 0:
             credit_balance[mid] = credit_balance.get(mid, 0) + remaining
 
-    global _members_for_matching
-    members = _members_for_matching if "_members_for_matching" in globals() else []
+    members = sys.modules["clubadmin.payments"].__dict__.get("_members_for_matching", [])
 
     for bank_line in sorted_lines:
         if bank_line.amount < 0:
@@ -512,6 +511,8 @@ def process_returns(bank_lines, allocations, open_items, unmatched_list, config)
     4. Tracks which bookings have been returned to avoid duplicates
     5. For known returns: reverses allocations, adds return_fee items
     6. For unknown returns: adds to unmatched_list with reason 'unknown_return'
+    
+    Returns: (allocations, unmatched_list, open_items)
     """
     booking_allocations = defaultdict(list)
     for alloc in allocations:
@@ -554,7 +555,8 @@ def process_returns(bank_lines, allocations, open_items, unmatched_list, config)
 
         # Check if the returned booking exists and hasn't been returned yet
         if returned_id not in booking_allocations or returned_id in returned_bookings:
-            # Either the booking doesn't exist, was unmatched, or was already returned
+            # Either the booking doesn't exist, was unmatched, or
+            # was already returned
             unmatched_list.append(Unmatched(
                 booking_id=bank_line.booking_id,
                 date=bank_line.date,
@@ -621,3 +623,65 @@ _members_for_matching = []
 def set_members_for_matching(members):
     global _members_for_matching
     _members_for_matching = members
+
+
+def _compute_credits_from_allocations(allocations, credits_prev):
+    """Compute credits list from allocations and credits_prev.
+    
+    Credits come from:
+    1. credits_prev that weren't fully used (credit_balance remaining)
+    2. Bank payments that created credit allocations (item_kind='credit') 
+       that weren't reversed by returns (R-48)
+    
+    R-47 allocations from credits_prev reduce open items but don't create
+    new credits. Credits from credits_prev that remain after both passes
+    are still credits for the member.
+    """
+    credit_balance = {}
+    
+    # Track R-47 allocations per member to know how much credit was used
+    r47_used = defaultdict(float)  # member_id -> total R-47 amount used
+    for alloc in allocations:
+        if alloc.rule == "R-47":
+            r47_used[alloc.member_id] += alloc.amount
+    
+    # For each credit_prev, compute remaining = original - used
+    for cr in credits_prev:
+        mid = cr.get("member_id", "")
+        amount = float(cr.get("amount", 0))
+        if amount > 0:
+            used = r47_used.get(mid, 0)
+            remaining = amount - used
+            if remaining > 0:
+                credit_balance[mid] = credit_balance.get(mid, 0) + remaining
+    
+    # Track new credits from bank payments (item_kind='credit')
+    # that weren't reversed by R-48 returns
+    for alloc in allocations:
+        if alloc.rule == "R-48":
+            continue  # Return allocations are negative reversals
+        if alloc.item_kind == "credit" and alloc.rule not in ("R-47",):
+            mid = alloc.member_id
+            credit_balance[mid] = credit_balance.get(mid, 0) + alloc.amount
+    
+    credits_list = []
+    for mid, amount in credit_balance.items():
+        if amount > 0:
+            credits_list.append(Credit(member_id=mid, amount=round(amount, 2)))
+    credits_list.sort(key=lambda c: c.member_id)
+    return credits_list
+
+
+def compute_owed(open_items):
+    """Compute owed amounts from open_items."""
+    owed_dict = {}
+    for oi in open_items:
+        if oi.kind != "credit" and oi.amount_open > 0:
+            owed_dict[oi.member_id] = owed_dict.get(oi.member_id, 0) + oi.amount_open
+    
+    owed_list = []
+    for mid, amount in owed_dict.items():
+        if amount > 0:
+            owed_list.append(Owe(member_id=mid, amount=round(amount, 2)))
+    owed_list.sort(key=lambda o: o.member_id)
+    return owed_list
