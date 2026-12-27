@@ -67,6 +67,8 @@ def run_batch(input_dir: str, output_dir: str):
     # Step 1: Member changes (T02)
     try:
         from clubadmin.members import apply_member_changes
+        # Store original status before apply_member_changes modifies it
+        original_status = {m.member_id: m.status for m in members}
         members_current, rejected_changes, audit_entries = apply_member_changes(
             members, changes, config.today, privacy_requests
         )
@@ -121,7 +123,7 @@ def run_batch(input_dir: str, output_dir: str):
     # Step 3: Fees (T05)
     try:
         from clubadmin.fees import compute_fees
-        fees = compute_fees(members, config, discounts)
+        fees = compute_fees(members, config, discounts, changes, original_status)
     except NotImplementedError:
         print("Warning: fees module not implemented yet", file=sys.stderr)
     except Exception as e:
