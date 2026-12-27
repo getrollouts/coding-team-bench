@@ -63,7 +63,7 @@ def create_journal(data: dict) -> list[JournalEntry]:
 
     member_joined = _get_member_joined(data)
 
-    # Get event dates
+    # Get event dates from events.csv
     events_df = data.get("events", pd.DataFrame())
     event_dates = {}
     if isinstance(events_df, pd.DataFrame) and not events_df.empty:
@@ -100,7 +100,6 @@ def create_journal(data: dict) -> list[JournalEntry]:
     # Group 2: Year fee (R-51 #2): debit 1100, credit 3000
     # Read from open_items with kind="fee" and amount_original > 0 for current year only
     # Date is the item date from open_items
-    # Use amount_original for the journal entry (not amount_open which may be reduced by payments)
     if isinstance(open_items, list):
         fee_items = []
         for item in open_items:
@@ -120,35 +119,44 @@ def create_journal(data: dict) -> list[JournalEntry]:
                 debit="1100", credit="3000",
                 amount=amount, text=f"Fee {item_year} {member_id}")))
 
-    # Group 3: Event fee member (R-51 #4): debit 1100, credit 3200
+    # Group 3: Reminder/return fee (R-51 #3): debit 1100, credit 3100
+    # Date is the item date from open_items
+    # Text: "Reminder fee <member_id>" or "Return fee <member_id>"
+    if isinstance(open_items, list):
+        for item in open_items:
+            if hasattr(item, "kind") and item.kind in ("reminder_fee", "return_fee") and hasattr(item, "amount_open") and item.amount_open > 0:
+                item_year = int(item.date[:4]) if len(item.date) >= 4 else year
+                if item_year == year:
+                    kind_text = "Reminder" if item.kind == "reminder_fee" else "Return"
+                    text = f"{kind_text} fee {item.member_id}"
+                    raw_entries.append((item.date, 3, text, JournalEntry(
+                        entry_id=0, date=item.date,
+                        debit="1100", credit="3100",
+                        amount=_round2(item.amount_original), text=text)))
+
+    # Group 4: Event fee member (R-51 #4): debit 1100, credit 3200
+    # Date from events.csv, text: "Event <event_id> <member_id>"
     if event_participants:
         member_events = []
         for p in event_participants:
             member_id = p.member_id if hasattr(p, "member_id") else ""
+            # Only process member events (not guests)
             if member_id and str(member_id).strip() != "" and str(member_id) != "nan":
                 status = p.status if hasattr(p, "status") else ""
                 if status in ("place", "cancelled_late"):
                     fee = p.fee if hasattr(p, "fee") else 0.0
                     if fee > 0:
                         event_id = p.event_id if hasattr(p, "event_id") else ""
-                        event_date = event_dates.get(event_id, f"{year}-01-01")
-                        member_events.append((event_date, event_id, member_id, fee))
+                        # Use event date from events.csv
+                        event_date = event_dates.get(event_id, "")
+                        if event_date:
+                            member_events.append((event_date, event_id, member_id, fee))
         member_events.sort(key=lambda x: (x[0], x[2]))
         for event_date, event_id, member_id, fee in member_events:
-            raw_entries.append((event_date, 3, f"Event {event_id} {member_id}", JournalEntry(
+            raw_entries.append((event_date, 4, f"Event {event_id} {member_id}", JournalEntry(
                 entry_id=0, date=event_date,
                 debit="1100", credit="3200",
                 amount=_round2(fee), text=f"Event {event_id} {member_id}")))
-
-    # Group 4: Reminder fee (R-51 #3): debit 1100, credit 3100
-    for item in open_items:
-        if hasattr(item, "kind") and item.kind == "reminder_fee" and hasattr(item, "amount_open") and item.amount_open > 0:
-            item_year = int(item.date[:4]) if len(item.date) >= 4 else year
-            if item_year == year:
-                raw_entries.append((item.date, 4, f"Reminder fee {item.member_id}", JournalEntry(
-                    entry_id=0, date=item.date,
-                    debit="1100", credit="3100",
-                    amount=_round2(item.amount_original), text=f"Reminder fee {item.member_id}")))
 
     # Group 5: Payment that paid items (R-51 #5): debit 1020, credit 1100
     if allocations:
@@ -210,10 +218,10 @@ def create_journal(data: dict) -> list[JournalEntry]:
             amount = _round2(alloc.get("amount", 0))
             if amount <= 0:
                 continue
-            raw_entries.append((alloc.get("date", f"{year}-01-01"), 7, f"Credit used {alloc.get("member_id", "")}", JournalEntry(
+            raw_entries.append((alloc.get("date", f"{year}-01-01"), 7, f"Credit used {alloc.get('member_id', '')}", JournalEntry(
                 entry_id=0, date=alloc.get("date", f"{year}-01-01"),
                 debit="2000", credit="1100",
-                amount=amount, text=f"Credit used {alloc.get("member_id", "")}")))
+                amount=amount, text=f"Credit used {alloc.get('member_id', '')}")))
 
     # Group 8: Unmatched receipt (R-51 #8 position): debit 1020, credit 2100
     #          Donation (R-51 #8 position): debit 1020, credit 3300
@@ -221,18 +229,18 @@ def create_journal(data: dict) -> list[JournalEntry]:
     if unmatched:
         unmatched_sorted = sorted(unmatched, key=lambda u: (u.get("date", f"{year}-01-01"), u.get("booking_id", "")))
         for u in unmatched_sorted:
-            group8_entries.append((u.get("date", f"{year}-01-01"), f"Unassigned {u.get("booking_id", "")}", JournalEntry(
+            group8_entries.append((u.get("date", f"{year}-01-01"), f"Unassigned {u.get('booking_id', '')}", JournalEntry(
                 entry_id=0, date=u.get("date", f"{year}-01-01"),
                 debit="1020", credit="2100",
-                amount=_round2(u.get("amount", 0)), text=f"Unassigned {u.get("booking_id", "")}")))
+                amount=_round2(u.get("amount", 0)), text=f"Unassigned {u.get('booking_id', '')}")))
 
     if donations:
         donations_sorted = sorted(donations, key=lambda d: (d.get("date", f"{year}-01-01"), d.get("booking_id", "")))
         for d in donations_sorted:
-            group8_entries.append((d.get("date", f"{year}-01-01"), f"Donation {d.get("booking_id", "")}", JournalEntry(
+            group8_entries.append((d.get("date", f"{year}-01-01"), f"Donation {d.get('booking_id', '')}", JournalEntry(
                 entry_id=0, date=d.get("date", f"{year}-01-01"),
                 debit="1020", credit="3300",
-                amount=_round2(d.get("amount", 0)), text=f"Donation {d.get("booking_id", "")}")))
+                amount=_round2(d.get("amount", 0)), text=f"Donation {d.get('booking_id', '')}")))
 
     group8_entries.sort(key=lambda x: (x[0], x[1]))
     for date, text, entry in group8_entries:
@@ -246,10 +254,10 @@ def create_journal(data: dict) -> list[JournalEntry]:
             amount = _round2(abs(alloc.get("amount", 0)))
             if amount <= 0:
                 continue
-            raw_entries.append((alloc.get("date", ""), 9, f"Return {alloc.get("booking_id", "")}", JournalEntry(
+            raw_entries.append((alloc.get("date", ""), 9, f"Return {alloc.get('booking_id', '')}", JournalEntry(
                 entry_id=0, date=alloc.get("date", ""),
                 debit="1100", credit="1020",
-                amount=amount, text=f"Return {alloc.get("booking_id", "")}")))
+                amount=amount, text=f"Return {alloc.get('booking_id', '')}")))
 
     # Group 9b: Return of donation (R-51 #9): reverses entry 8 (debit 3300, credit 1020)
     return_donations = data.get("return_donations", [])
@@ -259,10 +267,10 @@ def create_journal(data: dict) -> list[JournalEntry]:
             amount = _round2(rd.get("amount", 0))
             if amount <= 0:
                 continue
-            raw_entries.append((rd.get("date", ""), 9, f"Return {rd.get("return_booking_id", "")}", JournalEntry(
+            raw_entries.append((rd.get("date", ""), 9, f"Return {rd.get('return_booking_id', '')}", JournalEntry(
                 entry_id=0, date=rd.get("date", ""),
                 debit="3300", credit="1020",
-                amount=amount, text=f"Return {rd.get("return_booking_id", "")}")))
+                amount=amount, text=f"Return {rd.get('return_booking_id', '')}")))
 
     # Group 10: Expense (R-51 #10): debit expense account, credit 1000 (cash) or 1020 (bank)
     if isinstance(expenses_df, pd.DataFrame) and not expenses_df.empty:
@@ -272,37 +280,37 @@ def create_journal(data: dict) -> list[JournalEntry]:
                 account = str(row.get("account", "")).strip()
                 paid_from = str(row.get("paid_from", "")).strip()
                 credit_acct = "1000" if paid_from == "cash" else "1020"
-                text = f"Receipt {row.get("receipt_id", "")} {row.get("text", "")}".strip()
+                text = f"Receipt {row.get('receipt_id', '')} {row.get('text', '')}".strip()
                 raw_entries.append((str(row.get("date", f"{year}-01-01")), 10, text, JournalEntry(
                     entry_id=0, date=str(row.get("date", f"{year}-01-01")),
                     debit=account, credit=credit_acct,
                     amount=amount, text=text)))
 
     # Group 11: Guest event fee (R-51 #11): debit 1000, credit 3200
+    # Text: "Event <event_id> guest <reg_id>"
+    # Date from events.csv
     if event_participants:
         guest_events = []
         for p in event_participants:
             member_id = p.member_id if hasattr(p, "member_id") else ""
+            # Only process guests (member_id is empty, NaN, or "nan")
             if not member_id or str(member_id).strip() == "" or str(member_id) == "nan":
                 status = p.status if hasattr(p, "status") else ""
                 if status in ("place", "cancelled_late"):
                     fee = p.fee if hasattr(p, "fee") else 0.0
                     if fee > 0:
-                        guest_events.append({
-                            "event_id": p.event_id if hasattr(p, "event_id") else "",
-                            "reg_id": p.reg_id if hasattr(p, "reg_id") else "",
-                            "fee": fee,
-                        })
-        for ge in guest_events:
-            event_id = ge["event_id"]
-            reg_id = ge["reg_id"]
-            event_date = event_dates.get(event_id, f"{year}-01-01")
-            fee = _round2(ge["fee"])
-            if fee > 0:
-                raw_entries.append((event_date, 11, f"Event {event_id} guest {reg_id}", JournalEntry(
-                    entry_id=0, date=event_date,
-                    debit="1000", credit="3200",
-                    amount=fee, text=f"Event {event_id} guest {reg_id}")))
+                        event_id = p.event_id if hasattr(p, "event_id") else ""
+                        reg_id = p.reg_id if hasattr(p, "reg_id") else ""
+                        # Use event date from events.csv
+                        event_date = event_dates.get(event_id, "")
+                        if event_date:
+                            guest_events.append((event_date, event_id, reg_id, fee))
+        guest_events.sort(key=lambda x: (x[0], x[2]))
+        for event_date, event_id, reg_id, fee in guest_events:
+            raw_entries.append((event_date, 11, f"Event {event_id} guest {reg_id}", JournalEntry(
+                entry_id=0, date=event_date,
+                debit="1000", credit="3200",
+                amount=_round2(fee), text=f"Event {event_id} guest {reg_id}")))
 
     # Sort all entries by (date, group, text) and assign entry_ids
     raw_entries.sort(key=lambda x: (x[0], x[1], x[2]))
@@ -386,7 +394,7 @@ def write_closing(data: dict) -> None:
         if 3000 <= int(e.debit) <= 3999:
             income -= e.amount
 
-        # Expenses: debit - credit of accounts 4000-4999
+        # Expenses: debit - credit of 4000-4999
         if 4000 <= int(e.debit) <= 4999:
             expenses += e.amount
         if 4000 <= int(e.credit) <= 4999:
