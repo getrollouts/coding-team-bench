@@ -97,7 +97,7 @@ def test_r48_returns():
     config = {"year": 2026, "today": "2026-12-31"}
     credits_prev = []
 
-    allocations, unmatched_list, open_items, = allocate_payments(
+    allocations, unmatched_list, credits_list, owed_list = allocate_payments(
         bank_lines, open_items, config, credits_prev, "2026-12-31", 2026
     )
     # After allocate_payments, B1R should be processed as return

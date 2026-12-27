@@ -56,7 +56,7 @@ def levenshtein_distance(s1, s2):
 
 
 def _extract_member_ids_from_reference(reference):
-    pattern = r"(?<![a-zA-Z0-9])(?:M[\s-]?\d{4})(?![a-zA-Z0-9])"
+    pattern = r"(?<![a-zA-Z0-9])(?:M[\s-]?\d{1,4})(?![a-zA-Z0-9])"
     matches = re.findall(pattern, reference, re.IGNORECASE)
     member_ids = []
     seen = set()
@@ -74,13 +74,19 @@ def _find_r41_match(bank_line, members):
     family_keywords = ["familie", "family", "fam"]
     family_members = {}  # family_id -> list of member_ids
 
+    def _is_active_on_date(member, date_str):
+        """Check if member is active on the given date."""
+        if not member.get("left"):
+            return True
+        return member["left"] > date_str
+
     for keyword in family_keywords:
         escaped_kw = re.escape(keyword)
         pattern = r"(?:^|[^a-z])" + escaped_kw
         for text in [norm_ref, norm_sender]:
             for m in re.finditer(pattern, text):
-                start = m.end()
-                rest = text[start:]
+                start_idx = m.end()
+                rest = text[start_idx:]
                 rest_stripped = rest.lstrip()
                 if rest_stripped:
                     word_match = re.match(r"([a-z\u00e4\u00f6\u00fc\u00df]+)", rest_stripped)
@@ -93,13 +99,11 @@ def _find_r41_match(bank_line, members):
                                 matching_members.append(mm)
                         if len(matching_members) == 1:
                             m = matching_members[0]
-                            # Only include members who haven't left
-                            if not m.get("left"):
+                            if _is_active_on_date(m, bank_line.date):
                                 return {"matched": True, "member_ids": [m["member_id"]], "family_id": m["family_id"], "rule": "R-41"}
                         if len(matching_members) > 1:
                             for mm in matching_members:
-                                # Only include members who haven't left
-                                if mm.get("left"):
+                                if not _is_active_on_date(mm, bank_line.date):
                                     continue
                                 fid = mm["family_id"]
                                 if fid not in family_members:
@@ -128,6 +132,8 @@ def _find_r41_match(bank_line, members):
         best_seq_len = 0
         for m in members:
             if m.get("family_id") not in family_set:
+                continue
+            if not _is_active_on_date(m, bank_line.date):
                 continue
             fn = normalize_name(m.get("first_name", ""))
             ln = normalize_name(m.get("last_name", ""))
@@ -162,6 +168,7 @@ def _find_r41_match(bank_line, members):
     return None
 
 
+
 def _find_r42_match(bank_line, members):
     if not bank_line.sender_iban:
         return None
@@ -182,7 +189,6 @@ def _find_r43_match(bank_line, members):
     norm_sender = normalize_name(bank_line.sender)
     norm_words_ref = norm_ref.split() if norm_ref else []
     norm_words_sender = norm_sender.split() if norm_sender else []
-    # For each member, find the best match: prefer longer sequence first, then lower distance
     best = {}  # member_id -> (total_dist, -max_seq_len)
     for m in members:
         fn = normalize_name(m.get("first_name", ""))
@@ -195,9 +201,11 @@ def _find_r43_match(bank_line, members):
             if not non_empty:
                 continue
             for word_list in [norm_words_ref, norm_words_sender]:
+                if not word_list:
+                    continue
                 for seq_len in range(1, len(non_empty) + 1):
-                    for i in range(len(non_empty) - seq_len + 1):
-                        seq = non_empty[i:i + seq_len]
+                    for i_seq in range(len(non_empty) - seq_len + 1):
+                        seq = non_empty[i_seq:i_seq + seq_len]
                         name_seq = " ".join(seq)
                         for j in range(len(word_list) - seq_len + 1):
                             ref_seq = " ".join(word_list[j:j + seq_len])
@@ -205,12 +213,10 @@ def _find_r43_match(bank_line, members):
                             if d <= 2:
                                 mid = m["member_id"]
                                 actual_seq_len = len(seq)
-                                # Prefer longer sequences first, then lower distance
                                 if mid not in best or (-actual_seq_len, d) < best[mid]:
                                     best[mid] = (-actual_seq_len, d)
     if not best:
         return None
-    # Find the globally best match: longest sequence first, then lowest distance
     best_val = min(best.values())
     best_members = set(mid for mid in best if best[mid] == best_val)
     if len(best_members) == 1:
@@ -220,6 +226,7 @@ def _find_r43_match(bank_line, members):
             m = matching[0]
             return {"matched": True, "member_ids": [m["member_id"]], "family_id": m.get("family_id"), "rule": "R-43"}
     return None
+
 
 
 def match_payment(bank_line, members, open_items):
@@ -279,7 +286,7 @@ def _allocate_to_items(bank_line, mid, amount, rule, items, allocations):
                 rule=rule,
                 item_year=oi.year,
                 item_kind=oi.kind,
-                amount=pay
+                amount=round(pay, 2)
             ))
     return round(allocated, 2)
 
@@ -295,6 +302,8 @@ def allocate_payments(bank_lines, open_items, config, credits_prev, today, year)
         open_items_dict[mid] = sorted(open_items_dict[mid], key=_sort_open_items_key)
 
     # R-47: Credits from credits_prev.csv at date 01-01 of year (before bank lines)
+    # Track how much credit was used from each credit entry
+    credits_used = defaultdict(float)  # mid -> total used
     for cr in credits_prev:
         mid = cr.get("member_id", "")
         amount = float(cr.get("amount", 0))
@@ -393,62 +402,83 @@ def allocate_payments(bank_lines, open_items, config, credits_prev, today, year)
                 if last_mid not in open_items_dict:
                     open_items_dict[last_mid] = []
                 open_items_dict[last_mid].append(open_items[-1])
-        else:
-            if rule == "R-41" and family_id:
-                # R-46: Family payment - pay all family members in member_id order
-                sorted_mids = sorted(member_ids)
-                payment_amount = bank_line.amount
-                for mid in sorted_mids:
-                    if mid in open_items_dict:
-                        pay = _allocate_to_items(bank_line, mid, payment_amount, rule, open_items_dict[mid], allocations)
-                        payment_amount -= pay
-                if payment_amount > 0:
-                    lowest_mid = sorted_mids[0]
-                    allocations.append(Allocation(
-                        booking_id=bank_line.booking_id,
-                        date=bank_line.date,
-                        member_id=lowest_mid,
-                        rule=rule,
-                        item_year=year,
-                        item_kind="credit",
-                        amount=round(payment_amount, 2)
-                    ))
-            else:
-                mid = member_ids[0]
+        elif rule == "R-41" and family_id:
+            # R-46: Family payment - pay all family members in member_id order
+            sorted_mids = sorted(member_ids)
+            payment_amount = bank_line.amount
+            for mid in sorted_mids:
                 if mid in open_items_dict:
-                    pay = _allocate_to_items(bank_line, mid, bank_line.amount, rule, open_items_dict[mid], allocations)
-                    bank_line.amount -= pay
-                if bank_line.amount > 0:
-                    allocations.append(Allocation(
-                        booking_id=bank_line.booking_id,
-                        date=bank_line.date,
-                        member_id=mid,
-                        rule=rule,
-                        item_year=year,
-                        item_kind="credit",
-                        amount=round(bank_line.amount, 2)
-                    ))
-                    open_items.append(OpenItem(
-                        member_id=mid,
-                        year=year,
-                        kind="credit",
-                        date=bank_line.date,
-                        amount_original=round(bank_line.amount, 2),
-                        amount_open=round(bank_line.amount, 2)
-                    ))
-                    if mid not in open_items_dict:
-                        open_items_dict[mid] = []
-                    open_items_dict[mid].append(open_items[-1])
+                    pay = _allocate_to_items(bank_line, mid, payment_amount, rule, open_items_dict[mid], allocations)
+                    payment_amount -= pay
+            if payment_amount > 0:
+                lowest_mid = sorted_mids[0]
+                allocations.append(Allocation(
+                    booking_id=bank_line.booking_id,
+                    date=bank_line.date,
+                    member_id=lowest_mid,
+                    rule=rule,
+                    item_year=year,
+                    item_kind="credit",
+                    amount=round(payment_amount, 2)
+                ))
+                open_items.append(OpenItem(
+                    member_id=lowest_mid,
+                    year=year,
+                    kind="credit",
+                    date=bank_line.date,
+                    amount_original=round(payment_amount, 2),
+                    amount_open=round(payment_amount, 2)
+                ))
+                if lowest_mid not in open_items_dict:
+                    open_items_dict[lowest_mid] = []
+                open_items_dict[lowest_mid].append(open_items[-1])
+        else:
+            # R-40, R-42, R-43: single member payment
+            mid = member_ids[0]
+            if mid in open_items_dict:
+                pay = _allocate_to_items(bank_line, mid, bank_line.amount, rule, open_items_dict[mid], allocations)
+                bank_line.amount -= pay
+            if bank_line.amount > 0:
+                allocations.append(Allocation(
+                    booking_id=bank_line.booking_id,
+                    date=bank_line.date,
+                    member_id=mid,
+                    rule=rule,
+                    item_year=year,
+                    item_kind="credit",
+                    amount=round(bank_line.amount, 2)
+                ))
+                open_items.append(OpenItem(
+                    member_id=mid,
+                    year=year,
+                    kind="credit",
+                    date=bank_line.date,
+                    amount_original=round(bank_line.amount, 2),
+                    amount_open=round(bank_line.amount, 2)
+                ))
+                if mid not in open_items_dict:
+                    open_items_dict[mid] = []
+                open_items_dict[mid].append(open_items[-1])
 
     # R-47: Credits from credits_prev.csv at date today (after all bank lines)
+    # Only use credits that have remaining amount (credit OpenItems created at 01-01)
     for cr in credits_prev:
         mid = cr.get("member_id", "")
         amount = float(cr.get("amount", 0))
         if amount <= 0:
             continue
+        # Check if there's remaining credit (credit OpenItem with amount_open > 0)
         if mid not in open_items_dict:
             continue
-        remaining = amount
+        # Find the credit OpenItem for this member
+        credit_remaining = 0.0
+        for oi in open_items_dict[mid]:
+            if oi.kind == "credit" and oi.amount_open > 0:
+                credit_remaining = oi.amount_open
+                break
+        if credit_remaining <= 0:
+            continue
+        remaining = credit_remaining
         for oi in open_items_dict[mid]:
             if remaining <= 0:
                 break
@@ -487,12 +517,12 @@ def allocate_payments(bank_lines, open_items, config, credits_prev, today, year)
 def process_returns(bank_lines, allocations, open_items, unmatched_list, config):
     """R-48: Process returns. A negative bank line or CAMT entry with RvslInd=true
     whose reference contains RETURN followed by a booking_id reverses that payment."""
-    # Build a mapping of booking_id -> allocations for that booking
     booking_allocations = defaultdict(list)
     for alloc in allocations:
+        if alloc.rule == "R-48":
+            continue  # Skip return allocations
         booking_allocations[alloc.booking_id].append(alloc)
 
-    # Build open_items lookup: member_id -> list of OpenItem
     open_items_lookup = defaultdict(list)
     for oi in open_items:
         open_items_lookup[oi.member_id].append(oi)
