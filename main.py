@@ -118,21 +118,17 @@ def get_fee_class(mid, date, members_by_id, member_status_history):
     m = members_by_id.get(mid)
     if not m:
         return 'adult'
-
     status = m['status']
     history = member_status_history.get(mid, [])
     for change_date, new_status in sorted(history, reverse=True):
         if change_date <= date:
             status = new_status
             break
-
     birth_date = parse_date(m.get('birth_date', ''))
-
     if status == 'honorary':
         return 'honorary'
     if status == 'passive':
         return 'passive'
-
     age = 0
     if birth_date:
         try:
@@ -143,7 +139,6 @@ def get_fee_class(mid, date, members_by_id, member_status_history):
             age = date.year - birth_date.year
         else:
             age = date.year - birth_date.year - 1
-
     if age < 18:
         return 'youth'
     if status == 'student':
@@ -193,16 +188,11 @@ def get_effective_status(mid, date, members_by_id, member_status_history):
             break
     return status
 
-class JournalCounter:
-    def __init__(self):
-        self._counter = 0
-    def next(self):
-        self._counter += 1
-        return self._counter
-    def peek(self):
-        return self._counter
+def open_item_sort_key(item):
+    order = {'fee': 0, 'event': 1, 'return_fee': 2, 'reminder_fee': 3}
+    return (item['year'], order.get(item['kind'], 99), item['date'], '')
 
-def process_batch(input_dir, output_dir, config, members_by_id, member_status_history, year, today, 
+def process_batch(input_dir, output_dir, config, members_by_id, member_status_history, year, today,
                   due_date, collection_date, fees_config, family_cap, creditor, return_fee, reminder_fees,
                   status_changes, audit_lines,
                   open_items_prev_df, credits_prev_df, discounts_df, expenses_df, opening_balances_df,
@@ -233,28 +223,22 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
     for mid in sorted(members_by_id.keys()):
         m = members_by_id[mid]
         joined = parse_date(m.get('joined', ''))
-
         in_h1 = is_member_in_half(mid, h1_start, datetime(year, 6, 30).date(), members_by_id)
         in_h2 = is_member_in_half(mid, h2_start, datetime(year, 12, 31).date(), members_by_id)
-
         if not in_h1 and not in_h2:
             continue
-
         fee_h1 = 0.0
         fee_h2 = 0.0
         class_h1 = ''
         class_h2 = ''
-
         if in_h1:
             first_day = max(h1_start, joined) if joined else h1_start
             class_h1 = get_fee_class(mid, first_day, members_by_id, member_status_history)
             fee_h1 = fees_config.get(class_h1, 120) / 2.0
-
         if in_h2:
             first_day = max(h2_start, joined) if joined else h2_start
             class_h2 = get_fee_class(mid, first_day, members_by_id, member_status_history)
             fee_h2 = fees_config.get(class_h2, 120) / 2.0
-
         total_fee = round_half_up(fee_h1 + fee_h2)
         fees_rows.append({
             'member_id': mid, 'year': year,
@@ -290,27 +274,22 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
     for fid, mids in family_members.items():
         if len(mids) <= 1:
             continue
-
         family_fees = []
         for mid in mids:
             fee = member_fees.get(mid, 0.0)
             eff_status = get_effective_status(mid, h1_start, members_by_id, member_status_history)
             family_fees.append((mid, fee, eff_status))
-
         total_family = sum(f for _, f, _ in family_fees)
         if total_family > family_cap:
             remaining = round_half_up(total_family - family_cap)
-
             def sort_key(item):
                 mid, fee, status = item
                 bd = parse_date(members_by_id[mid].get('birth_date', ''))
                 if bd is None:
                     bd = datetime(year, 1, 1).date()
                 return (-bd.toordinal(), -int(mid[1:]))
-
             family_fees.sort(key=sort_key)
             reductions = [0.0] * len(family_fees)
-
             for i, (mid, fee, status) in enumerate(family_fees):
                 if remaining <= 0:
                     break
@@ -319,7 +298,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                 actual = min(remaining, fee)
                 reductions[i] = round_half_up(actual)
                 remaining = round_half_up(remaining - actual)
-
             for idx, (mid, fee, status) in enumerate(family_fees):
                 if status != 'honorary' and reductions[idx] > 0:
                     member_fees[mid] = round_half_up(member_fees[mid] - reductions[idx])
@@ -329,7 +307,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                             row['fee'] = fmt_amount(member_fees[mid])
                             break
 
-    # Write fees.csv
     write_csv_file(os.path.join(output_dir, 'fees.csv'), fees_rows,
                    ['member_id', 'year', 'class_h1', 'class_h2', 'fee_h1', 'fee_h2',
                     'discount', 'family_reduction', 'fee'])
@@ -372,17 +349,15 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                     'cancelled_at': reg_row.get('cancelled_at', ''),
                 })
 
-        # Sort: registered_at, then registrations before cancellations, then by reg_id
         event_regs.sort(key=lambda x: (x['registered_at'] or '', 0 if not x['cancelled_at'] else 1, x['reg_id']))
 
         places = []
         waitlist = []
-        reg_status = {}  # reg_id -> status
+        reg_status = {}
 
         for reg in event_regs:
             reg_id = reg['reg_id']
             cancelled_at = reg['cancelled_at']
-
             if cancelled_at:
                 if reg_id in reg_status:
                     status = reg_status[reg_id]
@@ -424,7 +399,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
             status = reg_status.get(reg_id, 'waitlist')
             member_id = reg['member_id']
             guest_name = reg['guest_name']
-
             fee = 0.0
             if status in ('place', 'cancelled_late'):
                 if member_id and member_id in members_by_id:
@@ -441,13 +415,10 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                             age = event_date.year - bd.year
                         if age < 12:
                             fee = 0.0
-                        elif m.get('status') == 'honorary':
-                            fee = fee_member
                         else:
                             fee = fee_member
                     else:
                         fee = fee_member
-
                     if fee > 0:
                         income_members += fee
                         open_items[member_id].append({
@@ -471,7 +442,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                         fee = 0.0 if age < 12 else fee_guest
                     else:
                         fee = fee_guest
-
                     if fee > 0:
                         income_guests += fee
 
@@ -490,10 +460,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
             'income_guests': fmt_amount(income_guests)
         })
 
-    def open_item_sort_key(item):
-        order = {'fee': 0, 'event': 1, 'return_fee': 2, 'reminder_fee': 3}
-        return (item['year'], order.get(item['kind'], 99), item['date'], '')
-
     for mid in open_items:
         open_items[mid].sort(key=open_item_sort_key)
 
@@ -510,7 +476,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
     allocations = []
     credit_map = defaultdict(float)
 
-    # First R-47: Use credits_prev before bank lines
     for _, row in credits_prev_df.iterrows():
         mid = row['member_id']
         credit_amount = float(row['amount'])
@@ -552,7 +517,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
         filepath = os.path.join(input_dir, camt_file)
         tree = ET.parse(filepath)
         root = tree.getroot()
-
         ns_map = {}
         for tag in [root.tag]:
             if '}' in tag:
@@ -573,14 +537,12 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
 
         for entry in find_all(root, 'Ntry'):
             bid = find_text(entry, 'AcctSvcrRef') or find_text(entry, 'NtryRef')
-
             bookg = find_all(entry, 'BookgDt')
             date = None
             if bookg:
                 dt_el = find_all(bookg[0], 'Dt')
                 if dt_el:
                     date = parse_date(dt_el[0].text)
-
             amt_el = find_all(entry, 'Amt')
             amount = 0.0
             if amt_el:
@@ -588,9 +550,7 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                 cdt_dbt = find_all(entry, 'CdtDbtInd')
                 if cdt_dbt and cdt_dbt[0].text == 'DBIT':
                     amount = -amount
-
             is_return = find_text(entry, 'RvslInd') == 'true'
-
             tx_dtls = find_all(entry, 'NtryDtls')
             sender = sender_iban = reference = ''
             if tx_dtls:
@@ -610,7 +570,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                                     nm2 = find_all(pty[0], 'Nm')
                                     if nm2:
                                         sender = nm2[0].text or ''
-
                         dbtr_acct = find_all(rltd[0], 'DbtrAcct')
                         if dbtr_acct:
                             acct_id = find_all(dbtr_acct[0], 'Id')
@@ -618,12 +577,10 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                                 iban_el = find_all(acct_id[0], 'IBAN')
                                 if iban_el:
                                     sender_iban = iban_el[0].text or ''
-
                     rmt = find_all(tx, 'RmtInf')
                     if rmt:
                         ustrd = find_all(rmt[0], 'Ustrd')
                         reference = ' '.join(u.text or '' for u in ustrd)
-
             bank_lines.append({
                 'booking_id': bid,
                 'date': date,
@@ -636,7 +593,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                 'file_name': camt_file,
             })
 
-    # Deduplicate: CAMT wins, then first by file name
     seen = {}
     bank_lines.sort(key=lambda x: x['file_name'])
     for line in bank_lines:
@@ -645,16 +601,15 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
             seen[bid] = line
 
     unique_bank_lines = sorted(seen.values(), key=lambda x: (x['date'] or datetime.min.date(), x['booking_id']))
+    bank_file_order = {line['booking_id']: (i, line['file_name']) for i, line in enumerate(unique_bank_lines)}
 
     # Matching helpers
     member_by_iban = {}
     member_by_name = defaultdict(list)
-
     for mid, m in members_by_id.items():
         iban = m.get('iban', '').replace(' ', '').upper()
         if iban:
             member_by_iban[iban] = mid
-
         n1 = normalize_text(f"{m['first_name']} {m['last_name']}")
         n2 = normalize_text(f"{m['last_name']} {m['first_name']}")
         for n in [n1, n2]:
@@ -681,10 +636,8 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
         return result
 
     def is_donation(reference, sender):
-        """R-39: Check if payment is a donation."""
         norm_ref = normalize_text(reference)
         norm_sender = normalize_text(sender)
-        # Check for "spende" or "donation" as a word
         for text in [norm_ref, norm_sender]:
             words = text.split()
             for word in words:
@@ -722,8 +675,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
     def find_family_payment(reference, sender, sender_iban):
         norm_ref = normalize_text(reference)
         norm_sender = normalize_text(sender)
-
-        # Check for "familie/family/fam" followed by last name
         for text in [norm_ref, norm_sender]:
             for word in ['familie', 'family', 'fam']:
                 pattern = r'\b' + word + r'\b.*?\b(\w+)\b'
@@ -735,15 +686,12 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                         fid = set(fids).pop()
                         return [mid for mid, m in members_by_id.items() if m.get('family_id', '') == fid]
                     elif len(set(fids)) > 1:
-                        # Multiple families with same last name
-                        # Try R-42 (IBAN) first
                         iban_clean = sender_iban.replace(' ', '').upper() if sender_iban else ''
                         if iban_clean in member_by_iban:
                             iban_mid = member_by_iban[iban_clean]
                             iban_fid = members_by_id[iban_mid].get('family_id', '')
                             if iban_fid in set(fids):
                                 return [mid for mid, m in members_by_id.items() if m.get('family_id', '') == iban_fid]
-                        # Try R-43 on sender only - need exactly one match
                         matched = find_name_match_for_family_single(norm_sender, set(fids))
                         if matched:
                             fid = members_by_id[matched].get('family_id', '')
@@ -752,7 +700,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
         return None
 
     def find_name_match_for_family(norm_text, family_ids):
-        """Find ALL members matching via R-43 that belong to one of the family_ids."""
         matches = set()
         words = norm_text.split()
         for i in range(len(words)):
@@ -763,7 +710,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                         for mid in mids:
                             if members_by_id[mid].get('family_id', '') in family_ids:
                                 matches.add(mid)
-                    # Fuzzy match
                     seq_words = seq.split()
                     name_words = name.split()
                     if len(seq_words) == len(name_words) and len(seq_words) <= 3:
@@ -774,16 +720,14 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                                 if members_by_id[mid].get('family_id', '') in family_ids:
                                     matches.add(mid)
         return list(matches)
-    
+
     def find_name_match_for_family_single(norm_text, family_ids):
-        """Find exactly one member matching via R-43 for family, or None."""
         matches = find_name_match_for_family(norm_text, family_ids)
         if len(matches) == 1:
             return matches[0]
         return None
 
     def find_name_matches(norm_ref, norm_sender):
-        """Find ALL members matching via R-43. Returns list of member IDs."""
         matches = set()
         for text in [norm_ref, norm_sender]:
             words = text.split()
@@ -794,7 +738,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                         if name == seq and len(name.split()) == len(seq.split()):
                             for mid in mids:
                                 matches.add(mid)
-                        # Fuzzy match
                         seq_words = seq.split()
                         name_words = name.split()
                         if len(seq_words) == len(name_words) and len(seq_words) <= 3:
@@ -804,13 +747,11 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                                 for mid in mids:
                                     matches.add(mid)
         return list(matches)
-    
+
     def find_name_match(norm_ref, norm_sender):
-        """Find exactly one member matching via R-43, or None if 0 or >1 match."""
         matches = find_name_matches(norm_ref, norm_sender)
         if len(matches) == 1:
             return matches[0]
-        return None
         return None
 
     # Process payments
@@ -821,7 +762,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
     for line in unique_bank_lines:
         if line['amount'] <= 0:
             continue
-
         bid = line['booking_id']
         amount = line['amount']
         reference = line.get('reference', '')
@@ -842,17 +782,13 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
             mid = member_ids_in_ref[0]
             alloc_payment(line, mid, 'R-40')
         elif len(member_ids_in_ref) > 1:
-            # R-45: multiple member IDs - allocate across all members' open items
-            # Sort items by year, then by kind order (fee=0, event=1, return_fee=2, reminder_fee=3), then by date
             def item_sort_key(item):
                 kind_order = {'fee': 0, 'event': 1, 'return_fee': 2, 'reminder_fee': 3}
                 return (item['year'], kind_order.get(item['kind'], 99), item['date'])
-            
             remaining = amount
-            for mid in member_ids_in_ref:  # iterate in order of member IDs in reference
+            for mid in member_ids_in_ref:
                 if mid not in open_items:
                     continue
-                # Get this member's open items sorted
                 member_items = [(i, mid) for i in open_items[mid] if i['amount_open'] > 0]
                 member_items.sort(key=lambda x: item_sort_key(x[0]))
                 for item, item_mid in member_items:
@@ -869,7 +805,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                         'amount': fmt_amount(pay)
                     })
             if remaining > 0:
-                # Rest goes to the last member in the reference as credit
                 last_mid = member_ids_in_ref[-1]
                 if last_mid in members_by_id:
                     m = members_by_id[last_mid]
@@ -888,12 +823,18 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
             family_mids = find_family_payment(reference, sender, sender_iban)
             if family_mids:
                 remaining = line['amount']
+                # R-41: Allocate fees to family members in order, then remaining to first with event open
+                # Key: allocate fee to each member that has fee open items, in order
+                # Then allocate any remaining to the FIRST member with an event open item
+                # Then remaining goes to credit of first family member
+
+                # First pass: allocate fee to all family members with fee open items
                 for mid in sorted(family_mids):
                     if remaining <= 0:
                         break
                     if mid in open_items:
                         for item in open_items[mid]:
-                            if item['amount_open'] > 0 and remaining > 0:
+                            if item['amount_open'] > 0 and remaining > 0 and item['kind'] == 'fee':
                                 pay = min(remaining, item['amount_open'])
                                 item['amount_open'] = round_half_up(item['amount_open'] - pay)
                                 remaining = round_half_up(remaining - pay)
@@ -904,13 +845,33 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                                     'item_kind': item['kind'],
                                     'amount': fmt_amount(pay)
                                 })
+
+                # Second pass: allocate remaining to first member with event open item
                 if remaining > 0:
-                    # Credit goes to member with lowest member_id
-                    lowest_mid = sorted(family_mids)[0]
-                    credit_map[lowest_mid] = round_half_up(credit_map.get(lowest_mid, 0) + remaining)
+                    for mid in sorted(family_mids):
+                        if remaining <= 0:
+                            break
+                        if mid in open_items:
+                            for item in open_items[mid]:
+                                if item['amount_open'] > 0 and remaining > 0 and item['kind'] == 'event':
+                                    pay = min(remaining, item['amount_open'])
+                                    item['amount_open'] = round_half_up(item['amount_open'] - pay)
+                                    remaining = round_half_up(remaining - pay)
+                                    allocations.append({
+                                        'booking_id': bid, 'date': fmt_date(line['date']),
+                                        'member_id': mid, 'rule': 'R-41',
+                                        'item_year': item['year'],
+                                        'item_kind': item['kind'],
+                                        'amount': fmt_amount(pay)
+                                    })
+                                    break  # Only allocate to first member with event open
+
+                # Remaining goes to credit of first family member
+                if remaining > 0 and family_mids:
+                    credit_map[family_mids[0]] = round_half_up(credit_map.get(family_mids[0], 0) + remaining)
                     allocations.append({
                         'booking_id': bid, 'date': fmt_date(line['date']),
-                        'member_id': lowest_mid, 'rule': 'R-41',
+                        'member_id': family_mids[0], 'rule': 'R-41',
                         'item_year': year,
                         'item_kind': 'credit',
                         'amount': fmt_amount(remaining)
@@ -937,11 +898,9 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
     for line in unique_bank_lines:
         if line['amount'] > 0:
             continue
-
         bid = line['booking_id']
         reference = line.get('reference', '')
         is_return = line.get('is_return', False)
-
         if is_return or 'RETURN' in reference.upper():
             return_match = re.search(r'RETURN\s*(\S+)', reference, re.IGNORECASE)
             if return_match:
@@ -949,22 +908,18 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                 if returned_bid in seen and returned_bid not in returned_bookings:
                     allocs_to_undo = [a for a in allocations if a['booking_id'] == returned_bid and a['item_kind'] != 'credit']
                     credit_allocs = [a for a in allocations if a['booking_id'] == returned_bid and a['item_kind'] == 'credit']
-
                     for a in allocs_to_undo:
                         mid = a['member_id']
                         for item in open_items.get(mid, []):
                             if item['year'] == int(a['item_year']) and item['kind'] == a['item_kind']:
                                 item['amount_open'] = round_half_up(item['amount_open'] + float(a['amount']))
                                 break
-
                     for a in credit_allocs:
                         mid = a['member_id']
                         credit_map[mid] = round_half_up(credit_map.get(mid, 0) - float(a['amount']))
                         if credit_map[mid] <= 0:
                             del credit_map[mid]
-
                     returned_bookings.add(returned_bid)
-
                     alloc_mids = set(a['member_id'] for a in allocs_to_undo if a['item_kind'] != 'credit')
                     if alloc_mids:
                         lowest_mid = min(alloc_mids)
@@ -985,8 +940,13 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                             'amount': fmt_amount(return_fee)
                         })
                     else:
-                        # Unmatched payment returned - no fee
-                        pass
+                        unmatched.append({
+                            'booking_id': bid, 'date': fmt_date(line['date']),
+                            'amount': fmt_amount(abs(line['amount'])),
+                            'sender': line.get('sender', ''),
+                            'reference': reference,
+                            'reason': 'unknown_return'
+                        })
                 else:
                     unmatched.append({
                         'booking_id': bid, 'date': fmt_date(line['date']),
@@ -1026,7 +986,7 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
         else:
             del credit_map[mid]
 
-    # Write allocations
+    # Write allocations with proper sorting
     alloc_write = []
     for a in allocations:
         alloc_write.append({
@@ -1036,8 +996,9 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
             'amount': a['amount']
         })
     alloc_write.sort(key=lambda x: (x['date'], x['booking_id'], x['member_id'],
+                                    int(x['item_year']) if x['item_year'].isdigit() else 0,
                                     {'fee': 0, 'event': 1, 'return_fee': 2, 'reminder_fee': 3, 'credit': 4}.get(x['item_kind'], 99),
-                                    x['item_year']))
+                                    x['rule']))
     write_csv_file(os.path.join(output_dir, 'allocations.csv'), alloc_write,
                    ['booking_id', 'date', 'member_id', 'rule', 'item_year', 'item_kind', 'amount'])
 
@@ -1060,7 +1021,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
     # ---- R-60-63: Reminders ----
     reminders_output = []
     reminder_blocks_set = set(reminder_blocks_df['member_id'].tolist()) if len(reminder_blocks_df) > 0 else set()
-
     active_mandate_mids = set()
     for _, row in mandates_df.iterrows():
         if row.get('status') == 'active' and row.get('signed', ''):
@@ -1075,11 +1035,9 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
             continue
         if mid in active_mandate_mids:
             continue
-
         prev_levels = [int(r['level']) for _, r in reminders_prev_df.iterrows()
                        if r['member_id'] == mid and int(r['year']) == year]
         max_prev = max(prev_levels) if prev_levels else 0
-
         has_overdue = False
         overdue_days = 0
         for item in open_items.get(mid, []):
@@ -1091,10 +1049,8 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                 else:
                     overdue_days = (today - due_date).days
                 break
-
         if not has_overdue or overdue_days <= 14:
             continue
-
         level = 0
         if overdue_days > 74:
             level = 3
@@ -1102,15 +1058,12 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
             level = 2
         elif overdue_days > 14:
             level = 1
-
         new_level = min(level, max_prev + 1)
         if new_level <= max_prev:
             continue
-
         open_amount_before = sum(i['amount_open'] for i in open_items.get(mid, []))
         if open_amount_before < 5.00:
             continue
-
         rem_fee = reminder_fees.get(new_level, 0)
         reminders_output.append({
             'member_id': mid, 'year': year,
@@ -1118,7 +1071,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
             'open_amount': fmt_amount(open_amount_before),
             'fee': fmt_amount(rem_fee)
         })
-
         if rem_fee > 0:
             open_items[mid].append({
                 'year': year, 'kind': 'reminder_fee',
@@ -1140,12 +1092,11 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
         level = int(rem['level'])
         open_amount = float(rem['open_amount'])
         fee = float(rem['fee'])
-
         letter = f"{m.get('first_name', '')} {m.get('last_name', '')}\n{m.get('street', '')}\n{m.get('zip', '')} {m.get('city', '')}\n\nReminder {level} for the membership fee {year}\n\nDear {m.get('first_name', '')} {m.get('last_name', '')},\n\naccording to our records the following amounts are still open:\n"
         for item in open_items.get(mid, []):
             if item['amount_open'] > 0:
                 letter += f"  {item['year']} {item['kind']} {fmt_amount(item['amount_open'])}\n"
-        letter += f"\nTotal: {fmt_amount(open_amount + float(rem["fee"]))}\n\n"
+        letter += f"\nTotal: {fmt_amount(open_amount + fee)}\n\n"
         if level == 1:
             letter += "Please pay within 30 days.\n"
         elif level == 2:
@@ -1153,11 +1104,10 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
         elif level == 3:
             letter += "This is our final notice. Please pay within 10 days.\n"
         letter += "\nSC Example, treasurer\n"
-
         with open(os.path.join(letters_dir, f"{mid}.txt"), 'w', encoding='utf-8') as f:
             f.write(letter)
 
-    # Write open_items after reminders (which add reminder_fee items)
+    # Write open_items
     open_items_output = []
     for mid in sorted(members_by_id.keys()):
         for item in open_items.get(mid, []):
@@ -1170,15 +1120,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                 })
     write_csv_file(os.path.join(output_dir, 'open_items.csv'), open_items_output,
                    ['member_id', 'year', 'kind', 'date', 'amount_original', 'amount_open'])
-
-    # Write owed after open_items (which now includes reminder_fee)
-    owed_output = []
-    for mid in sorted(members_by_id.keys()):
-        total = sum(i['amount_open'] for i in open_items.get(mid, []))
-        if total > 0:
-            owed_output.append({'member_id': mid, 'amount': fmt_amount(total)})
-    write_csv_file(os.path.join(output_dir, 'owed.csv'), owed_output,
-                   ['member_id', 'amount'])
 
     # ---- R-80-82: Direct debit ----
     active_mandates = []
@@ -1205,7 +1146,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
     collections_output = []
     frst_mandates = []
     rcurl_mandates = []
-
     for mid, mandate in best_mandates.items():
         total_owed = sum(i['amount_open'] for i in open_items.get(mid, []))
         if total_owed > 0:
@@ -1232,112 +1172,80 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
 
     # ---- Bookkeeping ----
     journal_entries = []
-    jc = JournalCounter()
 
+    # Opening balance
     for _, row in opening_balances_df.iterrows():
         account = row['account']
         balance = float(row['balance'])
         if balance != 0:
             if balance > 0:
                 journal_entries.append({
-                    'entry_id': jc.next(),
                     'date': f"{year}-01-01",
                     'debit': account,
                     'credit': '9100',
                     'amount': fmt_amount(balance),
-                    'text': 'Opening balance'
+                    'text': 'Opening balance',
+                    'bank_order': (0, ''),
+                    'type_priority': 0
                 })
             else:
                 journal_entries.append({
-                    'entry_id': jc.next(),
                     'date': f"{year}-01-01",
                     'debit': '9100',
                     'credit': account,
                     'amount': fmt_amount(abs(balance)),
-                    'text': 'Opening balance'
+                    'text': 'Opening balance',
+                    'bank_order': (0, ''),
+                    'type_priority': 0
                 })
 
-    # Fee items (R-51 #2) - add ALL fees first
-    fee_entries = []
+    # Fee entries on 01-01 (sorted by member_id)
+    fee_entries_0101 = []
     for row in fees_rows:
         if float(row['fee']) > 0:
             mid = row['member_id']
             joined = parse_date(members_by_id.get(mid, {}).get('joined', ''))
             item_date = max(datetime(year, 1, 1).date(), joined) if joined else datetime(year, 1, 1).date()
-            fee_entries.append({
-                'date': fmt_date(item_date),
-                'debit': '1100',
-                'credit': '3000',
-                'amount': fmt_amount(float(row['fee'])),
-                'text': f"Fee {year} {mid}"
-            })
+            if item_date == datetime(year, 1, 1).date():
+                fee_entries_0101.append({
+                    'date': f"{year}-01-01",
+                    'debit': '1100',
+                    'credit': '3000',
+                    'amount': fmt_amount(float(row['fee'])),
+                    'text': f"Fee {year} {mid}",
+                    'bank_order': (0, ''),
+                    'type_priority': 1,
+                    'sort_key': (mid,)
+                })
 
-    # Credits used (R-51 #7) - add right after 2026-01-01 fees
-    # Track actual credit amounts used per member
+    # Credits used on 01-01 (sorted by member_id)
     credit_used_amounts = defaultdict(float)
     for a in allocations:
         if a['booking_id'] == '' and a['rule'] == 'R-47':
             credit_used_amounts[a['member_id']] += float(a['amount'])
-    
-    credit_used_entries = []
+
+    credit_used_0101 = []
     for _, row in credits_prev_df.iterrows():
         mid = row['member_id']
-        credit_amount = float(row['amount'])
         actual_used = credit_used_amounts.get(mid, 0.0)
         if actual_used > 0:
-            credit_used_entries.append({
-                'date': fmt_date(datetime(year, 1, 1).date()),
+            credit_used_0101.append({
+                'date': f"{year}-01-01",
                 'debit': '2000',
                 'credit': '1100',
                 'amount': fmt_amount(actual_used),
-                'text': f"Credit used {mid}"
+                'text': f"Credit used {mid}",
+                'bank_order': (0, ''),
+                'type_priority': 2,
+                'sort_key': (mid,)
             })
 
-    # Add 2026-01-01 fees first, then credit used, then other fees
-    for fe in fee_entries:
-        if fe['date'] == f"{year}-01-01":
-            journal_entries.append({'entry_id': jc.next()} | fe)
-    for ce in credit_used_entries:
-        journal_entries.append({'entry_id': jc.next()} | ce)
-    for fe in fee_entries:
-        if fe['date'] != f"{year}-01-01":
-            journal_entries.append({'entry_id': jc.next()} | fe)
-
-    # Donations (R-39)
-    for d in donations:
-        journal_entries.append({
-            'entry_id': jc.next(),
-            'date': d['date'],
-            'debit': '1020',
-            'credit': '3300',
-            'amount': d['amount'],
-            'text': f"Donation {d['booking_id']}"
-        })
-
-    # Unmatched receipts (R-51 #8)
-    unmatched_bids = set()
-    for u in unmatched:
-        if u['reason'] == 'no_match':
-            unmatched_bids.add(u['booking_id'])
-
-    for bid in unmatched_bids:
-        for line in unique_bank_lines:
-            if line['booking_id'] == bid and line['amount'] > 0:
-                journal_entries.append({
-                    'entry_id': jc.next(),
-                    'date': fmt_date(line['date']),
-                    'debit': '1020',
-                    'credit': '2100',
-                    'amount': fmt_amount(line['amount']),
-                    'text': f"Unassigned {bid}"
-                })
-                break
-
-    # Event fee items (R-51 #4) - per registration, not per allocation
+    # Event fee entries (sorted by date, member_id)
     event_date_map = {}
     for _, er in events_df.iterrows():
         event_date_map[er['event_id']] = er['date']
 
+    event_entries = []
     for part in event_participants:
         if part['member_id'] and part['status'] in ('place', 'cancelled_late'):
             fee = float(part['fee'])
@@ -1345,16 +1253,18 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                 event_id = part['event_id']
                 event_date_str = event_date_map.get(event_id, '')
                 if event_date_str:
-                    journal_entries.append({
-                        'entry_id': jc.next(),
+                    event_entries.append({
                         'date': event_date_str,
                         'debit': '1100',
                         'credit': '3200',
                         'amount': fmt_amount(fee),
-                        'text': f"Event {event_id} {part['member_id']}"
+                        'text': f"Event {event_id} {part['member_id']}",
+                        'bank_order': (0, ''),
+                        'type_priority': 3,
+                        'sort_key': (part['member_id'],)
                     })
 
-    # Guest event fees (R-51 #11)
+    # Guest event fee entries
     for part in event_participants:
         if part['member_id'] == '' and part['status'] in ('place', 'cancelled_late'):
             fee = float(part['fee'])
@@ -1363,16 +1273,18 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                 reg_id = part['reg_id']
                 event_date_str = event_date_map.get(event_id, '')
                 if event_date_str:
-                    journal_entries.append({
-                        'entry_id': jc.next(),
+                    event_entries.append({
                         'date': event_date_str,
                         'debit': '1000',
                         'credit': '3200',
                         'amount': fmt_amount(fee),
-                        'text': f"Event {event_id} guest {reg_id}"
+                        'text': f"Event {event_id} guest {reg_id}",
+                        'bank_order': (0, ''),
+                        'type_priority': 3,
+                        'sort_key': (event_id, reg_id)
                     })
 
-    # Payment allocations (R-51 #5, #6)
+    # Payment/Credit/Unassigned entries (in bank file order)
     payment_allocs = defaultdict(lambda: defaultdict(float))
     for a in allocations:
         if a['booking_id'] and a['rule'] in ('R-40', 'R-41', 'R-42', 'R-43', 'R-45'):
@@ -1382,151 +1294,216 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
             else:
                 payment_allocs[key]['2000'] += float(a['amount'])
 
-    for (bid, date), accounts in sorted(payment_allocs.items()):
+    payment_entries = []
+    for (bid, date), accounts in payment_allocs.items():
+        bank_order = bank_file_order.get(bid, (999999, ''))
         if '1100' in accounts:
-            journal_entries.append({
-                'entry_id': jc.next(),
+            payment_entries.append({
                 'date': date,
                 'debit': '1020',
                 'credit': '1100',
                 'amount': fmt_amount(accounts['1100']),
-                'text': f"Payment {bid}"
+                'text': f"Payment {bid}",
+                'bank_order': bank_order,
+                'type_priority': 4,
+                'sort_key': (bid,)
             })
         if '2000' in accounts:
-            journal_entries.append({
-                'entry_id': jc.next(),
+            payment_entries.append({
                 'date': date,
                 'debit': '1020',
                 'credit': '2000',
                 'amount': fmt_amount(accounts['2000']),
-                'text': f"Credit {bid}"
+                'text': f"Credit {bid}",
+                'bank_order': bank_order,
+                'type_priority': 4,
+                'sort_key': (bid,)
             })
 
-    # Expenses (R-51 #10)
+    # Unmatched receipts (in bank file order)
+    unmatched_bids = set()
+    for u in unmatched:
+        if u['reason'] == 'no_match':
+            unmatched_bids.add(u['booking_id'])
+
+    for bid in unmatched_bids:
+        for line in unique_bank_lines:
+            if line['booking_id'] == bid and line['amount'] > 0:
+                bank_order = bank_file_order.get(bid, (999999, ''))
+                payment_entries.append({
+                    'date': fmt_date(line['date']),
+                    'debit': '1020',
+                    'credit': '2100',
+                    'amount': fmt_amount(line['amount']),
+                    'text': f"Unassigned {bid}",
+                    'bank_order': bank_order,
+                    'type_priority': 4,
+                    'sort_key': (bid,)
+                })
+                break
+
+    # Donations (sorted by booking_id)
+    donation_entries = []
+    for d in donations:
+        donation_entries.append({
+            'date': d['date'],
+            'debit': '1020',
+            'credit': '3300',
+            'amount': d['amount'],
+            'text': f"Donation {d['booking_id']}",
+            'bank_order': (0, ''),
+            'type_priority': 5,
+            'sort_key': (d['booking_id'],)
+        })
+
+    # Expense/Receipt entries (sorted by receipt_id)
+    expense_entries = []
     for _, row in expenses_df.iterrows():
         amount = float(row['amount'])
         account = row['account']
         paid_from = row['paid_from']
         if amount > 0:
             credit_account = '1000' if paid_from == 'cash' else '1020'
-            journal_entries.append({
-                'entry_id': jc.next(),
+            expense_entries.append({
                 'date': row['date'],
                 'debit': account,
                 'credit': credit_account,
                 'amount': fmt_amount(amount),
-                'text': f"Receipt {row['receipt_id']} {row['text']}"
+                'text': f"Receipt {row['receipt_id']} {row['text']}",
+                'bank_order': (0, ''),
+                'type_priority': 7,
+                'sort_key': (row['receipt_id'],)
             })
 
-    # Reminder/return fees (R-51 #3)
+    # Reminder fee entries (sorted by member_id)
+    reminder_fee_entries = []
     for rem in reminders_output:
         if float(rem['fee']) > 0:
-            journal_entries.append({
-                'entry_id': jc.next(),
+            reminder_fee_entries.append({
                 'date': fmt_date(today),
                 'debit': '1100',
                 'credit': '3100',
                 'amount': rem['fee'],
-                'text': f"Reminder fee {rem['member_id']}"
+                'text': f"Reminder fee {rem['member_id']}",
+                'bank_order': (0, ''),
+                'type_priority': 8,
+                'sort_key': (rem['member_id'],)
             })
 
-    # Returns (R-51 #9)
+    # Return fee entries (sorted by member_id)
+    return_fee_entries = []
     for a in allocations:
         if a['rule'] == 'R-48':
-            bid = a['booking_id']
-            mid = a['member_id']
-            journal_entries.append({
-                'entry_id': jc.next(),
+            return_fee_entries.append({
                 'date': a['date'],
                 'debit': '1100',
                 'credit': '3100',
                 'amount': a['amount'],
-                'text': f"Return fee {mid}"
+                'text': f"Return fee {a['member_id']}",
+                'bank_order': (0, ''),
+                'type_priority': 9,
+                'sort_key': (a['member_id'],)
             })
 
-    # Sort and renumber - by date, then by type priority, then by secondary key
-    def journal_sort_key(entry):
-        """Sort journal entries by date, then by type, then by secondary key."""
-        text = entry['text']
-        date = entry['date']
+    # Non-01-01 fee entries (sorted by date, member_id)
+    non_jan1_fee_entries = []
+    for row in fees_rows:
+        if float(row['fee']) > 0:
+            mid = row['member_id']
+            joined = parse_date(members_by_id.get(mid, {}).get('joined', ''))
+            item_date = max(datetime(year, 1, 1).date(), joined) if joined else datetime(year, 1, 1).date()
+            if item_date != datetime(year, 1, 1).date():
+                non_jan1_fee_entries.append({
+                    'date': fmt_date(item_date),
+                    'debit': '1100',
+                    'credit': '3000',
+                    'amount': fmt_amount(float(row['fee'])),
+                    'text': f"Fee {year} {mid}",
+                    'bank_order': (0, ''),
+                    'type_priority': 1,
+                    'sort_key': (mid,)
+                })
 
-        # Determine type priority
-        if 'Opening balance' in text:
-            type_priority = 0
-        elif text.startswith('Fee '):
-            type_priority = 1
-        elif text.startswith('Credit used '):
-            type_priority = 2
-        elif text.startswith('Payment '):
-            type_priority = 4
-        elif 'Event ' in text and 'guest' not in text.lower():
-            type_priority = 3  # Member events
-        elif 'Unassigned ' in text:
-            type_priority = 6
-        elif 'Event ' in text and 'guest' in text.lower():
-            type_priority = 6  # Guest events
-        elif text.startswith('Receipt '):
-            type_priority = 6
-        elif text.startswith('Donation '):
-            type_priority = 5
-        elif text.startswith('Reminder fee '):
-            type_priority = 8
-        elif text.startswith('Return fee '):
-            type_priority = 9
-        else:
-            type_priority = 10
+    # Non-01-01 credit used entries
+    non_jan1_credit_used = []
+    for _, row in credits_prev_df.iterrows():
+        mid = row['member_id']
+        actual_used = credit_used_amounts.get(mid, 0.0)
+        if actual_used > 0:
+            non_jan1_uses = [a for a in allocations if a['booking_id'] == '' and a['rule'] == 'R-47'
+                           and a['member_id'] == mid and a['date'] != f"{year}-01-01"]
+            if non_jan1_uses:
+                total_used = sum(float(a['amount']) for a in non_jan1_uses)
+                non_jan1_credit_used.append({
+                    'date': non_jan1_uses[0]['date'],
+                    'debit': '2000',
+                    'credit': '1100',
+                    'amount': fmt_amount(total_used),
+                    'text': f"Credit used {mid}",
+                    'bank_order': (0, ''),
+                    'type_priority': 2,
+                    'sort_key': (mid,)
+                })
 
-        # Secondary key: extract relevant ID for sorting within type
-        if 'Event ' in text and 'guest' in text.lower():
-            parts = text.split()
-            event_id = parts[1] if len(parts) > 1 else ''
-            guest_id = parts[3] if len(parts) > 3 else ''
-            secondary = (event_id, guest_id)
-        elif 'Event ' in text:
-            parts = text.split()
-            event_id = parts[1] if len(parts) > 1 else ''
-            member_id = parts[2] if len(parts) > 2 else ''
-            secondary = (event_id, member_id)
-        elif 'Payment ' in text:
-            bid = text.split('Payment ')[1] if 'Payment ' in text else ''
-            secondary = ('', bid)
-        elif 'Unassigned ' in text:
-            bid = text.split('Unassigned ')[1] if 'Unassigned ' in text else ''
-            secondary = ('', bid)
-        elif text.startswith('Fee '):
-            parts = text.split(' ')
-            mid = parts[2] if len(parts) > 2 else ''
-            secondary = ('', mid)
-        elif text.startswith('Credit used '):
-            mid = text.split('Credit used ')[1] if 'Credit used ' in text else ''
-            secondary = ('', mid)
-        elif text.startswith('Reminder fee '):
-            mid = text.split('Reminder fee ')[1] if 'Reminder fee ' in text else ''
-            secondary = ('', mid)
-        elif text.startswith('Return fee '):
-            mid = text.split('Return fee ')[1] if 'Return fee ' in text else ''
-            secondary = ('', mid)
-        elif text.startswith('Donation '):
-            bid = text.split('Donation ')[1] if 'Donation ' in text else ''
-            secondary = ('', bid)
-        elif text.startswith('Receipt '):
-            secondary = ('', '')
-        else:
-            secondary = ('', '')
+    # Now combine and sort all entries
+    all_entries = []
 
-        # For same date and type, sort by text to ensure consistent ordering
-        return (date, type_priority, secondary, text)
+    # 1. Opening balance
+    opening_entries = [e for e in journal_entries if e['text'] == 'Opening balance']
+    opening_entries.sort(key=lambda x: (x['debit'], x['credit']))
+    all_entries.extend(opening_entries)
 
-    journal_entries.sort(key=journal_sort_key)
-    for i, entry in enumerate(journal_entries):
+    # 2. Fee entries on 01-01
+    all_entries.extend(fee_entries_0101)
+
+    # 3. Credit used on 01-01
+    all_entries.extend(credit_used_0101)
+
+    # 4. Bank-ordered entries (Payment/Credit/Unassigned)
+    payment_entries.sort(key=lambda x: (x['date'], x['bank_order'], x['sort_key'], x['text']))
+    all_entries.extend(payment_entries)
+
+    # 5. Non-01-01 fee entries
+    non_jan1_fee_entries.sort(key=lambda x: (x['date'], x['sort_key']))
+    all_entries.extend(non_jan1_fee_entries)
+
+    # 6. Event entries
+    event_entries.sort(key=lambda x: (x['date'], x['sort_key']))
+    all_entries.extend(event_entries)
+
+    # 7. Donations
+    donation_entries.sort(key=lambda x: x['sort_key'])
+    all_entries.extend(donation_entries)
+
+    # 8. Expense entries
+    expense_entries.sort(key=lambda x: x['sort_key'])
+    all_entries.extend(expense_entries)
+
+    # 9. Non-01-01 credit used
+    non_jan1_credit_used.sort(key=lambda x: x['sort_key'])
+    all_entries.extend(non_jan1_credit_used)
+
+    # 10. Reminder fee entries
+    reminder_fee_entries.sort(key=lambda x: x['sort_key'])
+    all_entries.extend(reminder_fee_entries)
+
+    # 11. Return fee entries
+    return_fee_entries.sort(key=lambda x: x['sort_key'])
+    all_entries.extend(return_fee_entries)
+
+    # Assign entry IDs
+    for i, entry in enumerate(all_entries):
         entry['entry_id'] = i + 1
 
-    write_csv_file(os.path.join(output_dir, 'journal.csv'), journal_entries,
+    write_csv_file(os.path.join(output_dir, 'journal.csv'),
+                   [{'entry_id': e['entry_id'], 'date': e['date'], 'debit': e['debit'],
+                     'credit': e['credit'], 'amount': e['amount'], 'text': e['text']}
+                    for e in all_entries],
                    ['entry_id', 'date', 'debit', 'credit', 'amount', 'text'])
 
     account_debits = defaultdict(float)
     account_credits = defaultdict(float)
-    for entry in journal_entries:
+    for entry in all_entries:
         account_debits[entry['debit']] += float(entry['amount'])
         account_credits[entry['credit']] += float(entry['amount'])
 
@@ -1541,11 +1518,9 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
             'credit': fmt_amount(c),
             'balance': fmt_amount(round_half_up(d - c))
         })
-
     write_csv_file(os.path.join(output_dir, 'trial_balance.csv'), trial_balance,
                    ['account', 'debit', 'credit', 'balance'])
 
-    # closing.json
     income = sum(account_credits.get(a, 0) - account_debits.get(a, 0)
                  for a in all_accounts if a.startswith('3'))
     expenses = sum(account_debits.get(a, 0) - account_credits.get(a, 0)
@@ -1571,7 +1546,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
     privacy_log = []
     privacy_dir = os.path.join(output_dir, 'privacy')
     os.makedirs(privacy_dir, exist_ok=True)
-
     deleted_members = set()
     privacy_requests_sorted = []
     if len(privacy_requests_df) > 0:
@@ -1590,7 +1564,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
         req_date = row['date']
         mid = row['member_id']
         req_type = row['type']
-
         if mid not in members_by_id:
             privacy_log.append({
                 'request_id': request_id, 'date': fmt_date(req_date),
@@ -1598,7 +1571,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                 'result': 'unknown_member'
             })
             continue
-
         if mid in deleted_members:
             privacy_log.append({
                 'request_id': request_id, 'date': fmt_date(req_date),
@@ -1606,7 +1578,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                 'result': 'deleted'
             })
             continue
-
         if req_type == 'access':
             member_data = {k: str(v) for k, v in members_by_id[mid].items()}
             privacy_data = {
@@ -1618,19 +1589,15 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                 'reminders': [],
                 'events': []
             }
-
             for al in audit_lines:
                 if al['member_id'] == mid:
                     privacy_data['changes'].append(al)
-
             for fr in fees_rows:
                 if fr['member_id'] == mid:
                     privacy_data['fees'].append({k: str(v) for k, v in fr.items()})
-
             for al in allocations:
                 if al['member_id'] == mid:
                     privacy_data['allocations'].append({k: str(v) for k, v in al.items()})
-
             for item in open_items.get(mid, []):
                 if item['amount_open'] > 0:
                     privacy_data['open_items'].append({
@@ -1639,30 +1606,24 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                         'amount_original': fmt_amount(item['amount_original']),
                         'amount_open': fmt_amount(item['amount_open'])
                     })
-
             for rem in reminders_output:
                 if rem['member_id'] == mid:
                     privacy_data['reminders'].append({k: str(v) for k, v in rem.items()})
-
             for part in event_participants:
                 if part['member_id'] == mid:
                     privacy_data['events'].append({k: str(v) for k, v in part.items()})
-
             with open(os.path.join(privacy_dir, f"{mid}.json"), 'w', encoding='utf-8') as f:
                 json.dump(privacy_data, f, indent=2)
-
             privacy_log.append({
                 'request_id': request_id, 'date': fmt_date(req_date),
                 'member_id': mid, 'type': req_type,
                 'result': 'done'
             })
-
         elif req_type == 'delete':
             m = members_by_id[mid]
             left_date = parse_date(m.get('left', ''))
             total_open = sum(i['amount_open'] for i in open_items.get(mid, []))
             credit_amt = credit_map.get(mid, 0)
-
             if left_date and left_date <= req_date.to_pydatetime().date() and total_open <= 0 and credit_amt <= 0:
                 deleted_members.add(mid)
                 privacy_log.append({
@@ -1688,11 +1649,9 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                     'result': result
                 })
 
-    # Write privacy_log
     write_csv_file(os.path.join(output_dir, 'privacy_log.csv'), privacy_log,
                    ['request_id', 'date', 'member_id', 'type', 'result'])
 
-    # Add deletion audit lines
     for row in privacy_requests_sorted:
         mid = row['member_id']
         if mid in deleted_members:
@@ -1704,22 +1663,19 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                 'old_value': '',
                 'new_value': 'deleted'
             })
-            deleted_members.remove(mid)  # Only add first deletion to audit
+            deleted_members.remove(mid)
 
-    # Write audit (audit_lines already contains member changes from process_batch_with_changes)
     if audit_lines:
         audit_lines.sort(key=lambda x: (x['date'], x['change_id']))
     write_csv_file(os.path.join(output_dir, 'audit.csv'), audit_lines,
                    ['date', 'change_id', 'member_id', 'field', 'old_value', 'new_value'])
 
-    # ---- Donations output ----
     write_csv_file(os.path.join(output_dir, 'donations.csv'), donations,
                    ['booking_id', 'date', 'amount', 'sender'])
 
     # ---- Report ----
     members_on_today = [mid for mid, m in members_by_id.items()
                         if is_member_on_date(mid, today, members_by_id)]
-
     members_by_class = {'adult': 0, 'youth': 0, 'student': 0, 'pensioner': 0, 'honorary': 0, 'passive': 0}
     for mid in members_on_today:
         cls = get_fee_class(mid, today, members_by_id, member_status_history)
@@ -1733,8 +1689,11 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                       parse_date(members_by_id[mid].get('left', '')).year == year)
 
     fees_billed = sum(float(row['fee']) for row in fees_rows)
-    fees_collected = sum(float(a['amount']) for a in allocations
-                        if a['item_kind'] == 'fee' and a['item_year'] == str(year))
+    fees_collected = 0.0
+    for a in allocations:
+        if a['item_kind'] == 'fee' and str(a['item_year']) == str(year):
+            fees_collected += float(a['amount'])
+
     open_total = sum(float(row['amount']) for row in owed_output)
     open_previous_years = sum(
         i['amount_open']
@@ -1743,9 +1702,9 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
         if i['amount_open'] > 0 and i['year'] < year
     )
 
-    event_income_el = sum(float(e['amount']) for e in journal_entries if e['credit'] == '3200')
-    unassigned_receipts_el = sum(float(e['amount']) for e in journal_entries if e['credit'] == '2100')
-    donations_el = sum(float(e['amount']) for e in journal_entries if e['credit'] == '3300')
+    event_income_el = sum(float(e['amount']) for e in all_entries if e['credit'] == '3200')
+    unassigned_receipts_el = sum(float(e['amount']) for e in all_entries if e['credit'] == '2100')
+    donations_el = sum(float(e['amount']) for e in all_entries if e['credit'] == '3300')
 
     report = {
         'year': year,
@@ -1763,7 +1722,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
     }
     write_json_file(os.path.join(output_dir, 'report.json'), report)
 
-    # Re-write members_current with deletions
     members_current = []
     for mid in sorted(members_by_id.keys()):
         m = members_by_id[mid]
@@ -1794,13 +1752,10 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
 
     return report
 
-
 def write_pain008(output_dir, frst_mandates, rcurl_mandates, creditor, year, today,
                   collection_date, collections_output, members_by_id):
     ns_uri = 'urn:iso:std:iso:20022:tech:xsd:pain.008.001.08'
-
     root = ET.Element(f'{{{ns_uri}}}Document')
-
     grp_hdr = ET.SubElement(root, f'{{{ns_uri}}}GrpHdr')
     ET.SubElement(grp_hdr, f'{{{ns_uri}}}MsgId').text = f"DD-{year}-{fmt_date(collection_date)}"
     ET.SubElement(grp_hdr, f'{{{ns_uri}}}CreDtTm').text = f"{fmt_date(today)}T00:00:00"
@@ -1815,50 +1770,37 @@ def write_pain008(output_dir, frst_mandates, rcurl_mandates, creditor, year, tod
         ET.SubElement(pmt_inf, f'{{{ns_uri}}}PmtMtd').text = 'DD'
         ET.SubElement(pmt_inf, f'{{{ns_uri}}}SeqTp').text = seq
         ET.SubElement(pmt_inf, f'{{{ns_uri}}}CtrlSum').text = fmt_amount(sum(m[2] for m in mandates))
-
         pmt_inf_details = ET.SubElement(pmt_inf, f'{{{ns_uri}}}ReqdColltnDt')
         pmt_inf_details.text = fmt_date(collection_date)
-
         cdtr = ET.SubElement(pmt_inf, f'{{{ns_uri}}}Cdtr')
         ET.SubElement(cdtr, f'{{{ns_uri}}}Nm').text = creditor['name']
-
         cdtr_acct = ET.SubElement(pmt_inf, f'{{{ns_uri}}}CdtrAcct')
         cdtr_acct_id = ET.SubElement(cdtr_acct, f'{{{ns_uri}}}Id')
         ET.SubElement(cdtr_acct_id, f'{{{ns_uri}}}IBAN').text = creditor['iban']
-
         cdtr_agt = ET.SubElement(pmt_inf, f'{{{ns_uri}}}CdtrAgt')
         fin_inst = ET.SubElement(cdtr_agt, f'{{{ns_uri}}}FinInstnId')
         ET.SubElement(fin_inst, f'{{{ns_uri}}}BIC').text = 'BICplaceholder'
-
         cdtr_id_el = ET.SubElement(pmt_inf, f'{{{ns_uri}}}CdtrSeqId')
         othr = ET.SubElement(cdtr_id_el, f'{{{ns_uri}}}Othr')
         ET.SubElement(othr, f'{{{ns_uri}}}Id').text = creditor['creditor_id']
-
         tx_list = ET.SubElement(pmt_inf, f'{{{ns_uri}}}CdtDbtDrctDbtTxInf')
-
         for mid, mandate, amount in sorted(mandates, key=lambda x: x[0]):
             m = members_by_id[mid]
             tx_inf = ET.SubElement(tx_list, f'{{{ns_uri}}}DrctDbtTxInf')
-
             ET.SubElement(tx_inf, f'{{{ns_uri}}}ReqdColltnDt').text = fmt_date(collection_date)
             ET.SubElement(tx_inf, f'{{{ns_uri}}}EndToEndId').text = f"{mid}-{year}"
             ET.SubElement(tx_inf, f'{{{ns_uri}}}TxId').text = f"{mid}-{year}"
-
             instd_amt = ET.SubElement(tx_inf, f'{{{ns_uri}}}InstdAmt')
             instd_amt.set('Ccy', 'CHF')
             instd_amt.text = fmt_amount(amount)
-
             mndt_id = ET.SubElement(tx_inf, f'{{{ns_uri}}}MndtId')
             ET.SubElement(mndt_id, f'{{{ns_uri}}}EdrnId').text = mandate['mandate_id']
             ET.SubElement(mndt_id, f'{{{ns_uri}}}DtOfSgntr').text = str(mandate['signed'])
-
             dbtr_agt = ET.SubElement(tx_inf, f'{{{ns_uri}}}DbtrAgt')
             fin_inst3 = ET.SubElement(dbtr_agt, f'{{{ns_uri}}}FinInstnId')
             ET.SubElement(fin_inst3, f'{{{ns_uri}}}BIC').text = 'BICplaceholder'
-
             dbtr = ET.SubElement(tx_inf, f'{{{ns_uri}}}Dbtr')
             ET.SubElement(dbtr, f'{{{ns_uri}}}Nm').text = f"{m['first_name']} {m['last_name']}"
-
             dbtr_acct = ET.SubElement(tx_inf, f'{{{ns_uri}}}DbtrAcct')
             dbtr_acct_id = ET.SubElement(dbtr_acct, f'{{{ns_uri}}}Id')
             ET.SubElement(dbtr_acct_id, f'{{{ns_uri}}}IBAN').text = mandate['iban']
@@ -1867,14 +1809,11 @@ def write_pain008(output_dir, frst_mandates, rcurl_mandates, creditor, year, tod
     ET.indent(tree, space='  ')
     tree.write(os.path.join(output_dir, 'pain008.xml'), encoding='unicode', xml_declaration=True)
 
-
 def process_batch_with_changes(input_dir, output_dir):
-    """Full processing with member changes."""
     config = read_json_file(os.path.join(input_dir, 'config.json'))
     if config is None:
         print("Error: config.json not found", file=sys.stderr)
         sys.exit(2)
-
     year = config['year']
     today_str = config['today']
     today = parse_date(today_str)
@@ -1916,7 +1855,6 @@ def process_batch_with_changes(input_dir, output_dir):
     registrations_df = pd.DataFrame(registrations_raw) if registrations_raw else pd.DataFrame()
     privacy_requests_df = pd.DataFrame(privacy_requests_raw) if privacy_requests_raw else pd.DataFrame()
 
-    # Initialize members
     members_by_id = {}
     for _, row in members_df.iterrows():
         mid = row['member_id']
@@ -1936,7 +1874,6 @@ def process_batch_with_changes(input_dir, output_dir):
             'left': row.get('left', ''),
         }
 
-    # ---- R-10: Apply member changes ----
     audit_lines = []
     rejected_changes = []
     valid_fields = {'first_name', 'last_name', 'birth_date', 'street', 'zip', 'city',
@@ -1958,7 +1895,6 @@ def process_batch_with_changes(input_dir, output_dir):
         mid = str(change['member_id'])
         field = str(change['field'])
         new_value = str(change['new_value']) if pd.notna(change['new_value']) else ''
-
         if mid not in members_by_id:
             rejected_changes.append({
                 'change_id': str(change['change_id']),
@@ -1967,7 +1903,6 @@ def process_batch_with_changes(input_dir, output_dir):
                 'reason': 'unknown_member'
             })
             continue
-
         if field not in valid_fields or field == 'member_id':
             rejected_changes.append({
                 'change_id': str(change['change_id']),
@@ -1976,9 +1911,7 @@ def process_batch_with_changes(input_dir, output_dir):
                 'reason': 'unknown_field'
             })
             continue
-
         old_value = members_by_id[mid].get(field, '')
-
         if field == 'status':
             if mid not in status_changes:
                 status_changes[mid] = []
@@ -2005,7 +1938,6 @@ def process_batch_with_changes(input_dir, output_dir):
                 'new_value': new_value
             })
 
-    # Build status history
     member_status_history = {}
     for mid, m in members_by_id.items():
         history = []
@@ -2018,16 +1950,13 @@ def process_batch_with_changes(input_dir, output_dir):
         history = [(d, s) for d, s in history if d is not None]
         member_status_history[mid] = history
 
-    # ---- R-11, R-12: Duplicates ----
     duplicates = []
     member_ids = sorted(members_by_id.keys())
     email_map = defaultdict(list)
-
     for mid in member_ids:
         email = members_by_id[mid].get('email', '').strip()
         if email:
             email_map[email.lower()].append(mid)
-
     for norm_email, mids in email_map.items():
         if len(mids) > 1:
             mids_sorted = sorted(mids)
@@ -2038,12 +1967,10 @@ def process_batch_with_changes(input_dir, output_dir):
                         'member_id_b': mids_sorted[j],
                         'reason': 'email'
                     })
-
     for i in range(len(member_ids)):
         for j in range(i + 1, len(member_ids)):
             mid_a, mid_b = member_ids[i], member_ids[j]
             m_a, m_b = members_by_id[mid_a], members_by_id[mid_b]
-
             already = any(
                 (d['member_id_a'] == mid_a and d['member_id_b'] == mid_b) or
                 (d['member_id_a'] == mid_b and d['member_id_b'] == mid_a)
@@ -2051,7 +1978,6 @@ def process_batch_with_changes(input_dir, output_dir):
             )
             if already:
                 continue
-
             bd_a, bd_b = m_a.get('birth_date', ''), m_b.get('birth_date', '')
             if bd_a and bd_b and bd_a == bd_b:
                 name_a = normalize_text(f"{m_a['first_name']} {m_a['last_name']}")
@@ -2062,16 +1988,12 @@ def process_batch_with_changes(input_dir, output_dir):
                         'member_id_b': mid_b,
                         'reason': 'name_birth'
                     })
-
     duplicates.sort(key=lambda x: (x['member_id_a'], x['member_id_b']))
-
     write_csv_file(os.path.join(output_dir, 'duplicates.csv'), duplicates,
                    ['member_id_a', 'member_id_b', 'reason'])
-
     write_csv_file(os.path.join(output_dir, 'rejected_changes.csv'), rejected_changes,
                    ['change_id', 'member_id', 'field', 'reason'])
 
-    # Now process everything
     report = process_batch(input_dir, output_dir, config, members_by_id, member_status_history, year, today,
                           due_date, collection_date, fees_config, family_cap, creditor, return_fee, reminder_fees,
                           status_changes, audit_lines,
@@ -2079,44 +2001,34 @@ def process_batch_with_changes(input_dir, output_dir):
                           reminders_prev_df, reminder_blocks_df, mandates_df, collections_prev_df,
                           events_df, registrations_df, privacy_requests_df)
 
-
 def main():
     args = sys.argv[1:]
     if not args:
         print("Usage: run.sh <input_dir> <output_dir> or run.sh serve <input_dir> <port>", file=sys.stderr)
         sys.exit(1)
-
     if args[0] == 'serve':
         input_dir = args[1]
         port = int(args[2])
         process_and_serve(input_dir, port)
         return
-
     if len(args) < 2:
         print("Usage: run.sh <input_dir> <output_dir>", file=sys.stderr)
         sys.exit(2)
-
     input_dir = args[0]
     output_dir = args[1]
     process_batch_with_changes(input_dir, output_dir)
 
-
 def process_and_serve(input_dir, port):
     import http.server
     import tempfile
-
     tmp_output = tempfile.mkdtemp()
     process_batch_with_changes(input_dir, tmp_output)
-
     owed_df = pd.read_csv(os.path.join(tmp_output, 'owed.csv'))
     open_items_df = pd.read_csv(os.path.join(tmp_output, 'open_items.csv'))
     report_data = read_json_file(os.path.join(tmp_output, 'report.json'))
-
     owed_dict = {row['member_id']: float(row['amount']) for _, row in owed_df.iterrows()}
-
     members_df = pd.DataFrame(read_csv_file(os.path.join(input_dir, 'members.csv')))
     members_dict = {row['member_id']: row.to_dict() for _, row in members_df.iterrows()}
-
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path == '/health':
@@ -2154,14 +2066,11 @@ def process_and_serve(input_dir, port):
                 self.send_header('Content-Type', 'application/json')
                 self.end_headers()
                 self.wfile.write(json.dumps({"error": "not found"}).encode())
-
         def log_message(self, format, *args):
             pass
-
     server = http.server.HTTPServer(('127.0.0.1', port), Handler)
     print(f"Serving on port {port}")
     server.serve_forever()
-
 
 if __name__ == '__main__':
     main()
