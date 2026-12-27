@@ -254,7 +254,7 @@ def run_batch(input_dir: str, output_dir: str):
         from clubadmin.reminders import process_reminders
         reminders, letter_paths, _new_items = process_reminders(
             members, open_items, reminders_prev, reminder_blocks,
-            config, config.today, config.year
+            config, config.today, config.year, mandates
         )
     except NotImplementedError:
         print("Warning: reminders module not implemented yet", file=sys.stderr)
@@ -272,10 +272,45 @@ def run_batch(input_dir: str, output_dir: str):
         print(f"Warning: writing reminders.csv failed: {e}", file=sys.stderr)
 
     try:
-        for lp in letter_paths:
-            write_text(lp, "")
+        import os as os_mod
+        for i, lp in enumerate(letter_paths):
+            if lp:
+                if i < len(reminders):
+                    letter_path = os_mod.path.join(output_dir, 'letters', f"{reminders[i].member_id}.txt")
+                else:
+                    letter_path = os_mod.path.join(output_dir, 'letters', 'unknown.txt')
+                os_mod.makedirs(os_mod.path.dirname(letter_path), exist_ok=True)
+                with open(letter_path, 'w', encoding='utf-8') as f:
+                    f.write(lp)
     except Exception as e:
         print(f"Warning: writing letters failed: {e}", file=sys.stderr)
+
+    # Re-write open_items.csv to include reminder_fee items
+    try:
+        rows = [{"member_id": o.member_id, "year": o.year, "kind": o.kind,
+                 "date": o.date, "amount_original": f"{o.amount_original:.2f}",
+                 "amount_open": f"{o.amount_open:.2f}"}
+                for o in open_items if o.amount_open > 0]
+        write_csv(os.path.join(output_dir, "open_items.csv"), rows,
+                  ["member_id", "year", "kind", "date", "amount_original", "amount_open"])
+    except Exception as e:
+        print(f"Warning: re-writing open_items.csv failed: {e}", file=sys.stderr)
+
+    # Re-compute owed.csv
+    try:
+        owed_list = []
+        owed_dict = {}
+        for oi in open_items:
+            if oi.kind != "credit" and oi.amount_open > 0:
+                owed_dict[oi.member_id] = owed_dict.get(oi.member_id, 0) + oi.amount_open
+        for mid, amount in owed_dict.items():
+            if amount > 0:
+                owed_list.append({"member_id": mid, "amount": f"{round(amount, 2):.2f}"})
+        owed_list.sort(key=lambda x: x["member_id"])
+        write_csv(os.path.join(output_dir, "owed.csv"), owed_list,
+                  ["member_id", "amount"])
+    except Exception as e:
+        print(f"Warning: re-writing owed.csv failed: {e}", file=sys.stderr)
 
     # Step 7: Direct debit (T12)
     try:
@@ -307,9 +342,12 @@ def run_batch(input_dir: str, output_dir: str):
     # Step 8: Bookkeeping (T13)
     try:
         from clubadmin.bookkeeping import create_journal
+        # Extract return allocations (rule R-48) for bookkeeping
+        return_allocs = [a for a in allocations if a.get("rule") == "R-48"]
         journal, trial_balance, closing_data = create_journal(
             open_items, allocations, credits_list, expenses,
-            opening_balances, config, unmatched_list, [], [], []
+            opening_balances, open_items_prev, credits_prev,
+            members, config, return_allocs, unmatched_list, events_data, reminders, output_dir
         )
     except NotImplementedError:
         print("Warning: bookkeeping module not implemented yet", file=sys.stderr)
