@@ -103,14 +103,19 @@ def _find_r41_match(bank_line, members):
                             if _is_active_on_date(m, bank_line.date):
                                 return {"matched": True, "member_ids": [m["member_id"]], "family_id": m["family_id"], "rule": "R-41"}
                         if len(matching_members) > 1:
+                            # Collect all family_ids from matching members
+                            # For each family, add ALL active members of that family
+                            seen_fids = set()
                             for mm in matching_members:
-                                if not _is_active_on_date(mm, bank_line.date):
-                                    continue
                                 fid = mm["family_id"]
-                                if fid not in family_members:
-                                    family_members[fid] = []
-                                if mm["member_id"] not in family_members[fid]:
-                                    family_members[fid].append(mm["member_id"])
+                                if fid not in seen_fids:
+                                    seen_fids.add(fid)
+                                    if fid not in family_members:
+                                        family_members[fid] = []
+                                    for m2 in members:
+                                        if m2.get("family_id") == fid and _is_active_on_date(m2, bank_line.date):
+                                            if m2["member_id"] not in family_members[fid]:
+                                                family_members[fid].append(m2["member_id"])
 
     if len(family_members) == 1:
         family_id, member_ids = list(family_members.items())[0]
@@ -211,6 +216,11 @@ def _find_r43_match(bank_line, members):
                             ref_seq = " ".join(word_list[j:j + seq_len])
                             d = levenshtein_distance(name_seq, ref_seq)
                             if d <= 2:
+                                # Require all words in the sequence to have at least 2 characters
+                                # to avoid matching single-letter initials
+                                all_long_enough = all(len(w) >= 2 for w in seq)
+                                if not all_long_enough:
+                                    continue
                                 mid = m["member_id"]
                                 actual_seq_len = len(seq)
                                 if mid not in best or (-actual_seq_len, d) < best[mid]:
@@ -556,7 +566,8 @@ def process_returns(bank_lines, allocations, open_items, unmatched_list, config)
 
         # Check if the returned booking exists and hasn't been returned yet
         if returned_id not in booking_allocations or returned_id in returned_bookings:
-            # Either the booking doesn't exist, was unmatched, or
+            # Either
+            # the booking doesn't exist, was unmatched, or
             # was already returned
             unmatched_list.append(Unmatched(
                 booking_id=bank_line.booking_id,
