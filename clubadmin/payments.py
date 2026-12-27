@@ -519,7 +519,7 @@ def process_returns(bank_lines, allocations, open_items, unmatched_list, config)
 
     sorted_lines = sorted(bank_lines, key=lambda l: (l.date, l.booking_id))
 
-    return_pattern = re.compile(r'RETURN[-\s]?(\S+)', re.IGNORECASE)
+    return_pattern = re.compile(r'RETURN[-\s]?([A-Za-z0-9]+)', re.IGNORECASE)
 
     for bank_line in sorted_lines:
         if bank_line.amount >= 0 and not getattr(bank_line, "is_return", False):

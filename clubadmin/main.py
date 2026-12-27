@@ -243,7 +243,7 @@ def run_batch(input_dir: str, output_dir: str):
         rows = [{"member_id": o.member_id, "year": o.year, "kind": o.kind,
                  "date": o.date, "amount_original": f"{o.amount_original:.2f}",
                  "amount_open": f"{o.amount_open:.2f}"}
-                for o in open_items]
+                for o in open_items if o.amount_open > 0]
         write_csv(os.path.join(output_dir, "open_items.csv"), rows,
                   ["member_id", "year", "kind", "date", "amount_original", "amount_open"])
     except Exception as e:
