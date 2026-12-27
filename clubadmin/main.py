@@ -68,7 +68,7 @@ def run_batch(input_dir: str, output_dir: str):
     try:
         from clubadmin.members import apply_member_changes
         members_current, rejected_changes, audit_entries = apply_member_changes(
-            members, changes, config.today
+            members, changes, config.today, privacy_requests
         )
     except NotImplementedError:
         print("Warning: members module not implemented yet", file=sys.stderr)
@@ -98,14 +98,6 @@ def run_batch(input_dir: str, output_dir: str):
     except Exception as e:
         print(f"Warning: writing rejected_changes.csv failed: {e}", file=sys.stderr)
 
-    try:
-        rows = [{"date": a.date, "change_id": a.change_id, "member_id": a.member_id,
-                 "field": a.field, "old_value": a.old_value, "new_value": a.new_value}
-                for a in audit_entries]
-        write_csv(os.path.join(output_dir, "audit.csv"), rows,
-                  ["date", "change_id", "member_id", "field", "old_value", "new_value"])
-    except Exception as e:
-        print(f"Warning: writing audit.csv failed: {e}", file=sys.stderr)
 
     # Step 2: Duplicates (T03)
     try:
@@ -386,6 +378,16 @@ def run_batch(input_dir: str, output_dir: str):
                   ["request_id", "date", "member_id", "type", "result"])
     except Exception as e:
         print(f"Warning: writing privacy_log.csv failed: {e}", file=sys.stderr)
+
+    # Write audit.csv after privacy processing (deletion entries added)
+    try:
+        rows = [{"date": a.date, "change_id": a.change_id, "member_id": a.member_id,
+                 "field": a.field, "old_value": a.old_value, "new_value": a.new_value}
+                for a in audit_entries]
+        write_csv(os.path.join(output_dir, "audit.csv"), rows,
+                  ["date", "change_id", "member_id", "field", "old_value", "new_value"])
+    except Exception as e:
+        print(f"Warning: writing audit.csv failed: {e}", file=sys.stderr)
 
     # Step 11: Report (T16)
     try:
