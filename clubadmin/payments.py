@@ -130,41 +130,41 @@ def _find_r41_match(bank_line, members):
                     fid = m["family_id"]
                     all_members_of_family = sorted(family_members.get(fid, [m["member_id"]]))
                     return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
-        # R-43: try sender name to disambiguate
-        # Skip exact sender matches - they should be handled by R-40, not R-41
+        # R-43: try sender name to disambiguate (applied to sender only)
         norm_words_sender = norm_sender.split() if norm_sender else []
-        best = {}  # member_id -> (best_score) where score = (-seq_len, dist)
-        for m in members:
-            if m.get("family_id") not in family_set:
-                continue
-            if not _is_active_on_date(m, bank_line.date):
-                continue
-            fn = normalize_name(m.get("first_name", ""))
-            ln = normalize_name(m.get("last_name", ""))
-            for name_combination in [[fn, ln], [ln, fn]]:
-                if not name_combination[0]:
+        if len(norm_words_sender) >= 2:
+            best = {}  # member_id -> (best_score) where score = (-seq_len, dist)
+            for m in members:
+                if m.get("family_id") not in family_set:
                     continue
-                for seq_len in range(1, len(name_combination) + 1):
-                    for i in range(len(name_combination) - seq_len + 1):
-                        seq = name_combination[i:i + seq_len]
-                        for word_list in [norm_words_sender]:
-                            for j in range(len(word_list) - seq_len + 1):
-                                wseq = word_list[j:j + seq_len]
-                                total_dist = 0
-                                if not all(len(w) >= 2 for w in seq) or not all(len(w) >= 2 for w in wseq):
-                                    continue
-                                for k in range(seq_len):
-                                    d = levenshtein_distance(seq[k], wseq[k])
-                                    if d > 2:
-                                        total_dist = 3
-                                        break
-                                    total_dist += d
-                                if total_dist < 3:
-                                    mid = m["member_id"]
-                                    actual_seq_len = len(seq)
-                                    score = (-actual_seq_len, total_dist)
-                                    if mid not in best or score < best[mid]:
-                                        best[mid] = score
+                if not _is_active_on_date(m, bank_line.date):
+                    continue
+                fn = normalize_name(m.get("first_name", ""))
+                ln = normalize_name(m.get("last_name", ""))
+                for name_combination in [[fn, ln], [ln, fn]]:
+                    if not name_combination[0]:
+                        continue
+                    for seq_len in range(1, len(name_combination) + 1):
+                        for i in range(len(name_combination) - seq_len + 1):
+                            seq = name_combination[i:i + seq_len]
+                            for word_list in [norm_words_sender]:
+                                for j in range(len(word_list) - seq_len + 1):
+                                    wseq = word_list[j:j + seq_len]
+                                    total_dist = 0
+                                    if not all(len(w) >= 2 for w in seq) or not all(len(w) >= 2 for w in wseq):
+                                        continue
+                                    for k in range(seq_len):
+                                        d = levenshtein_distance(seq[k], wseq[k])
+                                        if d > 2:
+                                            total_dist = 3
+                                            break
+                                        total_dist += d
+                                    if total_dist < 3:
+                                        mid = m["member_id"]
+                                        actual_seq_len = len(seq)
+                                        score = (-actual_seq_len, total_dist)
+                                        if mid not in best or score < best[mid]:
+                                            best[mid] = score
         if best:
             best_val = min(best.values())
             best_members = set(mid for mid in best if best[mid] == best_val)
