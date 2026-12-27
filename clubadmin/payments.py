@@ -1,5 +1,6 @@
 """Payment processing module (T07, T08, T09, T10)."""
 import re
+import sys
 import xml.etree.ElementTree as ET
 from typing import List, Dict, Any, Optional, Tuple
 from collections import defaultdict
