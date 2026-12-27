@@ -644,7 +644,8 @@ def main():
     fees_rows = []
     for mid, m in members.items():
         joined = parse_date(m.get("joined", ""))
-        left = parse_date(m.get("left", ""))
+        eff_left = get_field_at(m, changes_by_member.get(mid, []), "left", today)
+        left = parse_date(eff_left)
         h1_class, h1_fee = "", 0.0
         h1_active = (joined is None or joined <= date(year, 6, 30))
         h1_active = h1_active and (left is None or left >= date(year, 1, 1))
@@ -1359,17 +1360,18 @@ def main():
     members_total = 0
     joined_in_year, left_in_year = 0, 0
     for mid, m in members.items():
+        eff_left = get_field_at(m, changes_by_member.get(mid, []), "left", today)
+        left = parse_date(eff_left)
+        joined = parse_date(m.get("joined", ""))
+        if joined and joined.year == year: joined_in_year += 1
+        if left and left.year == year: left_in_year += 1
         if mid in deleted_members:
             continue
-        left = parse_date(m.get("left", ""))
         if not left or left > today:
             members_total += 1
             eff_status = get_eff_status(m, changes_by_member.get(mid, []), today)
             cls = get_fee_class(eff_status, m, today, fees_config)
             members_by_class[cls] += 1
-        joined = parse_date(m.get("joined", ""))
-        if joined and joined.year == year: joined_in_year += 1
-        if left and left.year == year: left_in_year += 1
     fees_billed = sum(float(f["fee"]) for f in fees_rows)
     fees_collected = sum(float(a["amount"]) for a in all_allocations if a["item_kind"] == "fee" and a["item_year"] == str(year))
     open_total = sum(item["amount_open"] for mid in open_items for item in open_items[mid] if item["amount_open"] > 0 and item["kind"] != "credit")
