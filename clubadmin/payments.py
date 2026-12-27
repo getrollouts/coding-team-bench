@@ -165,20 +165,20 @@ def _find_r41_match(bank_line, members):
                                         score = (-actual_seq_len, total_dist)
                                         if mid not in best or score < best[mid]:
                                             best[mid] = score
-        if best:
-            best_val = min(best.values())
-            best_members = set(mid for mid in best if best[mid] == best_val)
-            best_seq_len = -best_val[0]
-            members_with_best_seq = set(mid for mid in best_members
-                                         if -best[mid][0] == best_seq_len)
-            if len(members_with_best_seq) == 1:
-                mid = list(members_with_best_seq)[0]
-                matching = [m for m in members if m["member_id"] == mid and m.get("family_id") in family_set]
-                if len(matching) == 1:
-                    m = matching[0]
-                    fid = m["family_id"]
-                    all_members_of_family = sorted(family_members.get(fid, [m["member_id"]]))
-                    return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
+            if best:
+                best_val = min(best.values())
+                best_members = set(mid for mid in best if best[mid] == best_val)
+                best_seq_len = -best_val[0]
+                members_with_best_seq = set(mid for mid in best_members
+                                             if -best[mid][0] == best_seq_len)
+                if len(members_with_best_seq) == 1:
+                    mid = list(members_with_best_seq)[0]
+                    matching = [m for m in members if m["member_id"] == mid and m.get("family_id") in family_set]
+                    if len(matching) == 1:
+                        m = matching[0]
+                        fid = m["family_id"]
+                        all_members_of_family = sorted(family_members.get(fid, [m["member_id"]]))
+                        return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
     return None
 
 
