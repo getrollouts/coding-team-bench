@@ -6,7 +6,6 @@ import sys
 import tempfile
 from typing import List, Dict, Any
 
-# Ensure repo root is on the path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from clubadmin.input_reader import (
@@ -42,7 +41,6 @@ def run_batch(input_dir: str, output_dir: str):
     registrations_data = read_registrations(input_dir)
     privacy_requests = read_privacy_requests(input_dir)
 
-    # Initialize all output variables
     members_current = []
     rejected_changes = []
     audit_entries = []
@@ -63,21 +61,17 @@ def run_batch(input_dir: str, output_dir: str):
     summaries = []
     privacy_log = []
     report_data = {}
+    donations_list = []
 
-    # Step 1: Member changes (T02)
     try:
         from clubadmin.members import apply_member_changes
-        # Store original status before apply_member_changes modifies it
         original_status = {m.member_id: m.status for m in members}
         members_current, rejected_changes, audit_entries = apply_member_changes(
             members, changes, config.today, privacy_requests
         )
-    except NotImplementedError:
-        print("Warning: members module not implemented yet", file=sys.stderr)
     except Exception as e:
         print(f"Warning: members processing failed: {e}", file=sys.stderr)
 
-    # Write T02 outputs
     try:
         rows = [{"member_id": m.member_id, "first_name": m.first_name,
                  "last_name": m.last_name, "birth_date": m.birth_date,
@@ -100,14 +94,10 @@ def run_batch(input_dir: str, output_dir: str):
     except Exception as e:
         print(f"Warning: writing rejected_changes.csv failed: {e}", file=sys.stderr)
 
-
-    # Step 2: Duplicates (T03)
     try:
         from clubadmin.members import detect_duplicates
         dup_members = members_current if members_current else members
         duplicates = detect_duplicates(dup_members)
-    except NotImplementedError:
-        print("Warning: duplicates module not implemented yet", file=sys.stderr)
     except Exception as e:
         print(f"Warning: duplicates processing failed: {e}", file=sys.stderr)
 
@@ -120,12 +110,9 @@ def run_batch(input_dir: str, output_dir: str):
     except Exception as e:
         print(f"Warning: writing duplicates.csv failed: {e}", file=sys.stderr)
 
-    # Step 3: Fees (T05)
     try:
         from clubadmin.fees import compute_fees
         fees = compute_fees(members, config, discounts, changes, original_status)
-    except NotImplementedError:
-        print("Warning: fees module not implemented yet", file=sys.stderr)
     except Exception as e:
         print(f"Warning: fees processing failed: {e}", file=sys.stderr)
 
@@ -143,12 +130,9 @@ def run_batch(input_dir: str, output_dir: str):
     except Exception as e:
         print(f"Warning: writing fees.csv failed: {e}", file=sys.stderr)
 
-    # Step 4: Open items (T06)
     try:
         from clubadmin.open_items import create_open_items
         open_items = create_open_items(members, fees, open_items_prev, config, events_data, registrations_data)
-    except NotImplementedError:
-        print("Warning: open_items module not implemented yet", file=sys.stderr)
     except Exception as e:
         print(f"Warning: open_items processing failed: {e}", file=sys.stderr)
 
@@ -162,14 +146,12 @@ def run_batch(input_dir: str, output_dir: str):
     except Exception as e:
         print(f"Warning: writing open_items.csv failed: {e}", file=sys.stderr)
 
-    # Step 5: Payments (T07, T08, T09, T10)
     try:
         from clubadmin.payments import (
             read_and_merge_bank_lines, allocate_payments, process_returns,
             set_members_for_matching,
         )
         all_bank = read_and_merge_bank_lines(bank_csv_lines, bank_camt_lines)
-        # Convert members to list of dicts for matching
         members_dicts = [{
             'member_id': m.member_id,
             'first_name': m.first_name,
@@ -186,20 +168,31 @@ def run_batch(input_dir: str, output_dir: str):
             'left': m.left,
         } for m in members]
         set_members_for_matching(members_dicts)
-        allocations, unmatched_list, credits_list, owed_list = allocate_payments(
+        result = allocate_payments(
             all_bank, open_items, config, credits_prev, config.today, config.year
         )
+        if len(result) == 5:
+            allocations, unmatched_list, credits_list, owed_list, donations_list = result
+        else:
+            allocations, unmatched_list, credits_list, owed_list = result
+            donations_list = []
         allocations, unmatched_list, open_items = process_returns(
             all_bank, allocations, open_items, unmatched_list, config
         )
-        # Recompute credits and owed after returns
         from clubadmin.payments import _compute_credits_from_allocations, compute_owed
         credits_list = _compute_credits_from_allocations(allocations, credits_prev)
         owed_list = compute_owed(open_items)
-    except NotImplementedError:
-        print("Warning: payments module not implemented yet", file=sys.stderr)
     except Exception as e:
         print(f"Warning: payments processing failed: {e}", file=sys.stderr)
+
+    try:
+        rows = [{"booking_id": d["booking_id"], "date": d["date"],
+                 "amount": f"{d['amount']:.2f}", "sender": d["sender"]}
+                for d in donations_list]
+        write_csv(os.path.join(output_dir, "donations.csv"), rows,
+                  ["booking_id", "date", "amount", "sender"])
+    except Exception as e:
+        print(f"Warning: writing donations.csv failed: {e}", file=sys.stderr)
 
     try:
         rows = [{"booking_id": a.booking_id, "date": a.date,
@@ -249,15 +242,12 @@ def run_batch(input_dir: str, output_dir: str):
     except Exception as e:
         print(f"Warning: writing open_items.csv (post-payments) failed: {e}", file=sys.stderr)
 
-    # Step 6: Reminders (T11)
     try:
         from clubadmin.reminders import process_reminders
         reminders, letter_paths, _new_items = process_reminders(
             members, open_items, reminders_prev, reminder_blocks,
             config, config.today, config.year, mandates
         )
-    except NotImplementedError:
-        print("Warning: reminders module not implemented yet", file=sys.stderr)
     except Exception as e:
         print(f"Warning: reminders processing failed: {e}", file=sys.stderr)
 
@@ -272,20 +262,18 @@ def run_batch(input_dir: str, output_dir: str):
         print(f"Warning: writing reminders.csv failed: {e}", file=sys.stderr)
 
     try:
-        import os as os_mod
         for i, lp in enumerate(letter_paths):
             if lp:
                 if i < len(reminders):
-                    letter_path = os_mod.path.join(output_dir, 'letters', f"{reminders[i].member_id}.txt")
+                    letter_path = os.path.join(output_dir, 'letters', f"{reminders[i].member_id}.txt")
                 else:
-                    letter_path = os_mod.path.join(output_dir, 'letters', 'unknown.txt')
-                os_mod.makedirs(os_mod.path.dirname(letter_path), exist_ok=True)
+                    letter_path = os.path.join(output_dir, 'letters', 'unknown.txt')
+                os.makedirs(os.path.dirname(letter_path), exist_ok=True)
                 with open(letter_path, 'w', encoding='utf-8') as f:
                     f.write(lp)
     except Exception as e:
         print(f"Warning: writing letters failed: {e}", file=sys.stderr)
 
-    # Re-write open_items.csv to include reminder_fee items
     try:
         rows = [{"member_id": o.member_id, "year": o.year, "kind": o.kind,
                  "date": o.date, "amount_original": f"{o.amount_original:.2f}",
@@ -296,7 +284,6 @@ def run_batch(input_dir: str, output_dir: str):
     except Exception as e:
         print(f"Warning: re-writing open_items.csv failed: {e}", file=sys.stderr)
 
-    # Re-compute owed.csv
     try:
         owed_list = []
         owed_dict = {}
@@ -312,14 +299,11 @@ def run_batch(input_dir: str, output_dir: str):
     except Exception as e:
         print(f"Warning: re-writing owed.csv failed: {e}", file=sys.stderr)
 
-    # Step 7: Direct debit (T12)
     try:
         from clubadmin.direct_debit import process_direct_debit
         pain_content, collections_list = process_direct_debit(
             members, mandates, owed_list, collections_prev, config, []
         )
-    except NotImplementedError:
-        print("Warning: direct_debit module not implemented yet", file=sys.stderr)
     except Exception as e:
         print(f"Warning: direct_debit processing failed: {e}", file=sys.stderr)
 
@@ -339,13 +323,11 @@ def run_batch(input_dir: str, output_dir: str):
     except Exception as e:
         print(f"Warning: writing pain008.xml failed: {e}", file=sys.stderr)
 
-        # Step 8: Events (T14) - must be before bookkeeping for guest entries
     try:
         from clubadmin.events import process_events
         participants, summaries, _event_items = process_events(
             events_data, registrations_data, members, config, config.today
         )
-        # Write event_participants.csv
         if participants:
             rows = [{"event_id": p.event_id, "reg_id": p.reg_id,
                      "member_id": p.member_id, "guest_name": p.guest_name,
@@ -353,7 +335,6 @@ def run_batch(input_dir: str, output_dir: str):
                     for p in participants]
             write_csv(os.path.join(output_dir, "event_participants.csv"), rows,
                       ["event_id", "reg_id", "member_id", "guest_name", "status", "fee"])
-        # Write events_summary.csv
         if summaries:
             rows = [{"event_id": s.event_id, "name": s.name, "date": s.date,
                      "capacity": s.capacity, "places_taken": s.places_taken,
@@ -364,24 +345,19 @@ def run_batch(input_dir: str, output_dir: str):
             write_csv(os.path.join(output_dir, "events_summary.csv"), rows,
                       ["event_id", "name", "date", "capacity", "places_taken",
                        "waitlist", "income_members", "income_guests"])
-    except NotImplementedError:
-        print("Warning: events module not implemented yet", file=sys.stderr)
     except Exception as e:
         print(f"Warning: events processing failed: {e}", file=sys.stderr)
 
-    # Step 8: Bookkeeping (T13)
     try:
         from clubadmin.bookkeeping import create_journal
-        # Extract return allocations (rule R-48) for bookkeeping
         return_allocs = [a for a in allocations if getattr(a, "rule", None) == "R-48"]
         journal, trial_balance, closing_data = create_journal(
             open_items, allocations, credits_list, expenses,
             opening_balances, open_items_prev, credits_prev,
             members, config, return_allocs, unmatched_list, events_data, reminders, output_dir,
-            participants=participants
+            participants=participants,
+            donations=donations_list
         )
-    except NotImplementedError:
-        print("Warning: bookkeeping module not implemented yet", file=sys.stderr)
     except Exception as e:
         print(f"Warning: bookkeeping processing failed: {e}", file=sys.stderr)
 
@@ -416,15 +392,12 @@ def run_batch(input_dir: str, output_dir: str):
     except Exception as e:
         print(f"Warning: writing closing.json failed: {e}", file=sys.stderr)
 
-    # Step 10: Privacy (T15)
     try:
         from clubadmin.privacy import process_privacy_requests
         privacy_log, _updated_members, _privacy_files = process_privacy_requests(
             privacy_requests, members, audit_entries, fees,
             allocations, open_items, reminders, [], config
         )
-    except NotImplementedError:
-        print("Warning: privacy module not implemented yet", file=sys.stderr)
     except Exception as e:
         print(f"Warning: privacy processing failed: {e}", file=sys.stderr)
 
@@ -438,7 +411,6 @@ def run_batch(input_dir: str, output_dir: str):
     except Exception as e:
         print(f"Warning: writing privacy_log.csv failed: {e}", file=sys.stderr)
 
-    # Write audit.csv after privacy processing (deletion entries added)
     try:
         rows = [{"date": a.date, "change_id": a.change_id, "member_id": a.member_id,
                  "field": a.field, "old_value": a.old_value, "new_value": a.new_value}
@@ -448,15 +420,13 @@ def run_batch(input_dir: str, output_dir: str):
     except Exception as e:
         print(f"Warning: writing audit.csv failed: {e}", file=sys.stderr)
 
-    # Step 11: Report (T16)
     try:
         from clubadmin.report import generate_report
         report_data = generate_report(
             members_current, fees, allocations, owed_list, open_items,
-            journal, config, config.today, config.year, unmatched_list
+            journal, config, config.today, config.year, unmatched_list,
+            donations=donations_list
         )
-    except NotImplementedError:
-        print("Warning: report module not implemented yet", file=sys.stderr)
     except Exception as e:
         print(f"Warning: report processing failed: {e}", file=sys.stderr)
 
@@ -474,17 +444,15 @@ def run_batch(input_dir: str, output_dir: str):
                     "open_total": report_data.open_total,
                     "open_previous_years": report_data.open_previous_years,
                     "event_income": report_data.event_income,
-                    "unassigned_receipts": report_data.unassigned_receipts}
+                    "unassigned_receipts": report_data.unassigned_receipts,
+                    "donations": report_data.donations}
         write_json(os.path.join(output_dir, "report.json"), data)
     except Exception as e:
         print(f"Warning: writing report.json failed: {e}", file=sys.stderr)
 
-
-    # Create output directories for all possible outputs
     for d in ['letters', 'privacy']:
         os.makedirs(os.path.join(output_dir, d), exist_ok=True)
-    
-    # Write privacy files
+
     try:
         for privacy_path, privacy_data in _privacy_files:
             full_path = os.path.join(output_dir, privacy_path)

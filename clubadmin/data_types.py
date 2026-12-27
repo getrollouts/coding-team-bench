@@ -261,6 +261,7 @@ class Report:
     open_previous_years: float
     event_income: float
     unassigned_receipts: float
+    donations: float = 0.0
 
 
 @dataclass
@@ -280,6 +281,13 @@ class TrialBalance:
     debit: float
     credit: float
     balance: float
+
+
+@dataclass
+class Owe:
+    """Represents an owed amount."""
+    member_id: str
+    amount: float
 
 
 @dataclass

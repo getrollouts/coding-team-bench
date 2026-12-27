@@ -22,8 +22,12 @@ def generate_report(
     today: str,
     year: int,
     unmatched_list: List[Dict[str, Any]] = None,
+    donations: List[Dict[str, Any]] = None,
 ) -> Report:
     """Generate the annual report."""
+    if donations is None:
+        donations = []
+    
     members_total = 0
     members_by_class = Counter({
         "adult": 0, "youth": 0, "student": 0,
@@ -47,8 +51,6 @@ def generate_report(
         if is_member_on_today:
             members_total += 1
 
-            # Classify by status for honorary/passive only
-            # All others classified by birth_date
             if status == "honorary":
                 members_by_class["honorary"] += 1
             elif status == "passive":
@@ -77,21 +79,16 @@ def generate_report(
             else:
                 members_by_class["adult"] += 1
 
-        # Count joined/left in year
         if joined and joined.startswith(str(year)):
             joined_in_year += 1
         if left and left.startswith(str(year)):
             left_in_year += 1
 
-    # Calculate fees_billed
     fees_billed = 0.0
     for f in fees:
         if _get(f, "year") == year:
             fees_billed += float(_get(f, "fee", 0))
 
-    # Calculate fees_collected from allocations
-    # fees_collected = sum of F-20 amounts for items of kind `fee` of the billed year
-    # (including R-47 and R-48)
     fees_collected = 0.0
     for a in allocations:
         rule = _get(a, "rule", "")
@@ -102,8 +99,6 @@ def generate_report(
                 if item_kind == "fee" and _get(a, "item_year") == year:
                     fees_collected += amount
 
-    # Calculate open_total = sum of all open amounts (F-23)
-    # open_previous_years = open amount of items of earlier years
     open_total = 0.0
     open_previous_years = 0.0
     for oi in open_items:
@@ -114,7 +109,6 @@ def generate_report(
             if oi_year != year:
                 open_previous_years += amount_open
 
-    # Calculate event_income = credit - debit of account 3200 from journal
     event_income = 0.0
     for j in journal:
         debit_acc = _get(j, "debit", "")
@@ -126,15 +120,19 @@ def generate_report(
             else:
                 event_income -= amount
 
-    # Calculate unassigned_receipts from unmatched bank lines
     unassigned_receipts = 0.0
     for a in allocations:
         if _get(a, "rule") == "R-46":
             unassigned_receipts += float(_get(a, "amount", 0))
-    # Also count unmatched bank lines as unassigned
     if unmatched_list:
         for u in unmatched_list:
             unassigned_receipts += abs(float(_get(u, "amount", 0)))
+
+    # Calculate donations total
+    donations_total = 0.0
+    for d in donations:
+        donations_total += float(_get(d, "amount", 0))
+    donations_total = round(donations_total, 2)
 
     return Report(
         year=year,
@@ -148,4 +146,5 @@ def generate_report(
         open_previous_years=round(open_previous_years, 2),
         event_income=round(event_income, 2),
         unassigned_receipts=round(unassigned_receipts, 2),
+        donations=donations_total,
     )

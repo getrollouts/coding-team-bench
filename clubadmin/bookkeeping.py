@@ -27,7 +27,10 @@ def create_journal(
     reminders: List[Any],
     output_dir: str,
     participants: List[Any] = None,
+    donations: List[Any] = None,
 ) -> Tuple[List[JournalEntry], List[TrialBalance], Closing]:
+    if donations is None:
+        donations = []
     journal_entries = []
     entry_id = 0
     account_debits = defaultdict(float)
@@ -139,13 +142,22 @@ def create_journal(
     for mid, info in credit_used_by_member.items():
         add_entry("2000", "1100", info["amount"], f"Credit used {mid}", info["date"], 7)
 
-    # 8. Unmatched receipt entries (R-51 #8)
+    # 8. Unmatched receipt and donation entries (R-51 #8)
+    # Unmatched receipts
     for unmatched in unmatched_list:
         amount = float(_get(unmatched, "amount", 0))
         if amount > 0:
             booking_id = _get(unmatched, "booking_id", "")
             unmatched_date = _get(unmatched, "date", today)
             add_entry("1020", "2100", amount, f"Unassigned {booking_id}", unmatched_date, 8)
+    
+    # Donations (R-51 #8, entry after unmatched): debit 1020, credit 3300
+    for donation in donations:
+        amount = float(_get(donation, "amount", 0))
+        if amount > 0:
+            booking_id = _get(donation, "booking_id", "")
+            donation_date = _get(donation, "date", today)
+            add_entry("1020", "3300", amount, f"Donation {booking_id}", donation_date, 8)
 
     # 9. Return entries (R-51 #9) - reverse of entries 5, 6 or 8
     for alloc in allocations:
@@ -175,7 +187,6 @@ def create_journal(
 
     # 11. Guest event fee entries (R-51 #11)
     if participants:
-        # Build event date lookup from events data
         event_dates = {}
         for e in events:
             eid = _get(e, "event_id", "")
@@ -244,9 +255,9 @@ def create_journal(
         "balances": balances,
     }
 
-    # Convert to dataclass objects
     journal = [JournalEntry(**e) for e in journal_entries]
     tb = [TrialBalance(**e) for e in trial_balance]
     closing = Closing(**closing_data)
 
     return journal, tb, closing
+
