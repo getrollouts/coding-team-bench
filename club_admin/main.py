@@ -289,6 +289,17 @@ def main(input_dir: str, output_dir: str) -> None:
         _run_step('payments.write_credits', pay_mod.write_credits, data)
         _run_step('payments.write_donations', pay_mod.write_donations, data)
 
+    # Step 8: Reminders (T09)
+    rem_mod = _try_import_module('reminders')
+    if rem_mod:
+        _run_step('reminders.compute_reminders', rem_mod.compute_reminders, data)
+        _run_step('reminders.write_reminders', rem_mod.write_reminders, data)
+        _run_step('reminders.write_letters', rem_mod.write_letters, data)
+    else:
+        print(f"[WARNING] club_admin.reminders not found", file=sys.stderr)
+        _write_empty_csv(output_dir, 'reminders.csv',
+                        ['member_id', 'year', 'level', 'open_amount', 'fee'])
+
     # Step 8: Bookkeeping (T08)
     book_mod = _try_import_module('bookkeeping')
     if book_mod:
@@ -305,80 +316,3 @@ def main(input_dir: str, output_dir: str) -> None:
         write_json_file(output_dir, 'closing.json',
                         {'year': year, 'income': 0.0, 'expenses': 0.0, 'result': 0.0, 'balances': {}})
 
-    # Step 8: Reminders (T09)
-    rem_mod = _try_import_module('reminders')
-    if rem_mod:
-        _run_step('reminders.compute_reminders', rem_mod.compute_reminders, data)
-        _run_step('reminders.write_reminders', rem_mod.write_reminders, data)
-        _run_step('reminders.write_letters', rem_mod.write_letters, data)
-    else:
-        print(f"[WARNING] club_admin.reminders not found", file=sys.stderr)
-        _write_empty_csv(output_dir, 'reminders.csv',
-                        ['member_id', 'year', 'level', 'open_amount', 'fee'])
-
-    # Write open_items after reminders (F-24)
-    if pay_mod:
-        _run_step('payments.write_open_items', pay_mod.write_open_items, data)
-        _run_step('payments.write_owed', pay_mod.write_owed, data)
-
-    # Step 9: Direct debit (T10)
-    dd_mod = _try_import_module('direct_debit')
-    if dd_mod:
-        _run_step('direct_debit.process_direct_debit', dd_mod.process_direct_debit, data)
-        _run_step('direct_debit.write_collections', dd_mod.write_collections, data)
-        _run_step('direct_debit.write_pain008', dd_mod.write_pain008, data)
-    else:
-        print(f"[WARNING] club_admin.direct_debit not found", file=sys.stderr)
-        _write_empty_csv(output_dir, 'collections.csv',
-                        ['mandate_id', 'member_id', 'sequence', 'amount'])
-
-    # Step 10: Events (T11)
-    evt_mod = _try_import_module('events')
-    if evt_mod:
-        _run_step('events.process_events', evt_mod.process_events, data)
-        _run_step('events.write_event_participants', evt_mod.write_event_participants, data)
-        _run_step('events.write_events_summary', evt_mod.write_events_summary, data)
-    else:
-        print(f"[WARNING] club_admin.events not found", file=sys.stderr)
-        _write_empty_csv(output_dir, 'event_participants.csv',
-                        ['event_id', 'reg_id', 'member_id', 'guest_name', 'status', 'fee'])
-        _write_empty_csv(output_dir, 'events_summary.csv',
-                        ['event_id', 'name', 'date', 'capacity', 'places_taken', 'waitlist', 'income_members', 'income_guests'])
-
-
-    # Step 11: Report (T12)
-    rep_mod = _try_import_module('report')
-    if rep_mod:
-        _run_step('report.generate_report', rep_mod.generate_report, data)
-        _run_step('report.write_report', rep_mod.write_report, data)
-    else:
-        print(f"[WARNING] club_admin.report not found", file=sys.stderr)
-        write_json_file(output_dir, 'report.json',
-                        {'year': year, 'members_total': 0, 'members_by_class': {},
-                         'joined_in_year': 0, 'left_in_year': 0, 'fees_billed': 0.0,
-                         'fees_collected': 0.0, 'open_total': 0.0, 'open_previous_years': 0.0,
-                         'event_income': 0.0, 'unassigned_receipts': 0.0})
-
-    # Step 12: Privacy (T13)
-    priv_mod = _try_import_module('privacy')
-    if priv_mod:
-        _run_step('privacy.handle_privacy_requests', priv_mod.handle_privacy_requests, data)
-        _run_step('privacy.write_privacy_log', priv_mod.write_privacy_log, data)
-    else:
-        print(f"[WARNING] club_admin.privacy not found", file=sys.stderr)
-        _write_empty_csv(output_dir, 'privacy_log.csv',
-                        ['request_id', 'date', 'member_id', 'type', 'result'])
-
-    # Update members_current.csv after privacy processing (for R-91 anonymisation)
-    if members_mod:
-        _run_step('members.write_members_current', members_mod.write_members_current, data)
-        _run_step('members.write_audit', members_mod.write_audit, data)
-
-
-if __name__ == '__main__':
-    if len(sys.argv) < 3:
-        print("Usage: python main.py <input_dir> <output_dir>", file=sys.stderr)
-        sys.exit(1)
-    input_dir = sys.argv[1]
-    output_dir = sys.argv[2]
-    main(input_dir, output_dir)

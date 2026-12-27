@@ -10,7 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export PYTHONPATH="${SCRIPT_DIR}:${PYTHONPATH:-}"
 
 if [ "$1" = "serve" ]; then
-    exec python3 "$SCRIPT_DIR/club_admin/server.py" "$2" "$3"
+    python3 "$SCRIPT_DIR/club_admin/server.py" "$2" "$3"
 else
-    exec python3 "$SCRIPT_DIR/club_admin/main.py" "$1" "$2"
+    python3 "$SCRIPT_DIR/club_admin/main.py" "$1" "$2"
 fi
