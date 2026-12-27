@@ -266,6 +266,9 @@ def get_fee_class(
     if status == "honorary":
         return "honorary"
 
+    if status == "passive":
+        return "passive"
+
     birth_date = date.fromisoformat(member.birth_date)
     age = check_date.year - birth_date.year
     if (check_date.month, check_date.day) < (birth_date.month, birth_date.day):
@@ -281,7 +284,6 @@ def get_fee_class(
         return "pensioner"
 
     return "adult"
-
 
 def round_half_up(x: float) -> float:
     """Round to 2 decimal places, half up (0.005 becomes 0.01)."""
