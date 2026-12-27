@@ -146,7 +146,7 @@ def run_batch(input_dir: str, output_dir: str):
     # Step 4: Open items (T06)
     try:
         from clubadmin.open_items import create_open_items
-        open_items = create_open_items(members, fees, open_items_prev, config)
+        open_items = create_open_items(members, fees, open_items_prev, config, events_data, registrations_data)
     except NotImplementedError:
         print("Warning: open_items module not implemented yet", file=sys.stderr)
     except Exception as e:
