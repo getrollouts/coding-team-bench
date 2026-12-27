@@ -70,6 +70,15 @@ def _extract_member_ids_from_reference(reference):
 
 
 def _find_r41_match(bank_line, members):
+    """R-41 Family matching.
+
+    The normalised reference or the normalised sender contains the word
+    `familie`, `family` or `fam` followed by a word that equals the normalised
+    `last_name` of a member with a family_id. If members of exactly one family
+    have that last name, the payment belongs to that family. If several families
+    have that last name, disambiguate by R-42 (IBAN) or R-43 (sender name).
+    """
+    norm_ref = normalize_name(bank_line.reference)
     norm_sender = normalize_name(bank_line.sender)
     family_keywords = ["familie", "family", "fam"]
     family_members = {}  # family_id -> list of member_ids
@@ -79,7 +88,6 @@ def _find_r41_match(bank_line, members):
             return True
         return member["left"] > date_str
 
-    all_matching_members = []
     for keyword in family_keywords:
         escaped_kw = re.escape(keyword)
         pattern = r"(?:^|[^a-z])" + escaped_kw
@@ -113,11 +121,18 @@ def _find_r41_match(bank_line, members):
                                         if m2.get("family_id") == fid:
                                             if m2["member_id"] not in family_members[fid]:
                                                 family_members[fid].append(m2["member_id"])
-                            all_matching_members.extend(matching_members)
+
+    if len(family_members) == 1:
+        # Single family found - return it
+        fid = list(family_members.keys())[0]
+        all_members_of_family = sorted(family_members[fid])
+        return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
 
     if len(family_members) > 1:
         # R-42: try IBAN to disambiguate
         if bank_line.sender_iban:
+            clean_iban = bank_line.sender_iban.replace(" ", "").upper()
+            family_set = set(family_members.keys())
             for m in members:
                 member_iban = m.get("iban", "").replace(" ", "").upper()
                 if member_iban and member_iban == clean_iban and m.get("family_id") in family_set:
@@ -125,67 +140,67 @@ def _find_r41_match(bank_line, members):
                     all_members_of_family = sorted(family_members.get(fid, [m["member_id"]]))
                     return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
         # R-43: try sender name to disambiguate (applied to sender only)
-            best = {}  # member_id -> (best_score) where score = (-seq_len, dist)
-                if m.get("family_id") not in family_set:
+        norm_words_sender = norm_sender.split() if norm_sender else []
+        best = {}  # member_id -> (best_score) where score = (-seq_len, dist)
+        family_set = set(family_members.keys())
+        for m in members:
+            if m.get("family_id") not in family_set:
+                continue
+            if not _is_active_on_date(m, bank_line.date):
+                continue
+            fn = normalize_name(m.get("first_name", ""))
+            ln = normalize_name(m.get("last_name", ""))
+            for name_combination in [[fn, ln], [ln, fn]]:
+                if not name_combination[0]:
                     continue
-                if not _is_active_on_date(m, bank_line.date):
-                    continue
-                ln = normalize_name(m.get("last_name", ""))
-                joined = m.get("joined", "")
-                if joined and joined.startswith(bank_line.date[:4]):
-                # Check for exact sender name match
-                if norm_sender == normalize_name(f"{fn} {ln}") or norm_sender == normalize_name(f"{ln} {fn}"):
-                    mid = m["member_id"]
-                    best[mid] = (-99, 0)  # Exact match gets best score
-                    break
-                for name_combination in [[fn, ln], [ln, fn]]:
-                    if not name_combination[0]:
-                        continue
-                    for seq_len in range(1, len(name_combination) + 1):
-                        for i in range(len(name_combination) - seq_len + 1):
-                            seq = name_combination[i:i + seq_len]
-                            for word_list in [norm_words_sender]:
-                                for j in range(len(word_list) - seq_len + 1):
-                                    wseq = word_list[j:j + seq_len]
-                                    total_dist = 0
-                                    if not all(len(w) >= 2 for w in seq) or not all(len(w) >= 2 for w in wseq):
-                                        continue
-                                    for k in range(seq_len):
-                                        d = levenshtein_distance(seq[k], wseq[k])
-                                        if d > 2:
-                                            total_dist = 3
-                                            break
-                                        total_dist += d
-                                    if total_dist < 3:
-                                        actual_seq_len = len(seq)
-                                        score = (-actual_seq_len, total_dist)
-                                        if mid not in best or score < best[mid]:
-                                            best[mid] = score
-                import sys
-                best_seq_len = -best_val[0]
-                members_with_best_seq = set(mid for mid in best_members
-                                             if -best[mid][0] == best_seq_len)
-                if len(members_with_best_seq) == 1:
-                    mid = list(members_with_best_seq)[0]
-                    matching = [m for m in members if m["member_id"] == mid and m.get("family_id") in family_set]
-                    if len(matching) == 1:
-                        m = matching[0]
-                        fid = m["family_id"]
-                        all_members_of_family = sorted(family_members.get(fid, [m["member_id"]]))
+                for seq_len in range(1, len(name_combination) + 1):
+                    for i in range(len(name_combination) - seq_len + 1):
+                        seq = name_combination[i:i + seq_len]
+                        for word_list in [norm_words_sender]:
+                            for j in range(len(word_list) - seq_len + 1):
+                                wseq = word_list[j:j + seq_len]
+                                total_dist = 0
+                                if not all(len(w) >= 2 for w in seq) or not all(len(w) >= 2 for w in wseq):
+                                    continue
+                                for k in range(seq_len):
+                                    d = levenshtein_distance(seq[k], wseq[k])
+                                    if d > 2:
+                                        total_dist = 3
+                                        break
+                                    total_dist += d
+                                if total_dist < 3:
+                                    actual_seq_len = len(seq)
+                                    score = (-actual_seq_len, total_dist)
+                                    mid = m["member_id"]
+                                    if mid not in best or score < best[mid]:
+                                        best[mid] = score
+        if best:
+            best_val = min(best.values())
+            best_members = set(mid for mid in best if best[mid] == best_val)
+            best_seq_len = -best_val[0]
+            members_with_best_seq = set(mid for mid in best_members
+                                         if -best[mid][0] == best_seq_len)
+            if len(members_with_best_seq) == 1:
+                mid = list(members_with_best_seq)[0]
+                matching = [m for m in members if m["member_id"] == mid and m.get("family_id") in family_set]
+                if len(matching) == 1:
+                    m = matching[0]
+                    fid = m["family_id"]
+                    all_members_of_family = sorted(family_members.get(fid, [m["member_id"]]))
+                    return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
+            # If multiple members have same best score, check if they all belong to same family
+            if members_with_best_seq:
+                fids = set()
+                for mid in members_with_best_seq:
+                    for m in members:
+                        if m["member_id"] == mid and m.get("family_id") in family_set:
+                            fids.add(m["family_id"])
+                            break
+                if len(fids) == 1:
+                    fid = list(fids)[0]
+                    all_members_of_family = sorted(family_members.get(fid, []))
+                    if all_members_of_family:
                         return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
-                # If multiple members have same best score, check if they all belong to same family
-                if members_with_best_seq:
-                    fids = set()
-                    for mid in members_with_best_seq:
-                        for m in members:
-                            if m["member_id"] == mid and m.get("family_id") in family_set:
-                                fids.add(m["family_id"])
-                                break
-                    if len(fids) == 1:
-                        fid = list(fids)[0]
-                        all_members_of_family = sorted(family_members.get(fid, []))
-                        if all_members_of_family:
-                            return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
     return None
 
 
