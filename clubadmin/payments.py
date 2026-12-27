@@ -631,12 +631,16 @@ def _compute_credits_from_allocations(allocations, credits_prev):
     
     Credits come from:
     1. credits_prev that weren't fully used (credit_balance remaining)
-    2. Bank payments that created credit allocations (item_kind='credit') 
+    2. Bank payments that created credit allocations (item_kind='credit')
        that weren't reversed by returns (R-48)
     
     R-47 allocations from credits_prev reduce open items but don't create
     new credits. Credits from credits_prev that remain after both passes
     are still credits for the member.
+    
+    R-48 returns reverse original allocations. When a return reverses a credit
+    allocation, the credit should be removed. We handle this by summing all
+    credit allocations (including R-48 reversals) per member.
     """
     credit_balance = {}
     
@@ -656,12 +660,13 @@ def _compute_credits_from_allocations(allocations, credits_prev):
             if remaining > 0:
                 credit_balance[mid] = credit_balance.get(mid, 0) + remaining
     
-    # Track new credits from bank payments (item_kind='credit')
-    # that weren't reversed by R-48 returns
+    # Track credits from bank payments (item_kind='credit')
+    # R-48 allocations have negative amounts and will naturally cancel out
+    # reversed credit allocations when summed together
     for alloc in allocations:
-        if alloc.rule == "R-48":
-            continue  # Return allocations are negative reversals
-        if alloc.item_kind == "credit" and alloc.rule not in ("R-47",):
+        if alloc.rule == "R-47":
+            continue  # R-47 allocations are from credits_prev, not new credits
+        if alloc.item_kind == "credit":
             mid = alloc.member_id
             credit_balance[mid] = credit_balance.get(mid, 0) + alloc.amount
     
