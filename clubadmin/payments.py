@@ -193,24 +193,50 @@ def _find_r42_match(bank_line, members):
 
 
 def _find_r43_match(bank_line, members):
+    """R-43 Name matching.
+    
+    Exactly one member whose normalised "first_name last_name" or "last_name first_name"
+    (as of today) has a Levenshtein distance of at most 2 to a sequence of the same
+    number of consecutive words in the normalised reference or in the normalised sender.
+    """
     norm_ref = normalize_name(bank_line.reference)
     norm_sender = normalize_name(bank_line.sender)
     norm_words_ref = norm_ref.split() if norm_ref else []
     norm_words_sender = norm_sender.split() if norm_sender else []
-    best = {}  # member_id -> (total_dist, -max_seq_len)
+    
+    # R-43 requires at least 2 words in reference OR sender
+    # to avoid matching single words like "danke" to "daniel"
+    if len(norm_words_ref) < 2 and len(norm_words_sender) < 2:
+        return None
+    
+    # For each member, find the BEST (longest sequence, smallest distance) match
+    best = {}  # member_id -> (best_score)
+    
     for m in members:
         fn = normalize_name(m.get("first_name", ""))
         ln = normalize_name(m.get("last_name", ""))
         name_parts = [p for p in [fn, ln] if p]
         if not name_parts:
             continue
+        
+        # Check if sender exactly matches the member's name
+        # If so, don't use sender for matching (it's not a "fuzzy" match)
+        sender_exact_match = (norm_sender == normalize_name(f"{fn} {ln}") or 
+                              norm_sender == normalize_name(f"{ln} {fn}"))
+        
+        # Try both name orderings
         for name_combination in [[fn, ln], [ln, fn]]:
             non_empty = [p for p in name_combination if p]
             if not non_empty:
                 continue
+            
             for word_list in [norm_words_ref, norm_words_sender]:
                 if not word_list:
                     continue
+                # Skip sender if it's an exact match
+                if word_list == norm_words_sender and sender_exact_match:
+                    continue
+                
                 for seq_len in range(1, len(non_empty) + 1):
                     for i_seq in range(len(non_empty) - seq_len + 1):
                         seq = non_empty[i_seq:i_seq + seq_len]
@@ -219,28 +245,37 @@ def _find_r43_match(bank_line, members):
                             ref_seq = " ".join(word_list[j:j + seq_len])
                             d = levenshtein_distance(name_seq, ref_seq)
                             if d <= 2:
-                                # Require all words in the sequence to have at least 2 characters
-                                # to avoid matching single-letter initials
-                                all_long_enough = all(len(w) >= 2 for w in seq)
-                                # Also require all reference words to have at least 2 characters
-                                ref_all_long = all(len(w) >= 2 for w in word_list[j:j + seq_len])
-                                if not all_long_enough or not ref_all_long:
+                                all_long = all(len(w) >= 2 for w in seq)
+                                ref_long = all(len(w) >= 2 for w in word_list[j:j + seq_len])
+                                if not all_long or not ref_long:
                                     continue
                                 mid = m["member_id"]
                                 actual_seq_len = len(seq)
-                                if mid not in best or (-actual_seq_len, d) < best[mid]:
-                                    best[mid] = (-actual_seq_len, d)
+                                score = (-actual_seq_len, d)
+                                if mid not in best or score < best[mid]:
+                                    best[mid] = score
+    
     if not best:
         return None
+    
+    # Find the best score
     best_val = min(best.values())
     best_members = set(mid for mid in best if best[mid] == best_val)
-    if len(best_members) == 1:
-        mid = list(best_members)[0]
+    
+    # Check: among members with the best score, only one should have the best sequence length
+    best_seq_len = -best_val[0]  # negate to get actual seq_len
+    members_with_best_seq = set(mid for mid in best_members 
+                                 if -best[mid][0] == best_seq_len)
+    
+    if len(members_with_best_seq) == 1:
+        mid = list(members_with_best_seq)[0]
         matching = [m for m in members if m["member_id"] == mid]
         if len(matching) == 1:
             m = matching[0]
             return {"matched": True, "member_ids": [m["member_id"]], "family_id": m.get("family_id"), "rule": "R-43"}
     return None
+
+
 
 
 def match_payment(bank_line, members, open_items):
