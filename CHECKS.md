@@ -1,4 +1,4 @@
-# Check (after 30 merges)
+# Check (at guard)
 
 Acceptance: 2 of 3 data sets exact, mean 0.9855
 
