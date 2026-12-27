@@ -105,3 +105,14 @@ clubadmin/
 | privacy_log.csv | privacy.py | T15 (F-80) |
 | privacy/*.json | privacy.py | T15 (R-90) |
 | report.json | report.py | T16 (F-70) |
+
+### Change Request 1: Passive Members
+
+Tickets C11, C12, C13 add support for the new `passive` membership status:
+
+- **C11**: Updates `get_fee_class()` in fees.py to check for `passive` status after `honorary` (R-20). A member with status `passive` gets class `passive` regardless of age.
+- **C12**: Updates fee computation in fees.py to use `config['fees']['passive']` for passive members. Passive members can appear in fees.csv and participate in family cap calculations.
+- **C13**: Updates report.py to include `passive` in the `members_by_class` dictionary in report.json (F-70).
+
+Status changes to/from `passive` follow the existing R-10 and R-21 rules like every other status.
+
