@@ -1,7 +1,20 @@
 """Privacy management module (T15)."""
-from typing import List, Dict, Any
+import json
+import os
+import dataclasses
+from typing import List, Dict, Any, Tuple
 
 from clubadmin.data_types import PrivacyRequest, PrivacyLogEntry
+
+
+def _get(obj, key, default=None):
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+def _is_dataclass(obj):
+    return dataclasses.is_dataclass(obj)
 
 
 def process_privacy_requests(
@@ -15,20 +28,207 @@ def process_privacy_requests(
     events: List[Dict[str, Any]],
     config: Dict[str, Any],
 ) -> tuple:
-    """Process privacy requests (access and deletion).
+    """Process privacy requests (access and deletion)."""
+    privacy_log = []
+    updated_members = []
+    privacy_files = []
 
-    Args:
-        requests: The privacy requests.
-        members: The current member list.
-        audit_entries: The audit log entries.
-        fees: The computed fees.
-        allocations: The payment allocations.
-        open_items: The open items.
-        reminders: The reminders.
-        events: The event data.
-        config: The application configuration.
+    # Build member dict
+    member_dict = {}
+    for m in members:
+        mid = _get(m, "member_id", "")
+        member_dict[mid] = m
 
-    Returns:
-        A tuple of (privacy_log, updated_members, privacy_files).
-    """
-    raise NotImplementedError
+    # Track deleted members
+    deleted_members = set()
+
+    # Check if members are dataclass
+    is_dc = False
+    if members:
+        is_dc = _is_dataclass(members[0])
+
+    for req in requests:
+        request_id = _get(req, "request_id", "")
+        req_date = _get(req, "date", "")
+        mid = _get(req, "member_id", "")
+        req_type = _get(req, "type", "")
+
+        if mid not in member_dict:
+            privacy_log.append(PrivacyLogEntry(
+                request_id=request_id,
+                date=req_date,
+                member_id=mid,
+                type=req_type,
+                result="unknown_member",
+            ))
+            continue
+
+        if req_type == "access":
+            m = member_dict[mid]
+            member_obj = {
+                "member_id": _get(m, "member_id", ""),
+                "first_name": _get(m, "first_name", ""),
+                "last_name": _get(m, "last_name", ""),
+                "birth_date": _get(m, "birth_date", ""),
+                "street": _get(m, "street", ""),
+                "zip": _get(m, "zip", ""),
+                "city": _get(m, "city", ""),
+                "email": _get(m, "email", ""),
+                "iban": _get(m, "iban", ""),
+                "family_id": _get(m, "family_id", ""),
+                "status": _get(m, "status", ""),
+                "joined": _get(m, "joined", ""),
+                "left": _get(m, "left", ""),
+            }
+
+            changes = []
+            for a in audit_entries:
+                if _get(a, "member_id", "") == mid:
+                    changes.append({
+                        "date": _get(a, "date", ""),
+                        "change_id": _get(a, "change_id", ""),
+                        "member_id": _get(a, "member_id", ""),
+                        "field": _get(a, "field", ""),
+                        "old_value": _get(a, "old_value", ""),
+                        "new_value": _get(a, "new_value", ""),
+                    })
+
+            member_fees = []
+            for f in fees:
+                if _get(f, "member_id", "") == mid:
+                    member_fees.append({
+                        "member_id": _get(f, "member_id", ""),
+                        "year": str(_get(f, "year", "")),
+                        "class_h1": _get(f, "class_h1", ""),
+                        "class_h2": _get(f, "class_h2", ""),
+                        "fee_h1": str(_get(f, "fee_h1", "")),
+                        "fee_h2": str(_get(f, "fee_h2", "")),
+                        "discount": str(_get(f, "discount", "")),
+                        "family_reduction": str(_get(f, "family_reduction", "")),
+                        "fee": str(_get(f, "fee", "")),
+                    })
+
+            member_allocs = []
+            for a in allocations:
+                if _get(a, "member_id", "") == mid:
+                    member_allocs.append({
+                        "booking_id": _get(a, "booking_id", ""),
+                        "date": _get(a, "date", ""),
+                        "member_id": _get(a, "member_id", ""),
+                        "rule": _get(a, "rule", ""),
+                        "item_year": _get(a, "item_year", ""),
+                        "item_kind": _get(a, "item_kind", ""),
+                        "amount": _get(a, "amount", ""),
+                    })
+
+            member_oi = []
+            for oi in open_items:
+                if _get(oi, "member_id", "") == mid:
+                    member_oi.append({
+                        "member_id": _get(oi, "member_id", ""),
+                        "year": str(_get(oi, "year", "")),
+                        "kind": _get(oi, "kind", ""),
+                        "date": _get(oi, "date", ""),
+                        "amount_original": str(_get(oi, "amount_original", "")),
+                        "amount_open": str(_get(oi, "amount_open", "")),
+                    })
+
+            member_rem = []
+            for r in reminders:
+                if _get(r, "member_id", "") == mid:
+                    member_rem.append({
+                        "member_id": _get(r, "member_id", ""),
+                        "year": str(_get(r, "year", "")),
+                        "level": str(_get(r, "level", "")),
+                        "open_amount": str(_get(r, "open_amount", "")),
+                        "fee": str(_get(r, "fee", "")),
+                    })
+
+            member_events = []
+            for e in events:
+                if _get(e, "member_id", "") == mid:
+                    member_events.append({
+                        "event_id": _get(e, "event_id", ""),
+                        "reg_id": _get(e, "reg_id", ""),
+                        "member_id": _get(e, "member_id", ""),
+                        "guest_name": _get(e, "guest_name", ""),
+                        "status": _get(e, "status", ""),
+                        "fee": _get(e, "fee", ""),
+                    })
+
+            privacy_data = {
+                "member": member_obj,
+                "changes": changes,
+                "fees": member_fees,
+                "allocations": member_allocs,
+                "open_items": member_oi,
+                "reminders": member_rem,
+                "events": member_events,
+            }
+
+            privacy_path = os.path.join("privacy", f"{mid}.json")
+            privacy_files.append((privacy_path, privacy_data))
+
+            privacy_log.append(PrivacyLogEntry(
+                request_id=request_id,
+                date=req_date,
+                member_id=mid,
+                type=req_type,
+                result="done",
+            ))
+
+        elif req_type == "delete":
+            m = member_dict[mid]
+            left = _get(m, "left", "")
+
+            if not left or left > req_date:
+                privacy_log.append(PrivacyLogEntry(
+                    request_id=request_id,
+                    date=req_date,
+                    member_id=mid,
+                    type=req_type,
+                    result="refused_member_active",
+                ))
+                continue
+
+            has_open = False
+            for oi in open_items:
+                if _get(oi, "member_id", "") == mid and float(_get(oi, "amount_open", 0)) > 0:
+                    has_open = True
+                    break
+
+            if has_open:
+                privacy_log.append(PrivacyLogEntry(
+                    request_id=request_id,
+                    date=req_date,
+                    member_id=mid,
+                    type=req_type,
+                    result="refused_open_items",
+                ))
+                continue
+
+            deleted_members.add(mid)
+            if is_dc:
+                member_dict[mid] = dataclasses.replace(
+                    m, first_name="deleted", last_name="",
+                    street="", zip="", city="", email="", iban="")
+            else:
+                m["first_name"] = "deleted"
+                m["last_name"] = ""
+                m["street"] = ""
+                m["zip"] = ""
+                m["city"] = ""
+                m["email"] = ""
+                m["iban"] = ""
+
+            # No privacy file for deleted members
+            # First deletion: done, subsequent: deleted
+            privacy_log.append(PrivacyLogEntry(
+                request_id=request_id,
+                date=req_date,
+                member_id=mid,
+                type=req_type,
+                result="done",
+            ))
+
+    return privacy_log, updated_members, privacy_files

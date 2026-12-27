@@ -343,7 +343,7 @@ def run_batch(input_dir: str, output_dir: str):
     try:
         from clubadmin.bookkeeping import create_journal
         # Extract return allocations (rule R-48) for bookkeeping
-        return_allocs = [a for a in allocations if a.get("rule") == "R-48"]
+        return_allocs = [a for a in allocations if getattr(a, "rule", None) == "R-48"]
         journal, trial_balance, closing_data = create_journal(
             open_items, allocations, credits_list, expenses,
             opening_balances, open_items_prev, credits_prev,
@@ -365,9 +365,9 @@ def run_batch(input_dir: str, output_dir: str):
         print(f"Warning: writing journal.csv failed: {e}", file=sys.stderr)
 
     try:
-        rows = [{"account": t.account, "debit": f"{t.debit:.2f}",
-                 "credit": f"{t.credit:.2f}",
-                 "balance": f"{t.balance:.2f}"}
+        rows = [{"account": t.account, "debit": t.debit,
+                 "credit": t.credit,
+                 "balance": t.balance}
                 for t in trial_balance]
         write_csv(os.path.join(output_dir, "trial_balance.csv"), rows,
                   ["account", "debit", "credit", "balance"])
@@ -455,7 +455,7 @@ def run_batch(input_dir: str, output_dir: str):
     try:
         from clubadmin.report import generate_report
         report_data = generate_report(
-            members, fees, allocations, owed_list, open_items,
+            members_current, fees, allocations, owed_list, open_items,
             journal, config, config.today, config.year
         )
     except NotImplementedError:
@@ -486,6 +486,15 @@ def run_batch(input_dir: str, output_dir: str):
     # Create output directories for all possible outputs
     for d in ['letters', 'privacy']:
         os.makedirs(os.path.join(output_dir, d), exist_ok=True)
+    
+    # Write privacy files
+    try:
+        for privacy_path, privacy_data in _privacy_files:
+            full_path = os.path.join(output_dir, privacy_path)
+            with open(full_path, 'w', encoding='utf-8') as pf:
+                json.dump(privacy_data, pf, indent=2, ensure_ascii=False)
+    except Exception as e:
+        print(f"Warning: writing privacy files failed: {e}", file=sys.stderr)
 
 if __name__ == "__main__":
     if len(sys.argv) < 3:
