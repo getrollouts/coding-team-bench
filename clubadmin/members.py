@@ -18,6 +18,8 @@ def apply_member_changes(
     changes: List[MemberChange],
     today: str,
     privacy_requests: Optional[List[PrivacyRequest]] = None,
+    open_items: Optional[List] = None,
+    credits: Optional[List] = None,
 ) -> Tuple[List[Member], List[RejectedChange], List[AuditEntry]]:
     """Apply member changes and return (current_members, rejected_changes, audit_entries).
 
@@ -26,6 +28,8 @@ def apply_member_changes(
         changes: The list of changes to apply.
         today: The reference date.
         privacy_requests: Optional list of privacy requests to process (deletions).
+        open_items: Optional list of open items (for R-91 check).
+        credits: Optional list of credits (for R-91 check).
 
     Returns:
         A tuple of (members_current, rejected_changes, audit_entries).
@@ -127,15 +131,34 @@ def apply_member_changes(
             member = members_dict[pr.member_id]
             # Check if member has left and left <= request date
             if member.left and member.left <= pr.date:
-                _anonymize_member(member)
-                audit_entries.append(AuditEntry(
-                    date=pr.date,
-                    change_id=pr.request_id,
-                    member_id=pr.member_id,
-                    field="*",
-                    old_value="",
-                    new_value="deleted"
-                ))
+                # R-91: Only delete if member has no open items and no credits
+                can_delete = True
+                if open_items is not None:
+                    # Check if member has any open items with amount_open > 0
+                    has_open_items = any(
+                        oi.get("member_id") == member.member_id and float(oi.get("amount_open", 0)) > 0
+                        for oi in open_items
+                    )
+                    if has_open_items:
+                        can_delete = False
+                if can_delete and credits is not None:
+                    # Check if member has any credits with amount > 0
+                    has_credits = any(
+                        cr.get("member_id") == member.member_id and float(cr.get("amount", 0)) > 0
+                        for cr in credits
+                    )
+                    if has_credits:
+                        can_delete = False
+                if can_delete:
+                    _anonymize_member(member)
+                    audit_entries.append(AuditEntry(
+                        date=pr.date,
+                        change_id=pr.request_id,
+                        member_id=pr.member_id,
+                        field="*",
+                        old_value="",
+                        new_value="deleted"
+                    ))
 
     return members, rejected_changes, audit_entries
 
@@ -224,7 +247,7 @@ def normalize_name(text: str) -> str:
     """
     text = text.lower()
     # Replace special characters
-    text = text.replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
+    text = text.replace("\u00e4", "ae").replace("\u00f6", "oe").replace("\u00fc", "ue").replace("\u00df", "ss")
     # Remove accents
     text = unicodedata.normalize("NFD", text)
     text = "".join(c for c in text if unicodedata.category(c) != "Mn")

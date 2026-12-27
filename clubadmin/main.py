@@ -68,7 +68,7 @@ def run_batch(input_dir: str, output_dir: str):
     try:
         from clubadmin.members import apply_member_changes
         members_current, rejected_changes, audit_entries = apply_member_changes(
-            members, changes, config.today, privacy_requests
+            members, changes, config.today
         )
     except NotImplementedError:
         print("Warning: members module not implemented yet", file=sys.stderr)
