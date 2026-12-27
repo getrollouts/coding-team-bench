@@ -463,7 +463,7 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
     for mid in open_items:
         open_items[mid].sort(key=open_item_sort_key)
 
-    event_participants.sort(key=lambda x: (x['event_id'], x.get('registered_at', ''), x['reg_id']))
+    event_participants.sort(key=lambda x: (x['event_id'], x.get('registered_at', '')))
     write_csv_file(os.path.join(output_dir, 'event_participants.csv'), event_participants,
                    ['event_id', 'reg_id', 'member_id', 'guest_name', 'status', 'fee'])
 
@@ -823,18 +823,15 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
             family_mids = find_family_payment(reference, sender, sender_iban)
             if family_mids:
                 remaining = line['amount']
-                # R-41: Allocate fees to family members in order, then remaining to first with event open
-                # Key: allocate fee to each member that has fee open items, in order
-                # Then allocate any remaining to the FIRST member with an event open item
-                # Then remaining goes to credit of first family member
-
-                # First pass: allocate fee to all family members with fee open items
-                for mid in sorted(family_mids):
+                # R-41: Allocate to ALL family members' open items in member_id order,
+                # each member's items in R-30 order
+                sorted_mids = sorted(family_mids)
+                for mid in sorted_mids:
                     if remaining <= 0:
                         break
                     if mid in open_items:
                         for item in open_items[mid]:
-                            if item['amount_open'] > 0 and remaining > 0 and item['kind'] == 'fee':
+                            if item['amount_open'] > 0 and remaining > 0:
                                 pay = min(remaining, item['amount_open'])
                                 item['amount_open'] = round_half_up(item['amount_open'] - pay)
                                 remaining = round_half_up(remaining - pay)
@@ -846,37 +843,18 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                                     'amount': fmt_amount(pay)
                                 })
 
-                # Second pass: allocate remaining to first member with event open item
-                if remaining > 0:
-                    for mid in sorted(family_mids):
-                        if remaining <= 0:
-                            break
-                        if mid in open_items:
-                            for item in open_items[mid]:
-                                if item['amount_open'] > 0 and remaining > 0 and item['kind'] == 'event':
-                                    pay = min(remaining, item['amount_open'])
-                                    item['amount_open'] = round_half_up(item['amount_open'] - pay)
-                                    remaining = round_half_up(remaining - pay)
-                                    allocations.append({
-                                        'booking_id': bid, 'date': fmt_date(line['date']),
-                                        'member_id': mid, 'rule': 'R-41',
-                                        'item_year': item['year'],
-                                        'item_kind': item['kind'],
-                                        'amount': fmt_amount(pay)
-                                    })
-                                    break  # Only allocate to first member with event open
-
                 # Remaining goes to credit of first family member
-                if remaining > 0 and family_mids:
-                    credit_map[family_mids[0]] = round_half_up(credit_map.get(family_mids[0], 0) + remaining)
+                if remaining > 0 and sorted_mids:
+                    credit_map[sorted_mids[0]] = round_half_up(credit_map.get(sorted_mids[0], 0) + remaining)
                     allocations.append({
                         'booking_id': bid, 'date': fmt_date(line['date']),
-                        'member_id': family_mids[0], 'rule': 'R-41',
+                        'member_id': sorted_mids[0], 'rule': 'R-41',
                         'item_year': year,
                         'item_kind': 'credit',
                         'amount': fmt_amount(remaining)
                     })
                 continue
+
 
             iban_clean = sender_iban.replace(' ', '').upper()
             if iban_clean in member_by_iban:
@@ -986,14 +964,22 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
         else:
             del credit_map[mid]
 
-    # Write allocations with proper sorting
-    alloc_write = []
+    # Write allocations with proper merging and sorting
+    alloc_merged = defaultdict(float)
+    alloc_dates = {}
     for a in allocations:
+        key = (a['booking_id'], a['member_id'], str(a['item_year']), a['item_kind'], a['rule'])
+        alloc_merged[key] += float(a['amount'])
+        alloc_dates[key] = a['date']
+
+    alloc_write = []
+    for key, amount in alloc_merged.items():
+        bid, mid, year_k, kind, rule = key
         alloc_write.append({
-            'booking_id': a['booking_id'], 'date': a['date'],
-            'member_id': a['member_id'], 'rule': a['rule'],
-            'item_year': str(a['item_year']), 'item_kind': a['item_kind'],
-            'amount': a['amount']
+            'booking_id': bid, 'date': alloc_dates[key],
+            'member_id': mid, 'rule': rule,
+            'item_year': year_k, 'item_kind': kind,
+            'amount': f"{round_half_up(amount):.2f}"
         })
     alloc_write.sort(key=lambda x: (x['date'], x['booking_id'], x['member_id'],
                                     int(x['item_year']) if x['item_year'].isdigit() else 0,
@@ -1010,13 +996,6 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
     write_csv_file(os.path.join(output_dir, 'credits.csv'), credits_output,
                    ['member_id', 'amount'])
 
-    owed_output = []
-    for mid in sorted(members_by_id.keys()):
-        total = sum(i['amount_open'] for i in open_items.get(mid, []))
-        if total > 0:
-            owed_output.append({'member_id': mid, 'amount': fmt_amount(total)})
-    write_csv_file(os.path.join(output_dir, 'owed.csv'), owed_output,
-                   ['member_id', 'amount'])
 
     # ---- R-60-63: Reminders ----
     reminders_output = []
@@ -1106,6 +1085,16 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
         letter += "\nSC Example, treasurer\n"
         with open(os.path.join(letters_dir, f"{mid}.txt"), 'w', encoding='utf-8') as f:
             f.write(letter)
+
+
+    # Recalculate owed_output after reminders
+    owed_output = []
+    for mid in sorted(members_by_id.keys()):
+        total = sum(i['amount_open'] for i in open_items.get(mid, []))
+        if total > 0:
+            owed_output.append({'member_id': mid, 'amount': fmt_amount(total)})
+    write_csv_file(os.path.join(output_dir, 'owed.csv'), owed_output,
+                   ['member_id', 'amount'])
 
     # Write open_items
     open_items_output = []
@@ -1246,6 +1235,7 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
         event_date_map[er['event_id']] = er['date']
 
     event_entries = []
+    event_entries_guest = []
     for part in event_participants:
         if part['member_id'] and part['status'] in ('place', 'cancelled_late'):
             fee = float(part['fee'])
@@ -1445,51 +1435,83 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
                     'sort_key': (mid,)
                 })
 
-    # Now combine and sort all entries
+    # Now combine and sort all entries by (date, table_number, text)
     all_entries = []
 
-    # 1. Opening balance
-    opening_entries = [e for e in journal_entries if e['text'] == 'Opening balance']
-    opening_entries.sort(key=lambda x: (x['debit'], x['credit']))
-    all_entries.extend(opening_entries)
+    # Helper to get table number from text
+    def get_table_number(text):
+        if text == 'Opening balance':
+            return 1
+        if text.startswith('Fee '):
+            return 2
+        if text.startswith('Reminder fee ') or text.startswith('Return fee '):
+            return 3
+        if text.startswith('Event ') and ' guest ' not in text:
+            return 4
+        if text.startswith('Payment '):
+            return 5
+        if text.startswith('Credit ') and not text.startswith('Credit used '):
+            return 6
+        if text.startswith('Credit used '):
+            return 7
+        if text.startswith('Unassigned ') or text.startswith('Donation '):
+            return 8
+        if text.startswith('Return '):
+            return 9
+        if text.startswith('Receipt '):
+            return 10
+        if text.startswith('Event ') and ' guest ' in text:
+            return 11
+        return 99
 
-    # 2. Fee entries on 01-01
-    all_entries.extend(fee_entries_0101)
+    # Collect all entries from all sources
+    # Opening balance
+    for e in journal_entries:
+        if e['text'] == 'Opening balance':
+            all_entries.append(e)
 
-    # 3. Credit used on 01-01
-    all_entries.extend(credit_used_0101)
+    # Fee entries (both 01-01 and non-01-01)
+    for e in fee_entries_0101:
+        all_entries.append(e)
+    for e in non_jan1_fee_entries:
+        all_entries.append(e)
 
-    # 4. Bank-ordered entries (Payment/Credit/Unassigned)
-    payment_entries.sort(key=lambda x: (x['date'], x['bank_order'], x['sort_key'], x['text']))
-    all_entries.extend(payment_entries)
+    # Credit used (both 01-01 and non-01-01)
+    for e in credit_used_0101:
+        all_entries.append(e)
+    for e in non_jan1_credit_used:
+        all_entries.append(e)
 
-    # 5. Non-01-01 fee entries
-    non_jan1_fee_entries.sort(key=lambda x: (x['date'], x['sort_key']))
-    all_entries.extend(non_jan1_fee_entries)
+    # Payment/Credit/Unassigned entries
+    for e in payment_entries:
+        all_entries.append(e)
 
-    # 6. Event entries
-    event_entries.sort(key=lambda x: (x['date'], x['sort_key']))
-    all_entries.extend(event_entries)
+    # Event entries (member)
+    for e in event_entries:
+        all_entries.append(e)
 
-    # 7. Donations
-    donation_entries.sort(key=lambda x: x['sort_key'])
-    all_entries.extend(donation_entries)
+    # Guest event entries
+    for e in event_entries_guest:
+        all_entries.append(e)
 
-    # 8. Expense entries
-    expense_entries.sort(key=lambda x: x['sort_key'])
-    all_entries.extend(expense_entries)
+    # Donations
+    for e in donation_entries:
+        all_entries.append(e)
 
-    # 9. Non-01-01 credit used
-    non_jan1_credit_used.sort(key=lambda x: x['sort_key'])
-    all_entries.extend(non_jan1_credit_used)
+    # Expense entries
+    for e in expense_entries:
+        all_entries.append(e)
 
-    # 10. Reminder fee entries
-    reminder_fee_entries.sort(key=lambda x: x['sort_key'])
-    all_entries.extend(reminder_fee_entries)
+    # Reminder fee entries
+    for e in reminder_fee_entries:
+        all_entries.append(e)
 
-    # 11. Return fee entries
-    return_fee_entries.sort(key=lambda x: x['sort_key'])
-    all_entries.extend(return_fee_entries)
+    # Return fee entries
+    for e in return_fee_entries:
+        all_entries.append(e)
+
+    # Sort by (date, table_number, text)
+    all_entries.sort(key=lambda x: (x['date'], get_table_number(x['text']), x['text']))
 
     # Assign entry IDs
     for i, entry in enumerate(all_entries):
@@ -1601,7 +1623,7 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
             for item in open_items.get(mid, []):
                 if item['amount_open'] > 0:
                     privacy_data['open_items'].append({
-                        'member_id': mid, 'year': item['year'],
+                        'member_id': mid, 'year': str(item['year']),
                         'kind': item['kind'], 'date': fmt_date(item['date']),
                         'amount_original': fmt_amount(item['amount_original']),
                         'amount_open': fmt_amount(item['amount_open'])
@@ -1665,8 +1687,12 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
             })
             deleted_members.remove(mid)
 
-    if audit_lines:
-        audit_lines.sort(key=lambda x: (x['date'], x['change_id']))
+    # Sort audit lines: regular changes by (date, change_id), privacy requests at end
+    regular = [a for a in audit_lines if not a["change_id"].startswith("P")]
+    privacy = [a for a in audit_lines if a["change_id"].startswith("P")]
+    regular.sort(key=lambda x: (x["date"], int(x["change_id"])))
+    privacy.sort(key=lambda x: (x["date"], x["change_id"]))
+    audit_lines = regular + privacy
     write_csv_file(os.path.join(output_dir, 'audit.csv'), audit_lines,
                    ['date', 'change_id', 'member_id', 'field', 'old_value', 'new_value'])
 
@@ -1755,55 +1781,70 @@ def process_batch(input_dir, output_dir, config, members_by_id, member_status_hi
 def write_pain008(output_dir, frst_mandates, rcurl_mandates, creditor, year, today,
                   collection_date, collections_output, members_by_id):
     ns_uri = 'urn:iso:std:iso:20022:tech:xsd:pain.008.001.08'
-    root = ET.Element(f'{{{ns_uri}}}Document')
-    grp_hdr = ET.SubElement(root, f'{{{ns_uri}}}GrpHdr')
-    ET.SubElement(grp_hdr, f'{{{ns_uri}}}MsgId').text = f"DD-{year}-{fmt_date(collection_date)}"
-    ET.SubElement(grp_hdr, f'{{{ns_uri}}}CreDtTm').text = f"{fmt_date(today)}T00:00:00"
-    ET.SubElement(grp_hdr, f'{{{ns_uri}}}NbOfTxs').text = str(len(collections_output))
-    ET.SubElement(grp_hdr, f'{{{ns_uri}}}CtrlSum').text = fmt_amount(sum(float(c['amount']) for c in collections_output))
+    ns = '{' + ns_uri + '}'
+    root = ET.Element(f'{ns}Document')
+    grp_hdr = ET.SubElement(root, f'{ns}GrpHdr')
+    ET.SubElement(grp_hdr, f'{ns}MsgId').text = f"DD-{year}-{fmt_date(collection_date)}"
+    ET.SubElement(grp_hdr, f'{ns}CreDtTm').text = f"{fmt_date(today)}T00:00:00"
+    ET.SubElement(grp_hdr, f'{ns}NbOfTxs').text = str(len(collections_output))
+    ET.SubElement(grp_hdr, f'{ns}CtrlSum').text = fmt_amount(sum(float(c["amount"]) for c in collections_output))
+    # Rebuild properly
+    grp_hdr = root.find(f'{ns}GrpHdr')
+    while len(grp_hdr) > 0:
+        grp_hdr.remove(grp_hdr[0])
+    ET.SubElement(grp_hdr, f'{ns}MsgId').text = f"DD-{year}-{fmt_date(collection_date)}"
+    ET.SubElement(grp_hdr, f'{ns}CreDtTm').text = f"{fmt_date(today)}T00:00:00"
+    ET.SubElement(grp_hdr, f'{ns}NbOfTxs').text = str(len(collections_output))
+    ET.SubElement(grp_hdr, f'{ns}CtrlSum').text = fmt_amount(sum(float(c["amount"]) for c in collections_output))
+    initgpty = ET.SubElement(grp_hdr, f'{ns}InitgPty')
+    ET.SubElement(initgpty, f'{ns}Nm').text = creditor["name"]
 
     for seq, mandates in [('FRST', frst_mandates), ('RCUR', rcurl_mandates)]:
         if not mandates:
             continue
-        pmt_inf = ET.SubElement(root, f'{{{ns_uri}}}PmtInf')
-        ET.SubElement(pmt_inf, f'{{{ns_uri}}}PmtInfId').text = f"DD-{year}-{seq}"
-        ET.SubElement(pmt_inf, f'{{{ns_uri}}}PmtMtd').text = 'DD'
-        ET.SubElement(pmt_inf, f'{{{ns_uri}}}SeqTp').text = seq
-        ET.SubElement(pmt_inf, f'{{{ns_uri}}}CtrlSum').text = fmt_amount(sum(m[2] for m in mandates))
-        pmt_inf_details = ET.SubElement(pmt_inf, f'{{{ns_uri}}}ReqdColltnDt')
-        pmt_inf_details.text = fmt_date(collection_date)
-        cdtr = ET.SubElement(pmt_inf, f'{{{ns_uri}}}Cdtr')
-        ET.SubElement(cdtr, f'{{{ns_uri}}}Nm').text = creditor['name']
-        cdtr_acct = ET.SubElement(pmt_inf, f'{{{ns_uri}}}CdtrAcct')
-        cdtr_acct_id = ET.SubElement(cdtr_acct, f'{{{ns_uri}}}Id')
-        ET.SubElement(cdtr_acct_id, f'{{{ns_uri}}}IBAN').text = creditor['iban']
-        cdtr_agt = ET.SubElement(pmt_inf, f'{{{ns_uri}}}CdtrAgt')
-        fin_inst = ET.SubElement(cdtr_agt, f'{{{ns_uri}}}FinInstnId')
-        ET.SubElement(fin_inst, f'{{{ns_uri}}}BIC').text = 'BICplaceholder'
-        cdtr_id_el = ET.SubElement(pmt_inf, f'{{{ns_uri}}}CdtrSeqId')
-        othr = ET.SubElement(cdtr_id_el, f'{{{ns_uri}}}Othr')
-        ET.SubElement(othr, f'{{{ns_uri}}}Id').text = creditor['creditor_id']
-        tx_list = ET.SubElement(pmt_inf, f'{{{ns_uri}}}CdtDbtDrctDbtTxInf')
+        pmt_inf = ET.SubElement(root, f'{ns}PmtInf')
+        ET.SubElement(pmt_inf, f'{ns}PmtInfId').text = f"DD-{year}-{seq}"
+        ET.SubElement(pmt_inf, f'{ns}PmtMtd').text = 'DD'
+        pmt_tp_inf = ET.SubElement(pmt_inf, f'{ns}PmtTpInf')
+        svc_lvl = ET.SubElement(pmt_tp_inf, f'{ns}SvcLvl')
+        ET.SubElement(svc_lvl, f'{ns}Cd').text = 'SEPA'
+        lcl_instrm = ET.SubElement(pmt_tp_inf, f'{ns}LclInstrm')
+        ET.SubElement(lcl_instrm, f'{ns}Cd').text = 'CORE'
+        ET.SubElement(pmt_tp_inf, f'{ns}SeqTp').text = seq
+        ET.SubElement(pmt_inf, f'{ns}ReqdColltnDt').text = fmt_date(collection_date)
+        cdtr = ET.SubElement(pmt_inf, f'{ns}Cdtr')
+        ET.SubElement(cdtr, f'{ns}Nm').text = creditor['name']
+        cdtr_acct = ET.SubElement(pmt_inf, f'{ns}CdtrAcct')
+        cdtr_acct_id = ET.SubElement(cdtr_acct, f'{ns}Id')
+        ET.SubElement(cdtr_acct_id, f'{ns}IBAN').text = creditor['iban']
+        cdtr_schme_id = ET.SubElement(pmt_inf, f'{ns}CdtrSchmeId')
+        prvt_id = ET.SubElement(cdtr_schme_id, f'{ns}PrvtId')
+        othr = ET.SubElement(prvt_id, f'{ns}Othr')
+        ET.SubElement(othr, f'{ns}Id').text = creditor['creditor_id']
+        # Count transactions
+        nb_txs = len(mandates)
+        ctrl_sum = sum(m[2] for m in mandates)
+        ET.SubElement(pmt_inf, f'{ns}NbOfTxs').text = str(nb_txs)
+        ET.SubElement(pmt_inf, f'{ns}CtrlSum').text = fmt_amount(ctrl_sum)
+        
+        tx_list = pmt_inf  # DrctDbtTxInf directly under PmtInf
         for mid, mandate, amount in sorted(mandates, key=lambda x: x[0]):
             m = members_by_id[mid]
-            tx_inf = ET.SubElement(tx_list, f'{{{ns_uri}}}DrctDbtTxInf')
-            ET.SubElement(tx_inf, f'{{{ns_uri}}}ReqdColltnDt').text = fmt_date(collection_date)
-            ET.SubElement(tx_inf, f'{{{ns_uri}}}EndToEndId').text = f"{mid}-{year}"
-            ET.SubElement(tx_inf, f'{{{ns_uri}}}TxId').text = f"{mid}-{year}"
-            instd_amt = ET.SubElement(tx_inf, f'{{{ns_uri}}}InstdAmt')
+            tx_inf = ET.SubElement(tx_list, f'{ns}DrctDbtTxInf')
+            pmt_id = ET.SubElement(tx_inf, f'{ns}PmtId')
+            ET.SubElement(pmt_id, f'{ns}EndToEndId').text = f"{mid}-{year}"
+            instd_amt = ET.SubElement(tx_inf, f'{ns}InstdAmt')
             instd_amt.set('Ccy', 'CHF')
             instd_amt.text = fmt_amount(amount)
-            mndt_id = ET.SubElement(tx_inf, f'{{{ns_uri}}}MndtId')
-            ET.SubElement(mndt_id, f'{{{ns_uri}}}EdrnId').text = mandate['mandate_id']
-            ET.SubElement(mndt_id, f'{{{ns_uri}}}DtOfSgntr').text = str(mandate['signed'])
-            dbtr_agt = ET.SubElement(tx_inf, f'{{{ns_uri}}}DbtrAgt')
-            fin_inst3 = ET.SubElement(dbtr_agt, f'{{{ns_uri}}}FinInstnId')
-            ET.SubElement(fin_inst3, f'{{{ns_uri}}}BIC').text = 'BICplaceholder'
-            dbtr = ET.SubElement(tx_inf, f'{{{ns_uri}}}Dbtr')
-            ET.SubElement(dbtr, f'{{{ns_uri}}}Nm').text = f"{m['first_name']} {m['last_name']}"
-            dbtr_acct = ET.SubElement(tx_inf, f'{{{ns_uri}}}DbtrAcct')
-            dbtr_acct_id = ET.SubElement(dbtr_acct, f'{{{ns_uri}}}Id')
-            ET.SubElement(dbtr_acct_id, f'{{{ns_uri}}}IBAN').text = mandate['iban']
+            drct_dbt_tx = ET.SubElement(tx_inf, f'{ns}DrctDbtTx')
+            mndt_rltd_inf = ET.SubElement(drct_dbt_tx, f'{ns}MndtRltdInf')
+            ET.SubElement(mndt_rltd_inf, f'{ns}MndtId').text = mandate['mandate_id']
+            ET.SubElement(mndt_rltd_inf, f'{ns}DtOfSgntr').text = mandate['signed']
+            dbtr = ET.SubElement(tx_inf, f'{ns}Dbtr')
+            ET.SubElement(dbtr, f'{ns}Nm').text = f"{m['first_name']} {m['last_name']}"
+            dbtr_acct = ET.SubElement(tx_inf, f'{ns}DbtrAcct')
+            dbtr_acct_id = ET.SubElement(dbtr_acct, f'{ns}Id')
+            ET.SubElement(dbtr_acct_id, f'{ns}IBAN').text = mandate['iban']
 
     tree = ET.ElementTree(root)
     ET.indent(tree, space='  ')
