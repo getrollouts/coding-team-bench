@@ -68,9 +68,10 @@ def _extract_member_ids_from_reference(reference):
             member_ids.append(cleaned)
     return member_ids
 
+
 def _is_donation(bank_line):
     """R-39: Check if a payment is a donation.
-    
+
     A received payment (amount > 0) is a donation if its normalised reference
     or normalised sender (R-11) contains the word 'spende' or 'donation'.
     """
@@ -78,7 +79,7 @@ def _is_donation(bank_line):
         return False
     norm_ref = normalize_name(bank_line.reference)
     norm_sender = normalize_name(bank_line.sender)
-    
+
     # Check for word 'spende' in normalised reference or sender
     if re.search(r'\bspende\b', norm_ref) or re.search(r'\bspende\b', norm_sender):
         return True
@@ -132,6 +133,29 @@ def _find_r41_match(bank_line, members):
                                         if m2.get("family_id") == fid:
                                             if m2["member_id"] not in family_members[fid]:
                                                 family_members[fid].append(m2["member_id"])
+                        # If no exact match, try Levenshtein matching
+                        if not matching_members:
+                            best_fid = None
+                            best_count = 0
+                            for mm in members:
+                                norm_last = normalize_name(mm.get("last_name", ""))
+                                if mm.get("family_id") and mm.get("last_name"):
+                                    d = levenshtein_distance(last_name_match, norm_last)
+                                    if d <= 2:
+                                        fid = mm["family_id"]
+                                        if fid not in family_members:
+                                            family_members[fid] = []
+                                        for m2 in members:
+                                            if m2.get("family_id") == fid:
+                                                if m2["member_id"] not in family_members[fid]:
+                                                    family_members[fid].append(m2["member_id"])
+                                        if len(family_members[fid]) > best_count:
+                                            best_count = len(family_members[fid])
+                                            best_fid = fid
+                            if best_fid and len(family_members[best_fid]) == 1:
+                                m2 = [m for m in members if m["member_id"] == family_members[best_fid][0]][0]
+                                if _is_active_on_date(m2, bank_line.date):
+                                    return {"matched": True, "member_ids": [m2["member_id"]], "family_id": best_fid, "rule": "R-41"}
 
     if len(family_members) == 1:
         fid = list(family_members.keys())[0]
@@ -139,34 +163,28 @@ def _find_r41_match(bank_line, members):
         return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
 
     if len(family_members) > 1:
-        if bank_line.sender_iban:
-            clean_iban = bank_line.sender_iban.replace(" ", "").upper()
-            family_set = set(family_members.keys())
+        # Multiple families have the same last name.
+        # If more than 2 families, no_match (can't disambiguate)
+        if len(family_members) > 2:
+            return None
+        # Exactly 2 families: try sender name disambiguation
+        if norm_sender:
+            norm_words_sender = norm_sender.split() if norm_sender else []
+            best_score = None
+            best_fids = set()
             for m in members:
-                member_iban = m.get("iban", "").replace(" ", "").upper()
-                if member_iban and member_iban == clean_iban and m.get("family_id") in family_set:
-                    fid = m["family_id"]
-                    all_members_of_family = sorted(family_members.get(fid, [m["member_id"]]))
-                    return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
-        family_set = set(family_members.keys())
-        norm_words_sender = norm_sender.split() if norm_sender else []
-        best = {}
-        for m in members:
-            if m.get("family_id") not in family_set:
-                continue
-            if not _is_active_on_date(m, bank_line.date):
-                continue
-            fn = normalize_name(m.get("first_name", ""))
-            ln = normalize_name(m.get("last_name", ""))
-            for name_combination in [[fn, ln], [ln, fn]]:
-                if not name_combination[0]:
+                if m.get("family_id") not in family_members:
                     continue
-                for seq_len in range(1, len(name_combination) + 1):
-                    for i in range(len(name_combination) - seq_len + 1):
-                        seq = name_combination[i:i + seq_len]
-                        for word_list in [norm_words_sender]:
-                            for j in range(len(word_list) - seq_len + 1):
-                                wseq = word_list[j:j + seq_len]
+                fn = normalize_name(m.get("first_name", ""))
+                ln = normalize_name(m.get("last_name", ""))
+                for name_combination in [[fn, ln], [ln, fn]]:
+                    if not name_combination[0]:
+                        continue
+                    for seq_len in range(1, len(name_combination) + 1):
+                        for i in range(len(name_combination) - seq_len + 1):
+                            seq = name_combination[i:i + seq_len]
+                            for j in range(len(norm_words_sender) - seq_len + 1):
+                                wseq = norm_words_sender[j:j + seq_len]
                                 total_dist = 0
                                 if not all(len(w) >= 2 for w in seq) or not all(len(w) >= 2 for w in wseq):
                                     continue
@@ -179,54 +197,29 @@ def _find_r41_match(bank_line, members):
                                 if total_dist < 3:
                                     actual_seq_len = len(seq)
                                     score = (-actual_seq_len, total_dist)
-                                    mid = m["member_id"]
-                                    if mid not in best or score < best[mid]:
-                                        best[mid] = score
-        if best:
-            best_val = min(best.values())
-            best_members = set(mid for mid in best if best[mid] == best_val)
-            best_seq_len = -best_val[0]
-            members_with_best_seq = set(mid for mid in best_members
-                                         if -best[mid][0] == best_seq_len)
-            if len(members_with_best_seq) == 1:
-                mid = list(members_with_best_seq)[0]
-                matching = [m for m in members if m["member_id"] == mid and m.get("family_id") in family_set]
-                if len(matching) == 1:
-                    m = matching[0]
-                    fn = normalize_name(m.get("first_name", ""))
-                    ln = normalize_name(m.get("last_name", ""))
-                    sender_exact = (norm_sender == normalize_name(f"{fn} {ln}") or
-                                   norm_sender == normalize_name(f"{ln} {fn}"))
+                                    if best_score is None or score < best_score:
+                                        best_score = score
+                                        best_fids = {m["family_id"]}  # Reset on new best
+                                    elif score == best_score:
+                                        best_fids.add(m["family_id"])
+            if best_score and len(best_fids) == 1:
+                fid = list(best_fids)[0]
+                all_members_of_family = sorted(family_members.get(fid, []))
+                if all_members_of_family:
+                    return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
+        # Check if IBAN uniquely identifies one family
+        if bank_line.sender_iban:
+            clean_iban = bank_line.sender_iban.replace(" ", "").upper()
+            family_set = set(family_members.keys())
+            for m in members:
+                member_iban = m.get("iban", "").replace(" ", "").upper()
+                if member_iban and member_iban == clean_iban and m.get("family_id") in family_set:
                     fid = m["family_id"]
-                    if sender_exact:
-                        joined = m.get("joined", "")
-                        if joined and joined[:4] == bank_line.date[:4]:
-                            last_name_match = normalize_name(m.get("last_name", ""))
-                            has_other_new_member = False
-                            for mm in members:
-                                if mm.get("family_id") != fid:
-                                    continue
-                                if normalize_name(mm.get("last_name", "")) == last_name_match:
-                                    mm_joined = mm.get("joined", "")
-                                    if mm_joined and mm_joined[:4] == bank_line.date[:4] and mm["member_id"] != m["member_id"]:
-                                        has_other_new_member = True
-                                        break
-                            if not has_other_new_member:
-                                return None
                     all_members_of_family = sorted(family_members.get(fid, [m["member_id"]]))
                     return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
-            if members_with_best_seq:
-                fids = set()
-                for mid in members_with_best_seq:
-                    for m in members:
-                        if m["member_id"] == mid and m.get("family_id") in family_set:
-                            fids.add(m["family_id"])
-                            break
-                if len(fids) == 1:
-                    fid = list(fids)[0]
-                    all_members_of_family = sorted(family_members.get(fid, []))
-                    if all_members_of_family:
-                        return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
+        # Multiple families, no disambiguation possible
+        return None
+
     return None
 
 
@@ -246,6 +239,10 @@ def _find_r42_match(bank_line, members):
 
 
 def _find_r43_match(bank_line, members):
+    """R-43: Find exactly one member whose name matches a sequence in reference or sender.
+
+    Returns None if no member matches or if more than one member matches.
+    """
     norm_ref = normalize_name(bank_line.reference)
     norm_sender = normalize_name(bank_line.sender)
     norm_words_ref = norm_ref.split() if norm_ref else []
@@ -256,13 +253,18 @@ def _find_r43_match(bank_line, members):
             return None
     if len(norm_words_ref) < 2 and len(norm_words_sender) < 2:
         return None
-    best = {}
+
+    # Find all members that have at least one match with distance <= 2
+    # Track each member's best score
+    member_scores = {}
+
     for m in members:
         fn = normalize_name(m.get("first_name", ""))
         ln = normalize_name(m.get("last_name", ""))
         name_parts = [p for p in [fn, ln] if p]
         if not name_parts:
             continue
+        member_best_score = None
         for name_combination in [[fn, ln], [ln, fn]]:
             non_empty = [p for p in name_combination if p]
             if len(non_empty) != 2:
@@ -279,21 +281,28 @@ def _find_r43_match(bank_line, members):
                         ref_long = all(len(w) >= 2 for w in word_list[j:j+2])
                         if not all_long or not ref_long:
                             continue
-                        mid = m["member_id"]
                         score = (-2, d)
-                        if mid not in best or score < best[mid]:
-                            best[mid] = score
-    if not best:
+                        if member_best_score is None or score < member_best_score:
+                            member_best_score = score
+                        break  # Found best match for this word_list
+                if member_best_score is not None:
+                    break  # Found a match in this word_list
+            if member_best_score is not None:
+                break  # Found a match in this name_combination
+        if member_best_score is not None:
+            member_scores[m["member_id"]] = member_best_score
+
+    if not member_scores:
         return None
-    best_val = min(best.values())
-    best_members = set(mid for mid in best if best[mid] == best_val)
-    if len(best_members) == 1:
-        mid = list(best_members)[0]
-        matching = [m for m in members if m["member_id"] == mid]
-        if len(matching) == 1:
-            m = matching[0]
-            return {"matched": True, "member_ids": [m["member_id"]], "family_id": m.get("family_id"), "rule": "R-43"}
-    return None
+
+    # If more than one member matches with distance <= 2, return no_match
+    if len(member_scores) != 1:
+        return None
+
+    # Exactly one member matches
+    mid = list(member_scores.keys())[0]
+    m = [m for m in members if m["member_id"] == mid][0]
+    return {"matched": True, "member_ids": [m["member_id"]], "family_id": m.get("family_id"), "rule": "R-43"}
 
 
 def match_payment(bank_line, members, open_items):
@@ -403,7 +412,7 @@ def allocate_payments(bank_lines, open_items, config, credits_prev, today, year)
             continue
         if getattr(bank_line, "is_return", False):
             continue
-        
+
         # R-39: Check for donations BEFORE R-40 matching
         if _is_donation(bank_line):
             _current_donations.append({
@@ -413,7 +422,7 @@ def allocate_payments(bank_lines, open_items, config, credits_prev, today, year)
                 "sender": bank_line.sender,
             })
             continue
-        
+
         result = match_payment(bank_line, members, open_items)
         if not result.get("matched", False):
             unmatched_list.append(Unmatched(
@@ -587,6 +596,16 @@ def _get_donations():
 
 
 def process_returns(bank_lines, allocations, open_items, unmatched_list, config):
+    """R-48: Process returns - undo allocations of returned payments.
+
+    For each known return, undo the allocations of the returned payment:
+    1. Find the corresponding open items and restore their amount_open
+    2. Remove credit allocations created by the returned payment
+    3. Track which members received credit from the returned payment
+
+    The key fix is to match open items by member_id AND (year, kind) uniquely,
+    not just by (year, kind) which may match multiple items.
+    """
     booking_allocations = defaultdict(list)
     for alloc in allocations:
         if alloc.rule == "R-48":
@@ -597,6 +616,7 @@ def process_returns(bank_lines, allocations, open_items, unmatched_list, config)
     for bank_line in bank_lines:
         known_booking_ids.add(bank_line.booking_id)
 
+    # Build open items lookup by member_id
     open_items_lookup = defaultdict(list)
     for oi in open_items:
         open_items_lookup[oi.member_id].append(oi)
@@ -648,12 +668,36 @@ def process_returns(bank_lines, allocations, open_items, unmatched_list, config)
         else:
             lowest_mid = None
 
+        # For each allocation of the returned booking, find the corresponding
+        # open item for that specific member and restore amount_open
+        # Key fix: match by member_id AND (year, kind), not just (year, kind)
+        restored_members = set()
         for alloc in original_allocs:
-            for oi in open_items_lookup[alloc.member_id]:
-                if oi.year == alloc.item_year and oi.kind == alloc.item_kind:
-                    oi.amount_open += alloc.amount
-                    break
+            mid = alloc.member_id
+            if mid in open_items_lookup:
+                for oi in open_items_lookup[mid]:
+                    if oi.year == alloc.item_year and oi.kind == alloc.item_kind:
+                        oi.amount_open += alloc.amount
+                        restored_members.add(mid)
+                        break
 
+        # Remove credit allocations created by the returned payment
+        # Track which members received credit
+        credit_members = set()
+        new_allocs = []
+        for alloc in allocations:
+            if alloc.rule == "R-48":
+                continue
+            if alloc.booking_id == returned_id:
+                if alloc.item_kind == "credit":
+                    credit_members.add(alloc.member_id)
+                # Skip this allocation (it's being undone)
+                continue
+            new_allocs.append(alloc)
+        allocations.clear()
+        allocations.extend(new_allocs)
+
+        # Add return allocations (R-48) for each original allocation
         for alloc in original_allocs:
             allocations.append(Allocation(
                 booking_id=bank_line.booking_id,
@@ -665,6 +709,7 @@ def process_returns(bank_lines, allocations, open_items, unmatched_list, config)
                 amount=-alloc.amount
             ))
 
+        # If the returned payment was matched, add a return_fee item
         if lowest_mid is not None:
             return_fee = config.get("return_fee", 5.0)
             return_date = bank_line.date

@@ -166,7 +166,7 @@ def run_batch(input_dir: str, output_dir: str):
             'status': m.status,
             'joined': m.joined,
             'left': m.left,
-        } for m in members]
+        } for m in members_current]
         set_members_for_matching(members_dicts)
         allocations, unmatched_list, credits_list, owed_list = allocate_payments(
             all_bank, open_items, config, credits_prev, config.today, config.year
