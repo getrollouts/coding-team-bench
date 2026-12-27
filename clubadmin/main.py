@@ -168,14 +168,11 @@ def run_batch(input_dir: str, output_dir: str):
             'left': m.left,
         } for m in members]
         set_members_for_matching(members_dicts)
-        result = allocate_payments(
+        allocations, unmatched_list, credits_list, owed_list = allocate_payments(
             all_bank, open_items, config, credits_prev, config.today, config.year
         )
-        if len(result) == 5:
-            allocations, unmatched_list, credits_list, owed_list, donations_list = result
-        else:
-            allocations, unmatched_list, credits_list, owed_list = result
-            donations_list = []
+        from clubadmin.payments import _get_donations
+        donations_list = _get_donations()
         allocations, unmatched_list, open_items = process_returns(
             all_bank, allocations, open_items, unmatched_list, config
         )

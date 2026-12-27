@@ -68,7 +68,6 @@ def _extract_member_ids_from_reference(reference):
             member_ids.append(cleaned)
     return member_ids
 
-
 def _is_donation(bank_line):
     """R-39: Check if a payment is a donation.
     
@@ -264,7 +263,6 @@ def _find_r43_match(bank_line, members):
         name_parts = [p for p in [fn, ln] if p]
         if not name_parts:
             continue
-        # Only consider 2-word name combinations (first_name last_name or last_name first_name)
         for name_combination in [[fn, ln], [ln, fn]]:
             non_empty = [p for p in name_combination if p]
             if len(non_empty) != 2:
@@ -296,7 +294,6 @@ def _find_r43_match(bank_line, members):
             m = matching[0]
             return {"matched": True, "member_ids": [m["member_id"]], "family_id": m.get("family_id"), "rule": "R-43"}
     return None
-
 
 
 def match_payment(bank_line, members, open_items):
@@ -362,9 +359,10 @@ def _allocate_to_items(bank_line, mid, amount, rule, items, allocations):
 
 def allocate_payments(bank_lines, open_items, config, credits_prev, today, year):
     sorted_lines = sorted(bank_lines, key=lambda l: (l.date, l.booking_id))
+    global _current_donations
+    _current_donations.clear()
     allocations = []
     unmatched_list = []
-    donations_list = []
     open_items_dict = defaultdict(list)
     for oi in open_items:
         open_items_dict[oi.member_id].append(oi)
@@ -408,7 +406,7 @@ def allocate_payments(bank_lines, open_items, config, credits_prev, today, year)
         
         # R-39: Check for donations BEFORE R-40 matching
         if _is_donation(bank_line):
-            donations_list.append({
+            _current_donations.append({
                 "booking_id": bank_line.booking_id,
                 "date": bank_line.date,
                 "amount": bank_line.amount,
@@ -574,13 +572,18 @@ def allocate_payments(bank_lines, open_items, config, credits_prev, today, year)
             owed_list.append(Owe(member_id=mid, amount=round(total_open, 2)))
     owed_list.sort(key=lambda o: o.member_id)
 
-    return allocations, unmatched_list, credits_list, owed_list, donations_list
+    return allocations, unmatched_list, credits_list, owed_list
 
 
 class Owe:
     def __init__(self, member_id, amount):
         self.member_id = member_id
         self.amount = amount
+
+
+def _get_donations():
+    """R-39, F-25: Get donations detected during allocate_payments."""
+    return list(_current_donations)
 
 
 def process_returns(bank_lines, allocations, open_items, unmatched_list, config):
@@ -680,6 +683,7 @@ def process_returns(bank_lines, allocations, open_items, unmatched_list, config)
 
 
 _members_for_matching = []
+_current_donations = []
 
 def set_members_for_matching(members):
     global _members_for_matching
