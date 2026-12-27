@@ -27,7 +27,7 @@ def generate_report(
     """Generate the annual report."""
     if donations is None:
         donations = []
-    
+
     members_total = 0
     members_by_class = Counter({
         "adult": 0, "youth": 0, "student": 0,
@@ -109,30 +109,38 @@ def generate_report(
             if oi_year != year:
                 open_previous_years += amount_open
 
+    # event_income = credit - debit of account 3200
     event_income = 0.0
     for j in journal:
         debit_acc = _get(j, "debit", "")
         credit_acc = _get(j, "credit", "")
-        if debit_acc == "3200" or credit_acc == "3200":
-            amount = float(_get(j, "amount", 0))
-            if credit_acc == "3200":
-                event_income += amount
-            else:
-                event_income -= amount
+        amount = float(_get(j, "amount", 0))
+        if credit_acc == "3200":
+            event_income += amount
+        if debit_acc == "3200":
+            event_income -= amount
 
+    # unassigned_receipts = credit - debit of account 2100
     unassigned_receipts = 0.0
-    for a in allocations:
-        if _get(a, "rule") == "R-46":
-            unassigned_receipts += float(_get(a, "amount", 0))
-    if unmatched_list:
-        for u in unmatched_list:
-            unassigned_receipts += abs(float(_get(u, "amount", 0)))
+    for j in journal:
+        debit_acc = _get(j, "debit", "")
+        credit_acc = _get(j, "credit", "")
+        amount = float(_get(j, "amount", 0))
+        if credit_acc == "2100":
+            unassigned_receipts += amount
+        if debit_acc == "2100":
+            unassigned_receipts -= amount
 
-    # Calculate donations total
+    # donations = credit - debit of account 3300
     donations_total = 0.0
-    for d in donations:
-        donations_total += float(_get(d, "amount", 0))
-    donations_total = round(donations_total, 2)
+    for j in journal:
+        debit_acc = _get(j, "debit", "")
+        credit_acc = _get(j, "credit", "")
+        amount = float(_get(j, "amount", 0))
+        if credit_acc == "3300":
+            donations_total += amount
+        if debit_acc == "3300":
+            donations_total -= amount
 
     return Report(
         year=year,
@@ -146,5 +154,5 @@ def generate_report(
         open_previous_years=round(open_previous_years, 2),
         event_income=round(event_income, 2),
         unassigned_receipts=round(unassigned_receipts, 2),
-        donations=donations_total,
+        donations=round(donations_total, 2),
     )
