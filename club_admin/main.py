@@ -316,3 +316,6 @@ def main(input_dir: str, output_dir: str) -> None:
         write_json_file(output_dir, 'closing.json',
                         {'year': year, 'income': 0.0, 'expenses': 0.0, 'result': 0.0, 'balances': {}})
 
+
+if __name__ == '__main__':
+    main(sys.argv[1], sys.argv[2])
