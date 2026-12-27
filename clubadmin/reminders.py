@@ -6,12 +6,12 @@ from datetime import date, timedelta
 from clubadmin.data_types import Reminder, OpenItem, Config
 
 
-
 def _mget(member, key, default=None):
     """Get attribute from member, handling both dict and dataclass."""
     if isinstance(member, dict):
-        return _mget(member, key, default)
+        return member.get(key, default)
     return getattr(member, key, default)
+
 
 def _get_config_value(config, key, default=None):
     """Get a value from config, supporting both dict and Config object."""
@@ -20,16 +20,35 @@ def _get_config_value(config, key, default=None):
     return config.get(key, default)
 
 
+def _is_mandate_active(mandate, member, config, today_date):
+    """Check if a mandate is active per R-80."""
+    if isinstance(mandate, dict):
+        status = mandate.get("status", "")
+        signed = mandate.get("signed", "")
+    else:
+        status = mandate.status
+        signed = mandate.signed
+    if status != "active":
+        return False
+    if not signed:
+        return False
+    if date.fromisoformat(signed) > today_date:
+        return False
+    collection_date_str = _get_config_value(config, "collection_date", "")
+    if collection_date_str:
+        collection_date = date.fromisoformat(collection_date_str)
+        member_left = _mget(member, "left", "")
+        if member_left:
+            member_left_date = date.fromisoformat(member_left)
+            if member_left_date < collection_date:
+                return False
+    return True
+
+
 def process_reminders(
-    members: List[Dict[str, Any]],
-    open_items: List[OpenItem],
-    reminders_prev: List[Dict[str, Any]],
-    reminder_blocks: List[Dict[str, Any]],
-    config: Any,
-    today: str,
-    year: int,
-    mandates: List = None,
-) -> Tuple[List[Reminder], List[str], List[OpenItem]]:
+    members, open_items, reminders_prev, reminder_blocks,
+    config, today, year, mandates=None,
+):
     """Process reminders for overdue members."""
     today_date = date.fromisoformat(today)
     due_date_str = _get_config_value(config, "due_date", f"{year}-03-31")
@@ -65,15 +84,12 @@ def process_reminders(
     if mandates:
         for mand in mandates:
             if isinstance(mand, dict):
-                if mand.get("status", "") == "active":
-                    signed = mand.get("signed", "")
-                    mid = mand.get("member_id", "")
-                    if signed and mid and date.fromisoformat(signed) <= today_date:
-                        mandate_members.add(mid)
+                mid = mand.get("member_id", "")
             else:
-                if mand.status == "active":
-                    if mand.signed and mand.member_id and date.fromisoformat(mand.signed) <= today_date:
-                        mandate_members.add(mand.member_id)
+                mid = mand.member_id
+            member = members_dict.get(mid)
+            if member and _is_mandate_active(mand, member, config, today_date):
+                mandate_members.add(mid)
 
     member_open_items = {}
     for oi in open_items:
@@ -148,7 +164,7 @@ def process_reminders(
                 member_id=member_id,
                 year=year,
                 kind="reminder_fee",
-                date=today,
+                date=today_date.isoformat(),
                 amount_original=fee_amount,
                 amount_open=fee_amount
             )
@@ -201,7 +217,7 @@ def generate_letter(member, level, year, open_items, fee, open_amount, today):
     for oi in sorted_items:
         if oi.kind == "credit" or oi.amount_open <= 0:
             continue
-        if oi.kind == "fee" or oi.kind == "event" or oi.kind == "reminder_fee" or oi.kind == "return_fee":
+        if oi.kind in ("fee", "event", "reminder_fee", "return_fee"):
             lines.append(f"  {oi.year} {oi.kind} {oi.amount_open:.2f}")
 
     if fee > 0:
