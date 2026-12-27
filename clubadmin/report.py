@@ -42,9 +42,10 @@ def generate_report(
         left = _get(m, "left", "")
         birth_date = _get(m, "birth_date", "")
 
-        # A member is on today if joined <= today AND (left is empty or left > today)
+        # A member is on today if joined <= today AND (left is empty or left >= today)
+        # 'left' is the last day of membership, so left=today means still a member
         is_member_on_today = True
-        if left and left <= today:
+        if left and left < today:
             is_member_on_today = False
         if joined and joined > today:
             is_member_on_today = False
