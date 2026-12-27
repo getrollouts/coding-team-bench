@@ -87,7 +87,7 @@ clubadmin/
 | duplicates.csv | members.py | T03 (F-02) |
 | rejected_changes.csv | members.py | T02 (F-03) |
 | audit.csv | members.py | T04 (F-04) |
-| fees.csv | fees.py | T05 (F-10) |
+| fees.csv | fees.py | C12 (F-10) |
 | open_items.csv | open_items.py | T06 (F-24) |
 | allocations.csv | payments.py | T09 (F-20) |
 | unmatched.csv | payments.py | T09 (F-21) |
@@ -104,13 +104,13 @@ clubadmin/
 | events_summary.csv | events.py | T14 (F-61) |
 | privacy_log.csv | privacy.py | T15 (F-80) |
 | privacy/*.json | privacy.py | T15 (R-90) |
-| report.json | report.py | T16 (F-70) |
+| report.json | report.py | C13 (F-70) |
 
 ### Change Request 1: Passive Members
 
 Tickets C11, C12, C13 add support for the new `passive` membership status:
 
-- **C11**: Updates `get_fee_class()` in fees.py to check for `passive` status after `honorary` (R-20). A member with status `passive` gets class `passive` regardless of age.
+- **C11**: Updates `get_fee_class()` in fees.py to check for `passive` status after `honorary` (R-20, R-24). A member with status `passive` gets class `passive` regardless of age. R-24: `status` may also be `passive`. A passive member supports the club but does not take part in training.
 - **C12**: Updates fee computation in fees.py to use `config['fees']['passive']` for passive members. Passive members can appear in fees.csv and participate in family cap calculations.
 - **C13**: Updates report.py to include `passive` in the `members_by_class` dictionary in report.json (F-70).
 
