@@ -166,8 +166,26 @@ def run_batch(input_dir: str, output_dir: str):
     try:
         from clubadmin.payments import (
             read_and_merge_bank_lines, allocate_payments, process_returns,
+            set_members_for_matching,
         )
         all_bank = read_and_merge_bank_lines(bank_csv_lines, bank_camt_lines)
+        # Convert members to list of dicts for matching
+        members_dicts = [{
+            'member_id': m.member_id,
+            'first_name': m.first_name,
+            'last_name': m.last_name,
+            'birth_date': m.birth_date,
+            'street': m.street,
+            'zip': m.zip,
+            'city': m.city,
+            'email': m.email,
+            'iban': m.iban,
+            'family_id': m.family_id,
+            'status': m.status,
+            'joined': m.joined,
+            'left': m.left,
+        } for m in members]
+        set_members_for_matching(members_dicts)
         allocations, unmatched_list, credits_list, owed_list = allocate_payments(
             all_bank, open_items, config, credits_prev, config.today, config.year
         )
