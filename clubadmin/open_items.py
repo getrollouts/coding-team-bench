@@ -180,7 +180,7 @@ def create_open_items(
                     event_id = info['event_id']
                     break
 
-        return (item.year, kind_rank, item.date, event_id)
+        return (item.year, item.member_id, kind_rank, item.date, event_id)
 
     items.sort(key=r30_sort_key)
 
