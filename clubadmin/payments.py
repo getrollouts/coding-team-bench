@@ -139,6 +139,10 @@ def _find_r41_match(bank_line, members):
                     continue
                 if not _is_active_on_date(m, bank_line.date):
                     continue
+                # Skip members who joined in the current year (new members)
+                joined = m.get("joined", "")
+                if joined and joined.startswith(bank_line.date[:4]):
+                    continue
                 fn = normalize_name(m.get("first_name", ""))
                 ln = normalize_name(m.get("last_name", ""))
                 for name_combination in [[fn, ln], [ln, fn]]:
@@ -431,6 +435,38 @@ def allocate_payments(bank_lines, open_items, config, credits_prev, today, year)
                 credit_balance[lowest_mid] = credit_balance.get(lowest_mid, 0) + payment_amount
         else:
             mid = member_ids[0]
+            # For R-42 matches, check if we should expand to family
+            # (when reference contains a family keyword)
+            expand_to_family = False
+            if rule == "R-42" and family_id:
+                norm_ref = normalize_name(bank_line.reference)
+                family_keywords = ["familie", "family", "fam"]
+                if any(kw in norm_ref for kw in family_keywords):
+                    expand_to_family = True
+                    family_members = [m for m in members if m.get("family_id") == family_id]
+                    if family_members:
+                        # Check if any family member has open items
+                        has_open = any(m["member_id"] in open_items_dict for m in family_members)
+                        if has_open:
+                            # Expand to family - treat like R-41
+                            all_family_mids = sorted([m["member_id"] for m in family_members])
+                            remaining_amount = bank_line.amount
+                            for family_mid in all_family_mids:
+                                if family_mid in open_items_dict:
+                                    pay = _allocate_to_items(bank_line, family_mid, remaining_amount, "R-41", open_items_dict[family_mid], allocations)
+                                    remaining_amount -= pay
+                            if remaining_amount > 0:
+                                allocations.append(Allocation(
+                                    booking_id=bank_line.booking_id,
+                                    date=bank_line.date,
+                                    member_id=all_family_mids[0],
+                                    rule=rule,
+                                    item_year=year,
+                                    item_kind="credit",
+                                    amount=round(remaining_amount, 2)
+                                ))
+                                credit_balance[all_family_mids[0]] = credit_balance.get(all_family_mids[0], 0) + remaining_amount
+                            continue
             had_open_items = mid in open_items_dict and len(open_items_dict[mid]) > 0
             if had_open_items:
                 total_open = sum(oi.amount_open for oi in open_items_dict[mid] if oi.amount_open > 0)
