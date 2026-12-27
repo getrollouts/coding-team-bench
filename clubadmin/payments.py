@@ -72,39 +72,52 @@ def _find_r41_match(bank_line, members):
     norm_ref = normalize_name(bank_line.reference)
     norm_sender = normalize_name(bank_line.sender)
     family_keywords = ["familie", "family", "fam"]
-    family_members = {}
+    family_members = {}  # family_id -> list of member_ids
     for keyword in family_keywords:
         escaped_kw = re.escape(keyword)
-        pattern = r"(?:^|\s)" + escaped_kw + r"(?:\s+|\s*[,;:]+\s*)([a-z\u00e4\u00f6\u00fc\u00df]+)"
+        # Find all occurrences of the keyword preceded by non-a-z or start of string
+        # Then extract the next word after the keyword (with optional spaces between)
+        pattern = r"(?:^|[^a-z])" + escaped_kw
         for text in [norm_ref, norm_sender]:
-            matches = re.findall(pattern, text)
-            for last_name_match in matches:
-                matching_members = []
-                for m in members:
-                    norm_last = normalize_name(m.get("last_name", ""))
-                    if norm_last == last_name_match and m.get("family_id"):
-                        matching_members.append(m)
-                if len(matching_members) == 1:
-                    m = matching_members[0]
-                    return {"matched": True, "member_ids": [m["member_id"]], "family_id": m["family_id"], "rule": "R-41"}
-                elif len(matching_members) > 1:
-                    for mm in matching_members:
-                        fid = mm["family_id"]
-                        if fid not in family_members:
-                            family_members[fid] = []
-                        if mm["member_id"] not in family_members[fid]:
-                            family_members[fid].append(mm["member_id"])
+            for m in re.finditer(pattern, text):
+                start = m.end()
+                rest = text[start:]
+                rest_stripped = rest.lstrip()
+                if rest_stripped:
+                    word_match = re.match(r"([a-z\u00e4\u00f6\u00fc\u00df]+)", rest_stripped)
+                    if word_match:
+                        last_name_match = word_match.group(1)
+                        matching_members = []
+                        for mm in members:
+                            norm_last = normalize_name(mm.get("last_name", ""))
+                            if norm_last == last_name_match and mm.get("family_id"):
+                                matching_members.append(mm)
+                        if len(matching_members) == 1:
+                            m = matching_members[0]
+                            return {"matched": True, "member_ids": [m["member_id"]], "family_id": m["family_id"], "rule": "R-41"}
+                        elif len(matching_members) > 1:
+                            for mm in matching_members:
+                                fid = mm["family_id"]
+                                if fid not in family_members:
+                                    family_members[fid] = []
+                                if mm["member_id"] not in family_members[fid]:
+                                    family_members[fid].append(mm["member_id"])
     if len(family_members) == 1:
         family_id, member_ids = list(family_members.items())[0]
         return {"matched": True, "member_ids": sorted(member_ids), "family_id": family_id, "rule": "R-41"}
     if len(family_members) > 1:
         family_set = set(family_members.keys())
+        # R-42: try IBAN to disambiguate
         if bank_line.sender_iban:
             clean_iban = bank_line.sender_iban.replace(" ", "").upper()
             for m in members:
                 member_iban = m.get("iban", "").replace(" ", "").upper()
                 if member_iban and member_iban == clean_iban and m.get("family_id") in family_set:
-                    return {"matched": True, "member_ids": [m["member_id"]], "family_id": m["family_id"], "rule": "R-41"}
+                    # Found the family via IBAN, return ALL members of that family
+                    fid = m["family_id"]
+                    all_members_of_family = sorted(family_members.get(fid, [m["member_id"]]))
+                    return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
+        # R-43: try sender name to disambiguate
         norm_words_sender = norm_sender.split() if norm_sender else []
         best_match = None
         best_dist = 3
@@ -114,7 +127,7 @@ def _find_r41_match(bank_line, members):
             fn = normalize_name(m.get("first_name", ""))
             ln = normalize_name(m.get("last_name", ""))
             for name_combination in [[fn, ln], [ln, fn]]:
-                if not name_combination[0] or not name_combination[1]:
+                if not name_combination[0]:
                     continue
                 for seq_len in range(1, len(name_combination) + 1):
                     for i in range(len(name_combination) - seq_len + 1):
@@ -137,7 +150,10 @@ def _find_r41_match(bank_line, members):
             matching = [m for m in members if m["member_id"] == best_match and m.get("family_id") in family_set]
             if len(matching) == 1:
                 m = matching[0]
-                return {"matched": True, "member_ids": [m["member_id"]], "family_id": m["family_id"], "rule": "R-41"}
+                # Found the family via R-43, return ALL members of that family
+                fid = m["family_id"]
+                all_members_of_family = sorted(family_members.get(fid, [m["member_id"]]))
+                return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
     return None
 
 
@@ -156,8 +172,6 @@ def _find_r42_match(bank_line, members):
     return None
 
 
-
-
 def _find_r43_match(bank_line, members):
     norm_ref = normalize_name(bank_line.reference)
     norm_sender = normalize_name(bank_line.sender)
@@ -167,19 +181,28 @@ def _find_r43_match(bank_line, members):
     for m in members:
         fn = normalize_name(m.get("first_name", ""))
         ln = normalize_name(m.get("last_name", ""))
+        # Build name combinations, skipping empty parts
+        name_parts = [p for p in [fn, ln] if p]
+        if not name_parts:
+            continue
         for name_combination in [[fn, ln], [ln, fn]]:
-            if not name_combination[0] or not name_combination[1]:
+            # Only use the non-empty parts
+            non_empty = [p for p in name_combination if p]
+            if not non_empty:
                 continue
-            name_seq = " ".join(name_combination)
             for word_list in [norm_words_ref, norm_words_sender]:
-                for j in range(len(word_list) - len(name_combination) + 1):
-                    ref_seq = " ".join(word_list[j:j + len(name_combination)])
-                    d = levenshtein_distance(name_seq, ref_seq)
-                    if d <= 2:
-                        mid = m["member_id"]
-                        seq_len = len(name_combination)
-                        if mid not in best or (d, -seq_len) < (best[mid][0], -best[mid][1]):
-                            best[mid] = (d, seq_len)
+                for seq_len in range(1, len(non_empty) + 1):
+                    for i in range(len(non_empty) - seq_len + 1):
+                        seq = non_empty[i:i + seq_len]
+                        name_seq = " ".join(seq)
+                        for j in range(len(word_list) - seq_len + 1):
+                            ref_seq = " ".join(word_list[j:j + seq_len])
+                            d = levenshtein_distance(name_seq, ref_seq)
+                            if d <= 2:
+                                mid = m["member_id"]
+                                actual_seq_len = len(seq)
+                                if mid not in best or (d, -actual_seq_len) < (best[mid][0], -best[mid][1]):
+                                    best[mid] = (d, actual_seq_len)
     if not best:
         return None
     best_val = min(best.values(), key=lambda x: (x[0], -x[1]))
