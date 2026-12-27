@@ -156,8 +156,7 @@ def apply_member_changes(
                         can_delete = False
                 if can_delete:
                     deleted_members.add(pr.member_id)
-                    # Don't anonymize here - do it in main.py after allocation
-                    # _anonymize_member(member)
+                    _anonymize_member(member)
                     audit_entries.append(AuditEntry(
                         date=pr.date,
                         change_id=pr.request_id,

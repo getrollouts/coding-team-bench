@@ -2,10 +2,10 @@
 import json
 import os
 import dataclasses
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Tuple, Optional
 import sys
 
-from clubadmin.data_types import PrivacyRequest, PrivacyLogEntry
+from clubadmin.data_types import PrivacyRequest, PrivacyLogEntry, AuditEntry
 
 
 def _get(obj, key, default=None):
@@ -21,7 +21,7 @@ def _is_dataclass(obj):
 def process_privacy_requests(
     requests: List[PrivacyRequest],
     members: List[Dict[str, Any]],
-    audit_entries: List[Dict[str, Any]],
+    audit_entries: List[Any],
     fees: List[Dict[str, Any]],
     allocations: List[Dict[str, Any]],
     open_items: List[Dict[str, Any]],
@@ -30,7 +30,11 @@ def process_privacy_requests(
     config: Dict[str, Any],
     members_current: List[Dict[str, Any]] = None,
 ) -> tuple:
-    """Process privacy requests (access and deletion)."""
+    """Process privacy requests (access and deletion).
+
+    Returns:
+        (privacy_log, updated_members, privacy_files, audit_entries)
+    """
     privacy_log = []
     updated_members = []
     privacy_files = []
@@ -49,7 +53,16 @@ def process_privacy_requests(
     if members:
         is_dc = _is_dataclass(members[0])
 
-    for req in requests:
+    # Compute credits from allocations
+    credits_dict = {}
+    for a in allocations:
+        if _get(a, "item_kind", "") == "credit":
+            mid = _get(a, "member_id", "")
+            credits_dict[mid] = credits_dict.get(mid, 0) + abs(_get(a, "amount", 0))
+
+    # Process in order of date, request_id
+    sorted_requests = sorted(requests, key=lambda r: (_get(r, "date", ""), _get(r, "request_id", "")))
+    for req in sorted_requests:
         request_id = _get(req, "request_id", "")
         req_date = _get(req, "date", "")
         mid = _get(req, "member_id", "")
@@ -196,6 +209,7 @@ def process_privacy_requests(
             m = member_dict[mid]
             left = _get(m, "left", "")
 
+            # R-91: Check if member has left and left <= request date
             if not left or left > req_date:
                 privacy_log.append(PrivacyLogEntry(
                     request_id=request_id,
@@ -206,6 +220,7 @@ def process_privacy_requests(
                 ))
                 continue
 
+            # R-91: Check if member has any open items with amount_open > 0
             has_open = False
             for oi in open_items:
                 if _get(oi, "member_id", "") == mid and float(_get(oi, "amount_open", 0)) > 0:
@@ -222,6 +237,19 @@ def process_privacy_requests(
                 ))
                 continue
 
+            # R-91: Check if member has any credits > 0
+            has_credit = credits_dict.get(mid, 0) > 0
+            if has_credit:
+                privacy_log.append(PrivacyLogEntry(
+                    request_id=request_id,
+                    date=req_date,
+                    member_id=mid,
+                    type=req_type,
+                    result="refused_open_items",
+                ))
+                continue
+
+            # Delete the member
             deleted_members.add(mid)
             if is_dc:
                 member_dict[mid] = dataclasses.replace(
@@ -253,6 +281,16 @@ def process_privacy_requests(
                             mc["email"] = ""
                             mc["iban"] = ""
 
+            # Add audit entry for deletion
+            audit_entries.append(AuditEntry(
+                date=req_date,
+                change_id=request_id,
+                member_id=mid,
+                field="*",
+                old_value="",
+                new_value="deleted"
+            ))
+
             # No privacy file for deleted members
             privacy_log.append(PrivacyLogEntry(
                 request_id=request_id,
@@ -262,4 +300,4 @@ def process_privacy_requests(
                 result="done",
             ))
 
-    return privacy_log, updated_members, privacy_files
+    return privacy_log, updated_members, privacy_files, audit_entries

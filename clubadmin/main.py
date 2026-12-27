@@ -67,7 +67,7 @@ def run_batch(input_dir: str, output_dir: str):
         from clubadmin.members import apply_member_changes
         original_status = {m.member_id: m.status for m in members}
         members_current, rejected_changes, audit_entries = apply_member_changes(
-            members, changes, config.today, privacy_requests
+            members, changes, config.today
         )
     except Exception as e:
         print(f"Warning: members processing failed: {e}", file=sys.stderr)
@@ -390,7 +390,7 @@ def run_batch(input_dir: str, output_dir: str):
 
     try:
         from clubadmin.privacy import process_privacy_requests
-        privacy_log, updated_members, privacy_files = process_privacy_requests(
+        privacy_log, updated_members, privacy_files, audit_entries = process_privacy_requests(
             privacy_requests, members, audit_entries, fees,
             allocations, open_items, reminders, participants, config, members_current
         )
@@ -422,9 +422,16 @@ def run_batch(input_dir: str, output_dir: str):
         print(f"Warning: writing members_current.csv failed: {e}", file=sys.stderr)
 
     try:
+        # R-04: Regular changes first (in order of application), then deletions
+        regular = [a for a in audit_entries if a.field != "*"]
+        deletions = [a for a in audit_entries if a.field == "*"]
+        # Sort regular by date, change_id
+        regular.sort(key=lambda a: (a.date, a.change_id))
+        # Sort deletions by date, change_id
+        deletions.sort(key=lambda a: (a.date, a.change_id))
         rows = [{"date": a.date, "change_id": a.change_id, "member_id": a.member_id,
                  "field": a.field, "old_value": a.old_value, "new_value": a.new_value}
-                for a in audit_entries]
+                for a in regular + deletions]
         write_csv(os.path.join(output_dir, "audit.csv"), rows,
                   ["date", "change_id", "member_id", "field", "old_value", "new_value"])
     except Exception as e:
