@@ -159,6 +159,7 @@ def create_journal(data: dict) -> list[JournalEntry]:
                 amount=_round2(fee), text=f"Event {event_id} {member_id}")))
 
     # Group 5: Payment that paid items (R-51 #5): debit 1020, credit 1100
+    # Aggregate all non-credit allocations per (date, booking_id) for rules R-40 to R-45
     if allocations:
         payment_allocs = []
         for alloc in allocations:
@@ -246,20 +247,134 @@ def create_journal(data: dict) -> list[JournalEntry]:
     for date, text, entry in group8_entries:
         raw_entries.append((date, 8, text, entry))
 
-    # Group 9: Return (R-51 #9): reverses entries 5, 6 or 8
+    # Group 9: Return (R-51 #9): reverses entries #5, #6, or #8 of the returned payment
+    # Look up the original allocations of the returned payment and create reversed entries
+    # (debit and credit swapped) with the return date, text 'Return <booking_id of the return line>'
     if allocations:
+        # Build a lookup: for each returned booking_id, collect original allocation info
         return_allocs = [a for a in allocations if a.get("rule") == "R-48"]
-        return_allocs.sort(key=lambda a: (a.get("date", ""), a.get("booking_id", "")))
+        
+        # Group return allocations by return line booking_id
+        return_groups = {}
         for alloc in return_allocs:
-            amount = _round2(abs(alloc.get("amount", 0)))
+            return_bid = alloc.get("booking_id", "")  # This is the return line booking_id
+            if return_bid not in return_groups:
+                return_groups[return_bid] = []
+            return_groups[return_bid].append(alloc)
+        
+        # For each return line, look up the original allocations and create reversed entries
+        # The original allocation's item_kind tells us what type of entry to reverse:
+        # - item_kind in ("fee", "event", "reminder_fee", "return_fee") -> was entry #5 (Payment): reverse 1020->1100 to 1100->1020
+        # - item_kind == "credit" -> was entry #6 (Credit): reverse 1020->2000 to 2000->1020
+        # - item_kind == "unmatched" -> was entry #8 (Unassigned): reverse 1020->2100 to 2100->1020
+        # - item_kind == "donation" -> was entry #8 (Donation): reverse 1020->3300 to 3300->1020
+        
+        # Build a lookup of original allocations by booking_id
+        original_allocs = {}
+        for alloc in allocations:
+            rule = alloc.get("rule", "")
+            if rule in ("R-40", "R-41", "R-42", "R-43", "R-45"):
+                bid = alloc.get("booking_id", "")
+                if bid not in original_allocs:
+                    original_allocs[bid] = []
+                original_allocs[bid].append(alloc)
+        
+        # Also track donation returns from return_donations
+        return_donations = data.get("return_donations", [])
+        return_donation_map = {}
+        for rd in return_donations:
+            return_bid = rd.get("return_booking_id", "")
+            return_donation_map[return_bid] = rd
+        
+        # Process regular returns (R-48 allocations)
+        for return_bid, alloc_list in return_groups.items():
+            return_date = alloc_list[0].get("date", "")
+            # Check if any of these were donation returns (handled separately)
+            if return_bid in return_donation_map:
+                continue
+            
+            # Determine the original booking_id that was returned
+            # Look at the item_kind to determine the original entry type
+            # We need to look at the original allocations to find the booking_id
+            original_booking_id = ""
+            for alloc in alloc_list:
+                orig_bid = alloc.get("_returned_booking_id", "")
+                if orig_bid and orig_bid != "":
+                    original_booking_id = orig_bid
+                    break
+            
+            if not original_booking_id:
+                # Try to find from original_allocs lookup
+                for alloc in alloc_list:
+                    orig_bid = alloc.get("_returned_booking_id", "")
+                    if orig_bid:
+                        original_booking_id = orig_bid
+                        break
+            
+            # Aggregate amounts by original entry type
+            # Group by item_kind: regular items -> entry #5 reversal, credit -> entry #6 reversal
+            regular_amount = 0.0
+            credit_amount = 0.0
+            unmatched_amount = 0.0
+            donation_amount = 0.0
+            
+            for alloc in alloc_list:
+                amount = _round2(abs(alloc.get("amount", 0)))
+                item_kind = alloc.get("item_kind", "")
+                if item_kind == "credit":
+                    credit_amount += amount
+                elif item_kind == "unmatched":
+                    unmatched_amount += amount
+                elif item_kind == "donation":
+                    donation_amount += amount
+                else:
+                    regular_amount += amount
+            
+            # Create reversed entries
+            text = f"Return {return_bid}"
+            
+            # Reverse entry #5 (Payment): debit 1100, credit 1020
+            if regular_amount > 0:
+                raw_entries.append((return_date, 9, text, JournalEntry(
+                    entry_id=0, date=return_date,
+                    debit="1100", credit="1020",
+                    amount=regular_amount, text=text)))
+            
+            # Reverse entry #6 (Credit): debit 2000, credit 1020
+            if credit_amount > 0:
+                raw_entries.append((return_date, 9, text, JournalEntry(
+                    entry_id=0, date=return_date,
+                    debit="2000", credit="1020",
+                    amount=credit_amount, text=text)))
+            
+            # Reverse entry #8 (Unassigned): debit 2100, credit 1020
+            if unmatched_amount > 0:
+                raw_entries.append((return_date, 9, text, JournalEntry(
+                    entry_id=0, date=return_date,
+                    debit="2100", credit="1020",
+                    amount=unmatched_amount, text=text)))
+            
+            # Reverse entry #8 (Donation): debit 3300, credit 1020
+            if donation_amount > 0:
+                raw_entries.append((return_date, 9, text, JournalEntry(
+                    entry_id=0, date=return_date,
+                    debit="3300", credit="1020",
+                    amount=donation_amount, text=text)))
+        
+        # Process donation returns from return_donations list
+        for return_bid, rd in return_donation_map.items():
+            amount = _round2(rd.get("amount", 0))
             if amount <= 0:
                 continue
-            raw_entries.append((alloc.get("date", ""), 9, f"Return {alloc.get('booking_id', '')}", JournalEntry(
-                entry_id=0, date=alloc.get("date", ""),
-                debit="1100", credit="1020",
-                amount=amount, text=f"Return {alloc.get('booking_id', '')}")))
+            return_date = rd.get("date", "")
+            text = f"Return {return_bid}"
+            # Reverse the donation entry: debit 3300, credit 1020
+            raw_entries.append((return_date, 9, text, JournalEntry(
+                entry_id=0, date=return_date,
+                debit="3300", credit="1020",
+                amount=amount, text=text)))
 
-    # Group 9b: Return of donation (R-51 #9): reverses entry 8 (debit 3300, credit 1020)
+    # Group 9b: Return of donation (R-51 #9) - separate handling when no allocations exist
     return_donations = data.get("return_donations", [])
     if return_donations:
         return_donations_sorted = sorted(return_donations, key=lambda d: (d.get("date", ""), d.get("return_booking_id", "")))
@@ -267,10 +382,14 @@ def create_journal(data: dict) -> list[JournalEntry]:
             amount = _round2(rd.get("amount", 0))
             if amount <= 0:
                 continue
-            raw_entries.append((rd.get("date", ""), 9, f"Return {rd.get('return_booking_id', '')}", JournalEntry(
-                entry_id=0, date=rd.get("date", ""),
+            return_date = rd.get("date", "")
+            return_bid = rd.get("return_booking_id", "")
+            text = f"Return {return_bid}"
+            # Reverse the donation entry: debit 3300, credit 1020
+            raw_entries.append((return_date, 9, text, JournalEntry(
+                entry_id=0, date=return_date,
                 debit="3300", credit="1020",
-                amount=amount, text=f"Return {rd.get('return_booking_id', '')}")))
+                amount=amount, text=text)))
 
     # Group 10: Expense (R-51 #10): debit expense account, credit 1000 (cash) or 1020 (bank)
     if isinstance(expenses_df, pd.DataFrame) and not expenses_df.empty:
