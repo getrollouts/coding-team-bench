@@ -99,6 +99,7 @@ def process_events(
         sorted_regs = sorted(event_regs, key=sort_key)
 
         # Process registrations and cancellations
+        # Only process cancellations that have occurred by today
         places = []  # List of reg_ids with places (in order they got place)
         waitlist = []  # List of reg_ids on waitlist (in order they joined)
         reg_status = {}  # reg_id -> status
@@ -106,6 +107,10 @@ def process_events(
         for reg in sorted_regs:
             reg_id = _get_reg_field(reg, "reg_id")
             cancelled_at = _get_reg_field(reg, "cancelled_at")
+
+            # Skip future cancellations (cancelled_at > today)
+            if cancelled_at and cancelled_at > today:
+                cancelled_at = ""  # Treat as not cancelled yet
 
             if cancelled_at:
                 # This is a cancellation

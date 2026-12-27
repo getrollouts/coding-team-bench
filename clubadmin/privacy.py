@@ -178,6 +178,17 @@ def process_privacy_requests(
             ))
 
         elif req_type == "delete":
+            # Check if member was already deleted earlier in the run
+            if mid in deleted_members:
+                privacy_log.append(PrivacyLogEntry(
+                    request_id=request_id,
+                    date=req_date,
+                    member_id=mid,
+                    type=req_type,
+                    result="deleted",
+                ))
+                continue
+
             m = member_dict[mid]
             left = _get(m, "left", "")
 
@@ -222,7 +233,6 @@ def process_privacy_requests(
                 m["iban"] = ""
 
             # No privacy file for deleted members
-            # First deletion: done, subsequent: deleted
             privacy_log.append(PrivacyLogEntry(
                 request_id=request_id,
                 date=req_date,

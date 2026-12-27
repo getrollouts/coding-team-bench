@@ -120,6 +120,8 @@ def apply_member_changes(
 
     # Process privacy requests for deletions (R-91)
     # Deletions come AFTER all regular changes
+    # Track deleted members to avoid duplicate audit entries
+    deleted_members = set()
     if privacy_requests:
         # Process in order of date, request_id
         sorted_privacy = sorted(privacy_requests, key=lambda p: (p.date, p.request_id))
@@ -127,6 +129,9 @@ def apply_member_changes(
             if pr.type != "delete":
                 continue
             if pr.member_id not in members_dict:
+                continue
+            # Skip if already deleted
+            if pr.member_id in deleted_members:
                 continue
             member = members_dict[pr.member_id]
             # Check if member has left and left <= request date
@@ -151,6 +156,7 @@ def apply_member_changes(
                         can_delete = False
                 if can_delete:
                     _anonymize_member(member)
+                    deleted_members.add(pr.member_id)
                     audit_entries.append(AuditEntry(
                         date=pr.date,
                         change_id=pr.request_id,

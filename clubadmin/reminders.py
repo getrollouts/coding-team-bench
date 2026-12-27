@@ -62,25 +62,18 @@ def process_reminders(
                     prev_reminders[mid] = rlevel
 
     mandate_members = set()
-    try:
-        import csv as csv_mod
-        # Find mandates.csv
-        mand_file = None
-        for candidate in ["acceptance/ds166/input/mandates.csv", "acceptance/ds155/input/mandates.csv", "acceptance/ds144/input/mandates.csv"]:
-            if os.path.exists(candidate):
-                mand_file = candidate
-                break
-        if mand_file:
-            with open(mand_file, "r", encoding="utf-8") as f:
-                reader = csv_mod.DictReader(f)
-                for row in reader:
-                    if row.get("status", "") == "active":
-                        signed = row.get("signed", "")
-                        mid = row.get("member_id", "")
-                        if signed and mid and date.fromisoformat(signed) <= today_date:
-                            mandate_members.add(mid)
-    except Exception:
-        pass
+    if mandates:
+        for mand in mandates:
+            if isinstance(mand, dict):
+                if mand.get("status", "") == "active":
+                    signed = mand.get("signed", "")
+                    mid = mand.get("member_id", "")
+                    if signed and mid and date.fromisoformat(signed) <= today_date:
+                        mandate_members.add(mid)
+            else:
+                if mand.status == "active":
+                    if mand.signed and mand.member_id and date.fromisoformat(mand.signed) <= today_date:
+                        mandate_members.add(mand.member_id)
 
     member_open_items = {}
     for oi in open_items:
@@ -208,9 +201,7 @@ def generate_letter(member, level, year, open_items, fee, open_amount, today):
     for oi in sorted_items:
         if oi.kind == "credit" or oi.amount_open <= 0:
             continue
-        if oi.kind == "fee" and oi.year == year:
-            lines.append(f"  {oi.year} {oi.kind} {oi.amount_open:.2f}")
-        elif oi.kind == "event":
+        if oi.kind == "fee" or oi.kind == "event" or oi.kind == "reminder_fee" or oi.kind == "return_fee":
             lines.append(f"  {oi.year} {oi.kind} {oi.amount_open:.2f}")
 
     if fee > 0:

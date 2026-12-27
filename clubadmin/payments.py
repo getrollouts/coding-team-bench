@@ -591,6 +591,12 @@ def process_returns(bank_lines, allocations, open_items, unmatched_list, config)
             continue
         booking_allocations[alloc.booking_id].append(alloc)
 
+    # Build a set of ALL known booking_ids from bank_lines
+    # This includes unmatched payments (which have no allocations)
+    known_booking_ids = set()
+    for bank_line in bank_lines:
+        known_booking_ids.add(bank_line.booking_id)
+
     open_items_lookup = defaultdict(list)
     for oi in open_items:
         open_items_lookup[oi.member_id].append(oi)
@@ -620,7 +626,9 @@ def process_returns(bank_lines, allocations, open_items, unmatched_list, config)
 
         returned_id = return_match.group(1).upper()
 
-        if returned_id not in booking_allocations or returned_id in returned_bookings:
+        # Check if the returned booking_id is a known booking (appeared in bank_lines)
+        # and hasn't already been returned
+        if returned_id not in known_booking_ids or returned_id in returned_bookings:
             unmatched_list.append(Unmatched(
                 booking_id=bank_line.booking_id,
                 date=bank_line.date,
@@ -633,13 +641,14 @@ def process_returns(bank_lines, allocations, open_items, unmatched_list, config)
 
         returned_bookings.add(returned_id)
 
-        original_allocs = booking_allocations[returned_id]
+        original_allocs = booking_allocations.get(returned_id, [])
         is_matched = len(original_allocs) > 0
 
         if is_matched:
             member_ids = sorted(set(a.member_id for a in original_allocs))
             lowest_mid = member_ids[0]
         else:
+            # Return of an unmatched payment: no fee, no allocation reversal needed
             lowest_mid = None
 
         for alloc in original_allocs:

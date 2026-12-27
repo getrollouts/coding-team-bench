@@ -66,13 +66,12 @@ def generate_report(
                         age -= 1
                     if age < 18:
                         members_by_class["youth"] += 1
-                    elif age >= 65:
+                    elif status == "student":
+                        members_by_class["student"] += 1
+                    elif status == "pensioner" or age >= 65:
                         members_by_class["pensioner"] += 1
                     else:
-                        if status == "student":
-                            members_by_class["student"] += 1
-                        else:
-                            members_by_class["adult"] += 1
+                        members_by_class["adult"] += 1
                 except (ValueError, IndexError):
                     members_by_class["adult"] += 1
             else:
@@ -91,33 +90,41 @@ def generate_report(
             fees_billed += float(_get(f, "fee", 0))
 
     # Calculate fees_collected from allocations
+    # fees_collected = sum of F-20 amounts for items of kind `fee` of the billed year
+    # (including R-47 and R-48)
     fees_collected = 0.0
     for a in allocations:
         rule = _get(a, "rule", "")
-        if rule in ("R-40", "R-41", "R-42", "R-43", "R-45"):
+        if rule in ("R-40", "R-41", "R-42", "R-43", "R-45", "R-47", "R-48"):
             amount = float(_get(a, "amount", 0))
             if amount > 0:
                 item_kind = _get(a, "item_kind", "")
-                if item_kind in ("fee", "event", "reminder_fee"):
+                if item_kind == "fee" and _get(a, "item_year") == year:
                     fees_collected += amount
 
-    # Calculate open_total and open_previous_years
+    # Calculate open_total = sum of all open amounts (F-23)
+    # open_previous_years = open amount of items of earlier years
     open_total = 0.0
     open_previous_years = 0.0
     for oi in open_items:
         amount_open = float(_get(oi, "amount_open", 0))
         if amount_open > 0:
+            open_total += amount_open
             oi_year = _get(oi, "year")
-            if oi_year == year:
-                open_total += amount_open
-            else:
+            if oi_year != year:
                 open_previous_years += amount_open
 
-    # Calculate event_income from event open items
+    # Calculate event_income = credit - debit of account 3200 from journal
     event_income = 0.0
-    for oi in open_items:
-        if _get(oi, "kind") == "event":
-            event_income += float(_get(oi, "amount_original", 0))
+    for j in journal:
+        debit_acc = _get(j, "debit", "")
+        credit_acc = _get(j, "credit", "")
+        if debit_acc == "3200" or credit_acc == "3200":
+            amount = float(_get(j, "amount", 0))
+            if credit_acc == "3200":
+                event_income += amount
+            else:
+                event_income -= amount
 
     # Calculate unassigned_receipts from unmatched bank lines
     unassigned_receipts = 0.0
