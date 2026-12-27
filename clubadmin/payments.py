@@ -690,12 +690,11 @@ def process_returns(bank_lines, allocations, open_items, unmatched_list, config)
                 if matched_oi is not None:
                     matched_oi.amount_open += alloc.amount
 
-        # Remove all allocations for the returned booking_id
+        # Remove all allocations for the returned booking_id only
+        # (keep R-48 allocations from previous returns)
         new_allocs = []
         for alloc in allocations:
-            if alloc.rule == "R-48":
-                continue
-            if alloc.booking_id == returned_id:
+            if alloc.booking_id == returned_id and alloc.rule != "R-48":
                 continue
             new_allocs.append(alloc)
         allocations.clear()
