@@ -1,6 +1,6 @@
 """Shared data types for the club administration system."""
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Optional, Any
 
 
 @dataclass
@@ -54,6 +54,7 @@ class OpenItem:
     date: str
     amount_original: float
     amount_open: float
+    event_id: str = ''  # Added for bookkeeping journal text
 
 
 @dataclass

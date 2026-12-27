@@ -339,7 +339,18 @@ def run_batch(input_dir: str, output_dir: str):
     except Exception as e:
         print(f"Warning: writing pain008.xml failed: {e}", file=sys.stderr)
 
-    # Step 8: Bookkeeping (T13)
+        # Step 8: Events (T14) - must be before bookkeeping for guest entries
+    try:
+        from clubadmin.events import process_events
+        participants, summaries, _event_items = process_events(
+            events_data, registrations_data, members, config, config.today
+        )
+    except NotImplementedError:
+        print("Warning: events module not implemented yet", file=sys.stderr)
+    except Exception as e:
+        print(f"Warning: events processing failed: {e}", file=sys.stderr)
+
+# Step 8: Bookkeeping (T13)
     try:
         from clubadmin.bookkeeping import create_journal
         # Extract return allocations (rule R-48) for bookkeeping
@@ -347,7 +358,8 @@ def run_batch(input_dir: str, output_dir: str):
         journal, trial_balance, closing_data = create_journal(
             open_items, allocations, credits_list, expenses,
             opening_balances, open_items_prev, credits_prev,
-            members, config, return_allocs, unmatched_list, events_data, reminders, output_dir
+            members, config, return_allocs, unmatched_list, events_data, reminders, output_dir,
+            participants=participants
         )
     except NotImplementedError:
         print("Warning: bookkeeping module not implemented yet", file=sys.stderr)
@@ -384,40 +396,6 @@ def run_batch(input_dir: str, output_dir: str):
         write_json(os.path.join(output_dir, "closing.json"), data)
     except Exception as e:
         print(f"Warning: writing closing.json failed: {e}", file=sys.stderr)
-
-    # Step 9: Events (T14)
-    try:
-        from clubadmin.events import process_events
-        participants, summaries, _event_items = process_events(
-            events_data, registrations_data, members, config, config.today
-        )
-    except NotImplementedError:
-        print("Warning: events module not implemented yet", file=sys.stderr)
-    except Exception as e:
-        print(f"Warning: events processing failed: {e}", file=sys.stderr)
-
-    try:
-        rows = [{"event_id": p.event_id, "reg_id": p.reg_id,
-                 "member_id": p.member_id, "guest_name": p.guest_name,
-                 "status": p.status, "fee": f"{p.fee:.2f}"}
-                for p in participants]
-        write_csv(os.path.join(output_dir, "event_participants.csv"), rows,
-                  ["event_id", "reg_id", "member_id", "guest_name", "status", "fee"])
-    except Exception as e:
-        print(f"Warning: writing event_participants.csv failed: {e}", file=sys.stderr)
-
-    try:
-        rows = [{"event_id": s.event_id, "name": s.name, "date": s.date,
-                 "capacity": s.capacity, "places_taken": s.places_taken,
-                 "waitlist": s.waitlist,
-                 "income_members": f"{s.income_members:.2f}",
-                 "income_guests": f"{s.income_guests:.2f}"}
-                for s in summaries]
-        write_csv(os.path.join(output_dir, "events_summary.csv"), rows,
-                  ["event_id", "name", "date", "capacity", "places_taken",
-                   "waitlist", "income_members", "income_guests"])
-    except Exception as e:
-        print(f"Warning: writing events_summary.csv failed: {e}", file=sys.stderr)
 
     # Step 10: Privacy (T15)
     try:

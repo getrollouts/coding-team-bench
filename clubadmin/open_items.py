@@ -51,30 +51,9 @@ def create_open_items(
     events: List[Dict[str, Any]] = None,
     registrations: List[Dict[str, Any]] = None,
 ) -> List[OpenItem]:
-    """Create open items from fees and previous open items.
-
-    Open items include:
-    - Items from open_items_prev.csv (previous year items), dated 01-01 of their year
-    - Current year fee items from F-10 (fees.csv), dated 01-01 of year or join date if later
-    - Event fees (if events data is provided)
-
-    Args:
-        members: The current member list.
-        fees: The computed fees (F-10).
-        open_items_prev: Previous year open items.
-        config: The application configuration.
-        events: Optional event data for event fees.
-        registrations: Optional registration data for event fees.
-
-    Returns:
-        A list of OpenItem objects sorted by R-30.
-    """
+    """Create open items from fees and previous open items."""
     year = _get_year(config)
     members_dict = _get_members_dict(members)
-
-    # We need to track event_ids for sorting R-30, but OpenItem dataclass
-    # doesn't have an event_id field. We'll store them separately.
-    event_items_info: List[Dict[str, Any]] = []
 
     items: List[OpenItem] = []
 
@@ -93,8 +72,6 @@ def create_open_items(
             ))
 
     # 2. Add current year fee items from fees
-    # A member owes a fee if fee > 0
-    # Date is 01-01 of year or the join date if later
     for fee in fees:
         if isinstance(fee, dict):
             member_id = fee.get('member_id', '')
@@ -106,11 +83,9 @@ def create_open_items(
             fee_year = fee.year
 
         if fee_val > 0 and fee_year == year:
-            # Get the join date for this member
             member = members_dict.get(member_id, {})
             joined = _get_member_field(member, 'joined', '')
 
-            # Date is 01-01 of year or join date if later
             year_start = f"{year:04d}-01-01"
             if joined and joined > year_start:
                 fee_date = joined
@@ -146,21 +121,12 @@ def create_open_items(
                         date=item_date,
                         amount_original=amount,
                         amount_open=amount,
+                        event_id=event_id,
                     ))
-                    # Store event_id for sorting
-                    event_items_info.append({
-                        'member_id': ei['member_id'],
-                        'year': item_year,
-                        'date': item_date,
-                        'event_id': event_id,
-                    })
         except Exception:
-            # If events processing fails, skip event items
             pass
 
     # 4. Sort by R-30
-    # older year first, within year: fee, event, return_fee, reminder_fee,
-    # then by date, then event_id
     def r30_sort_key(item: OpenItem) -> tuple:
         kind_order = {
             'fee': 0,
@@ -169,17 +135,7 @@ def create_open_items(
             'reminder_fee': 3,
         }
         kind_rank = kind_order.get(item.kind, 99)
-
-        # For event items, get the event_id from our tracking dict
-        event_id = ''
-        if item.kind == 'event':
-            for info in event_items_info:
-                if (info['member_id'] == item.member_id and
-                    info['year'] == item.year and
-                    info['date'] == item.date):
-                    event_id = info['event_id']
-                    break
-
+        event_id = getattr(item, 'event_id', '') or ''
         return (item.year, item.member_id, kind_rank, item.date, event_id)
 
     items.sort(key=r30_sort_key)

@@ -26,6 +26,7 @@ def create_journal(
     events: List[Any],
     reminders: List[Any],
     output_dir: str,
+    participants: List[Any] = None,
 ) -> Tuple[List[JournalEntry], List[TrialBalance], Closing]:
     journal_entries = []
     entry_id = 0
@@ -52,7 +53,7 @@ def create_journal(
     year = _get(config, "year")
     today = _get(config, "today")
 
-    # 1. Opening balance entries
+    # 1. Opening balance entries (R-51 #1)
     for ob in opening_balances:
         account = ob["account"]
         balance = float(ob["balance"])
@@ -61,7 +62,7 @@ def create_journal(
         elif balance < 0:
             add_entry("9100", account, abs(balance), "Opening balance", f"{year}-01-01", 1)
 
-    # 2. Fee entries
+    # 2. Fee entries (R-51 #2) - only current year
     for oi in open_items:
         oi_year = _get(oi, "year")
         oi_kind = _get(oi, "kind")
@@ -71,34 +72,29 @@ def create_journal(
         if oi_year == year and oi_kind == "fee":
             add_entry("1100", "3000", oi_amount, f"Fee {year} {oi_member}", oi_date, 2)
 
-    # 3. Reminder fee entries
+    # 3. Reminder and return fee entries (R-51 #3) - only current year
     for oi in open_items:
         oi_kind = _get(oi, "kind")
+        oi_year = _get(oi, "year")
         oi_date = _get(oi, "date")
         oi_member = _get(oi, "member_id")
         oi_amount = float(_get(oi, "amount_original", 0))
-        if oi_kind == "reminder_fee":
-            add_entry("1100", "3100", oi_amount, f"Reminder fee {oi_member}", oi_date, 3)
+        if oi_year == year and oi_kind in ("reminder_fee", "return_fee"):
+            add_entry("1100", "3100", oi_amount, f"{'Return' if oi_kind == 'return_fee' else 'Reminder'} fee {oi_member}", oi_date, 3)
 
-    # 3b. Return fee entries
+    # 4. Event fee entries (R-51 #4) - only current year
     for oi in open_items:
         oi_kind = _get(oi, "kind")
+        oi_year = _get(oi, "year")
         oi_date = _get(oi, "date")
         oi_member = _get(oi, "member_id")
         oi_amount = float(_get(oi, "amount_original", 0))
-        if oi_kind == "return_fee":
-            add_entry("1100", "3100", oi_amount, f"Return fee {oi_member}", oi_date, 3)
+        if oi_year == year and oi_kind == "event":
+            event_id = _get(oi, "event_id", "")
+            add_entry("1100", "3200", oi_amount, f"Event {event_id} {oi_member}", oi_date, 4)
 
-    # 4. Event fee entries
-    for oi in open_items:
-        oi_kind = _get(oi, "kind")
-        oi_date = _get(oi, "date")
-        oi_member = _get(oi, "member_id")
-        oi_amount = float(_get(oi, "amount_original", 0))
-        if oi_kind == "event":
-            add_entry("1100", "3200", oi_amount, f"Event {oi_date} {oi_member}", oi_date, 4)
-
-    # 5-6. Payment entries (R-40, R-41, R-42, R-43, R-45)
+    # 5-6. Payment entries (R-51 #5, #6) - aggregate by booking_id and type
+    payment_by_booking = {}
     for alloc in allocations:
         rule = _get(alloc, "rule")
         if rule in ("R-40", "R-41", "R-42", "R-43", "R-45"):
@@ -109,20 +105,41 @@ def create_journal(
             booking_id = _get(alloc, "booking_id", "")
             alloc_date = _get(alloc, "date")
             if item_kind in ("fee", "event", "reminder_fee"):
-                add_entry("1020", "1100", amount, f"Payment {booking_id}", alloc_date, 5)
+                entry_type = "payment"
             elif item_kind == "credit":
-                add_entry("1020", "2000", amount, f"Credit {booking_id}", alloc_date, 6)
+                entry_type = "credit"
+            else:
+                continue
+            key = (booking_id, alloc_date, entry_type)
+            if key not in payment_by_booking:
+                payment_by_booking[key] = {"amount": 0, "date": alloc_date, "type": entry_type}
+            payment_by_booking[key]["amount"] += amount
+    
+    for key, info in payment_by_booking.items():
+        booking_id = key[0]
+        alloc_date = info["date"]
+        amount = info["amount"]
+        if info["type"] == "payment":
+            add_entry("1020", "1100", amount, f"Payment {booking_id}", alloc_date, 5)
+        else:
+            add_entry("1020", "2000", amount, f"Credit {booking_id}", alloc_date, 6)
 
-    # 7. Credit used entries (R-47)
+    # 7. Credit used entries (R-51 #7) - aggregate by member_id
+    credit_used_by_member = {}
     for alloc in allocations:
         if _get(alloc, "rule") == "R-47":
             amount = float(_get(alloc, "amount", 0))
             if amount > 0:
                 mid = _get(alloc, "member_id", "")
                 alloc_date = _get(alloc, "date", today)
-                add_entry("2000", "1100", amount, f"Credit used {mid}", alloc_date, 7)
+                if mid not in credit_used_by_member:
+                    credit_used_by_member[mid] = {"amount": 0, "date": alloc_date}
+                credit_used_by_member[mid]["amount"] += amount
+    
+    for mid, info in credit_used_by_member.items():
+        add_entry("2000", "1100", info["amount"], f"Credit used {mid}", info["date"], 7)
 
-    # 8. Unmatched receipt entries
+    # 8. Unmatched receipt entries (R-51 #8)
     for unmatched in unmatched_list:
         amount = float(_get(unmatched, "amount", 0))
         if amount > 0:
@@ -130,7 +147,7 @@ def create_journal(
             unmatched_date = _get(unmatched, "date", today)
             add_entry("1020", "2100", amount, f"Unassigned {booking_id}", unmatched_date, 8)
 
-    # 9. Return entries (reverse of entries 5, 6 or 8)
+    # 9. Return entries (R-51 #9) - reverse of entries 5, 6 or 8
     for alloc in allocations:
         if _get(alloc, "rule") == "R-48":
             amount = float(_get(alloc, "amount", 0))
@@ -144,7 +161,7 @@ def create_journal(
                 elif item_kind == "credit":
                     add_entry("2000", "1020", abs_amount, f"Return {booking_id}", alloc_date, 9)
 
-    # 10. Expense entries
+    # 10. Expense entries (R-51 #10)
     for exp in expenses:
         amount = float(_get(exp, "amount", 0))
         if amount > 0:
@@ -156,25 +173,33 @@ def create_journal(
             exp_date = _get(exp, "date", today)
             add_entry(account, credit_account, amount, f"Receipt {receipt_id} {text}", exp_date, 10)
 
-    # 11. Guest event fee entries
-    for e in events:
-        guest_name = _get(e, "guest_name", "")
-        status = _get(e, "status", "")
-        if guest_name and status == "place":
-            amount = float(_get(e, "fee", 0))
-            if amount > 0:
-                event_id = _get(e, "event_id", "")
-                reg_id = _get(e, "reg_id", "")
-                event_date = _get(e, "date", f"{year}-01-01")
-                add_entry("1000", "3200", amount, f"Event {event_id} guest {reg_id}", event_date, 11)
+    # 11. Guest event fee entries (R-51 #11)
+    if participants:
+        # Build event date lookup from events data
+        event_dates = {}
+        for e in events:
+            eid = _get(e, "event_id", "")
+            edate = _get(e, "date", f"{year}-01-01")
+            event_dates[eid] = edate
+        
+        for p in participants:
+            guest_name = _get(p, "guest_name", "")
+            status = _get(p, "status", "")
+            if guest_name and status == "place":
+                amount = float(_get(p, "fee", 0))
+                if amount > 0:
+                    event_id = _get(p, "event_id", "")
+                    reg_id = _get(p, "reg_id", "")
+                    event_date = event_dates.get(event_id, f"{year}-01-01")
+                    add_entry("1000", "3200", amount, f"Event {event_id} guest {reg_id}", event_date, 11)
 
-    # Sort entries
+    # Sort entries by date, then type order, then text
     journal_entries.sort(key=lambda e: (e["date"], e["_order"], e["text"]))
     for i, entry in enumerate(journal_entries):
         entry["entry_id"] = i + 1
         del entry["_order"]
 
-    # Trial balance
+    # Trial balance (R-51, F-31)
     all_accounts = set(account_debits.keys()) | set(account_credits.keys())
     trial_balance = []
     for account in sorted(all_accounts):
@@ -188,7 +213,7 @@ def create_journal(
             "balance": f"{balance:.2f}",
         })
 
-    # Closing data
+    # Closing data (R-51, F-32)
     income = 0.0
     for account in range(3000, 4000):
         acct_str = str(account)
