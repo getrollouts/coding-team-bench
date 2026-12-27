@@ -453,7 +453,7 @@ def run_batch(input_dir: str, output_dir: str):
         from clubadmin.report import generate_report
         report_data = generate_report(
             members_current, fees, allocations, owed_list, open_items,
-            journal, config, config.today, config.year
+            journal, config, config.today, config.year, unmatched_list
         )
     except NotImplementedError:
         print("Warning: report module not implemented yet", file=sys.stderr)

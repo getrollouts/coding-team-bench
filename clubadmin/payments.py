@@ -190,28 +190,28 @@ def _find_r41_match(bank_line, members):
                     ln = normalize_name(m.get("last_name", ""))
                     sender_exact = (norm_sender == normalize_name(f"{fn} {ln}") or
                                    norm_sender == normalize_name(f"{ln} {fn}"))
+                    fid = m["family_id"]
                     if sender_exact:
                         # Check if the member joined in the current year
                         joined = m.get("joined", "")
                         if joined and joined[:4] == bank_line.date[:4]:
-                            # Sender joined in the current year - check if the family
-                            # has other members with the same last name who joined
-                            # before the current year
+                            # Sender joined in the current year - check if there are other
+                            # members in the family with the same last name who joined in the
+                            # current year (other than the sender)
                             last_name_match = normalize_name(m.get("last_name", ""))
-                            has_older_member = False
+                            has_other_new_member = False
                             for mm in members:
                                 if mm.get("family_id") != fid:
                                     continue
                                 if normalize_name(mm.get("last_name", "")) == last_name_match:
                                     mm_joined = mm.get("joined", "")
-                                    if mm_joined and mm_joined[:4] < bank_line.date[:4]:
-                                        has_older_member = True
+                                    if mm_joined and mm_joined[:4] == bank_line.date[:4] and mm["member_id"] != m["member_id"]:
+                                        has_other_new_member = True
                                         break
-                            if not has_older_member:
-                                # Sender is the only family member with that last name
-                                # who joined before the current year - don't match
+                            # If sender is a new member with no other new members of the same last name
+                            # in the family, it's likely a self-payment - don't match
+                            if not has_other_new_member:
                                 return None
-                    fid = m["family_id"]
                     all_members_of_family = sorted(family_members.get(fid, [m["member_id"]]))
                     return {"matched": True, "member_ids": all_members_of_family, "family_id": fid, "rule": "R-41"}
             # If multiple members have same best score, check if they all belong to same family

@@ -21,6 +21,7 @@ def generate_report(
     config: Dict[str, Any],
     today: str,
     year: int,
+    unmatched_list: List[Dict[str, Any]] = None,
 ) -> Report:
     """Generate the annual report."""
     members_total = 0
@@ -39,6 +40,8 @@ def generate_report(
 
         is_member_on_today = True
         if left and left <= today:
+            is_member_on_today = False
+        if joined and joined > today:
             is_member_on_today = False
 
         if is_member_on_today:
@@ -121,6 +124,10 @@ def generate_report(
     for a in allocations:
         if _get(a, "rule") == "R-46":
             unassigned_receipts += float(_get(a, "amount", 0))
+    # Also count unmatched bank lines as unassigned
+    if unmatched_list:
+        for u in unmatched_list:
+            unassigned_receipts += abs(float(_get(u, "amount", 0)))
 
     return Report(
         year=year,
