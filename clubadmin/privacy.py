@@ -103,11 +103,11 @@ def process_privacy_requests(
                         "year": str(_get(f, "year", "")),
                         "class_h1": _get(f, "class_h1", ""),
                         "class_h2": _get(f, "class_h2", ""),
-                        "fee_h1": str(_get(f, "fee_h1", "")),
-                        "fee_h2": str(_get(f, "fee_h2", "")),
-                        "discount": str(_get(f, "discount", "")),
-                        "family_reduction": str(_get(f, "family_reduction", "")),
-                        "fee": str(_get(f, "fee", "")),
+                        "fee_h1": f"{_get(f, 'fee_h1', 0):.2f}",
+                        "fee_h2": f"{_get(f, 'fee_h2', 0):.2f}",
+                        "discount": f"{_get(f, 'discount', 0):.2f}",
+                        "family_reduction": f"{_get(f, 'family_reduction', 0):.2f}",
+                        "fee": f"{_get(f, 'fee', 0):.2f}",
                     })
 
             member_allocs = []
@@ -118,21 +118,23 @@ def process_privacy_requests(
                         "date": _get(a, "date", ""),
                         "member_id": _get(a, "member_id", ""),
                         "rule": _get(a, "rule", ""),
-                        "item_year": _get(a, "item_year", ""),
+                        "item_year": str(_get(a, "item_year", "")),
                         "item_kind": _get(a, "item_kind", ""),
-                        "amount": _get(a, "amount", ""),
+                        "amount": f"{_get(a, 'amount', 0):.2f}",
                     })
 
             member_oi = []
             for oi in open_items:
                 if _get(oi, "member_id", "") == mid:
-                    member_oi.append({
+                    oi_open = float(_get(oi, "amount_open", 0))
+                    if oi_open > 0:
+                        member_oi.append({
                         "member_id": _get(oi, "member_id", ""),
                         "year": str(_get(oi, "year", "")),
                         "kind": _get(oi, "kind", ""),
                         "date": _get(oi, "date", ""),
-                        "amount_original": str(_get(oi, "amount_original", "")),
-                        "amount_open": str(_get(oi, "amount_open", "")),
+                        "amount_original": f"{_get(oi, 'amount_original', 0):.2f}",
+                        "amount_open": f"{_get(oi, 'amount_open', 0):.2f}",
                     })
 
             member_rem = []
@@ -142,8 +144,8 @@ def process_privacy_requests(
                         "member_id": _get(r, "member_id", ""),
                         "year": str(_get(r, "year", "")),
                         "level": str(_get(r, "level", "")),
-                        "open_amount": str(_get(r, "open_amount", "")),
-                        "fee": str(_get(r, "fee", "")),
+                        "open_amount": f"{_get(r, 'open_amount', 0):.2f}",
+                        "fee": f"{_get(r, 'fee', 0):.2f}",
                     })
 
             member_events = []
@@ -155,7 +157,7 @@ def process_privacy_requests(
                         "member_id": _get(e, "member_id", ""),
                         "guest_name": _get(e, "guest_name", ""),
                         "status": _get(e, "status", ""),
-                        "fee": _get(e, "fee", ""),
+                        "fee": f"{_get(e, 'fee', 0):.2f}",
                     })
 
             privacy_data = {

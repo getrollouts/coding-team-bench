@@ -390,9 +390,9 @@ def run_batch(input_dir: str, output_dir: str):
 
     try:
         from clubadmin.privacy import process_privacy_requests
-        privacy_log, _updated_members, _privacy_files = process_privacy_requests(
+        privacy_log, updated_members, privacy_files = process_privacy_requests(
             privacy_requests, members, audit_entries, fees,
-            allocations, open_items, reminders, events_data, config, members_current
+            allocations, open_items, reminders, participants, config, members_current
         )
     except Exception as e:
         print(f"Warning: privacy processing failed: {e}", file=sys.stderr)
@@ -464,7 +464,7 @@ def run_batch(input_dir: str, output_dir: str):
         os.makedirs(os.path.join(output_dir, d), exist_ok=True)
 
     try:
-        for privacy_path, privacy_data in _privacy_files:
+        for privacy_path, privacy_data in privacy_files:
             full_path = os.path.join(output_dir, privacy_path)
             with open(full_path, 'w', encoding='utf-8') as pf:
                 json.dump(privacy_data, pf, indent=2, ensure_ascii=False)

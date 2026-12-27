@@ -350,7 +350,8 @@ def _allocate_to_items(bank_line, mid, amount, rule, items, allocations):
                 rule=rule,
                 item_year=oi.year,
                 item_kind=oi.kind,
-                amount=round(pay, 2)
+                amount=round(pay, 2),
+                item_date=oi.date
             ))
     return round(allocated, 2)
 
@@ -644,34 +645,53 @@ def process_returns(bank_lines, allocations, open_items, unmatched_list, config)
         else:
             lowest_mid = None
 
+        # Restore open items by matching on the exact item (year, kind, date)
         for alloc in original_allocs:
             mid = alloc.member_id
             if mid in open_items_lookup:
                 for oi in open_items_lookup[mid]:
-                    if oi.year == alloc.item_year and oi.kind == alloc.item_kind:
+                    if (oi.year == alloc.item_year and 
+                        oi.kind == alloc.item_kind and 
+                        oi.date == alloc.item_date):
                         oi.amount_open += alloc.amount
                         break
 
+        # Remove credit allocations created by the returned payment
+        # First, identify credit allocations that need to be removed
+        credit_allocs_to_remove = []
+        for alloc in original_allocs:
+            if alloc.item_kind == "credit":
+                credit_allocs_to_remove.append(alloc)
+
+        # Remove the credit allocations from the allocations list
         new_allocs = []
         for alloc in allocations:
             if alloc.rule == "R-48":
                 continue
             if alloc.booking_id == returned_id:
                 continue
-            new_allocs.append(alloc)
+            # Skip credit allocations for the returned payment
+            skip = False
+            if alloc.item_kind == "credit" and alloc.booking_id == returned_id:
+                skip = True
+            if not skip:
+                new_allocs.append(alloc)
         allocations.clear()
         allocations.extend(new_allocs)
 
+        # Create R-48 allocations for the return (negative amounts for open items)
         for alloc in original_allocs:
-            allocations.append(Allocation(
-                booking_id=bank_line.booking_id,
-                date=bank_line.date,
-                member_id=alloc.member_id,
-                rule="R-48",
-                item_year=alloc.item_year,
-                item_kind=alloc.item_kind,
-                amount=-alloc.amount
-            ))
+            if alloc.item_kind != "credit":
+                allocations.append(Allocation(
+                    booking_id=bank_line.booking_id,
+                    date=bank_line.date,
+                    member_id=alloc.member_id,
+                    rule="R-48",
+                    item_year=alloc.item_year,
+                    item_kind=alloc.item_kind,
+                    amount=-alloc.amount,
+                    item_date=alloc.item_date
+                ))
 
         if lowest_mid is not None:
             return_fee = config.get("return_fee", 5.0)
@@ -688,6 +708,7 @@ def process_returns(bank_lines, allocations, open_items, unmatched_list, config)
             open_items_lookup[lowest_mid].append(new_oi)
 
     return allocations, unmatched_list, open_items
+
 
 
 _members_for_matching = []

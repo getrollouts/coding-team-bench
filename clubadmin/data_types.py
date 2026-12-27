@@ -67,6 +67,7 @@ class Allocation:
     item_year: int
     item_kind: str
     amount: float
+    item_date: str = ""
 
 
 @dataclass
