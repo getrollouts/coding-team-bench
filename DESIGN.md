@@ -116,3 +116,16 @@ Tickets C11, C12, C13 add support for the new `passive` membership status:
 
 Status changes to/from `passive` follow the existing R-10 and R-21 rules like every other status.
 
+
+
+### Change Request 2: Donations
+
+Tickets C21, C22, C23 add support for donations:
+
+- **C21**: Implements R-39 in `payments.py`. Before R-40 matching, check if a received payment (amount > 0) has normalised reference or normalised sender (R-11) containing the word "spende" or "donation". Such payments are donations - they pay no items and create no credit. Write F-25 `donations.csv` with columns: booking_id, date, amount, sender, in processing order. Donations are excluded from allocation, unmatched, and credit tracking.
+
+- **C22**: Implements R-48 extension for donations in `payments.py` and `bookkeeping.py`. A return (R-48) of a donation reverses the journal entry #8 (debit 1020, credit 3300) of the original donation, with text "Return <booking_id of the return line>" on the return date. No return fee is added. The donation is removed from F-25. In `bookkeeping.py`, add journal entry #8 for donations: debit 1020, credit 3300, payment date, text "Donation <booking_id>". For R-48 returns of donations, create reverse entry #9 (debit 3300, credit 1020) without return fee.
+
+- **C23**: Adds the `donations` key to F-70 `report.json` = credit - debit of account 3300. F-32 `closing.json` income already includes account 3300 since it is in the 3000-3999 range. In `report.py`, compute the donations value from the journal entries (account 3300: credit - debit).
+
+New account 3300 (Donations) is added to the chart of accounts (R-50). Donations are tracked in a new output file `donations.csv` (F-25).
