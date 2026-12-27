@@ -104,7 +104,7 @@ clubadmin/
 | events_summary.csv | events.py | T14 (F-61) |
 | privacy_log.csv | privacy.py | T15 (F-80) |
 | privacy/*.json | privacy.py | T15 (R-90) |
-| report.json | report.py | C13 (F-70) |
+| report.json | report.py | C23 (F-70) |
 
 ### Change Request 1: Passive Members
 
