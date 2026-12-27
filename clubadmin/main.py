@@ -190,7 +190,7 @@ def run_batch(input_dir: str, output_dir: str):
             all_bank, open_items, config, credits_prev, config.today, config.year
         )
         allocations, unmatched_list, open_items = process_returns(
-            all_bank, allocations, open_items, config
+            all_bank, allocations, open_items, unmatched_list, config
         )
     except NotImplementedError:
         print("Warning: payments module not implemented yet", file=sys.stderr)
