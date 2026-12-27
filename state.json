@@ -1,0 +1,933 @@
+{
+ "tickets": {
+  "T01": {
+   "id": "T01",
+   "title": "Project skeleton and infrastructure",
+   "description": "Create the project skeleton: run.sh entry point, package layout (clubadmin/), shared data types, input reading utilities, the test runner tests/run_all.py, and contract tests. The skeleton must support both batch mode (bash run.sh <input_dir> <output_dir>) and serve mode (bash run.sh serve <input_dir> <port>). It must validate required inputs (config.json, members.csv) and exit with code 2 on missing required files. All output files must follow the format rules: UTF-8, CSV with headers, comma-separated, \n line endings, no index, amounts with 2 decimals, dates YYYY-MM-DD. Implement R-01 (round half up to 2 decimals), R-02 (sorting rules), R-03 (ID comparison rules). Provide a shared data types module with dataclasses/namedtuples for members, fees, open_items, allocations, etc.",
+   "rules": [
+    "R-01",
+    "R-02",
+    "R-03"
+   ],
+   "outputs": [],
+   "files": [
+    "run.sh",
+    "clubadmin/__init__.py",
+    "clubadmin/types.py",
+    "clubadmin/input_reader.py",
+    "clubadmin/output_writer.py",
+    "tests/run_all.py",
+    "tests/contract_tests.py"
+   ],
+   "depends_on": [],
+   "status": "merged",
+   "attempts": 1
+  },
+  "T02": {
+   "id": "T02",
+   "title": "Member changes and current members (F-01, F-03)",
+   "description": "Implement section 3: Read members.csv and member_changes.csv. Apply changes from member_changes.csv in order of date then change_id; only apply changes with date <= today. Handle field=status (status changes from date on), field=left (sets leaving date), other fields (value after all changes), empty new_value clears the field. Reject changes for unknown members (reason: unknown_member) and unknown fields (reason: unknown_field). Write F-01 members_current.csv with all members including former members, as of today after applying changes. Write F-03 rejected_changes.csv in processing order.",
+   "rules": [
+    "R-10"
+   ],
+   "outputs": [
+    "members_current.csv",
+    "rejected_changes.csv"
+   ],
+   "files": [
+    "clubadmin/members.py"
+   ],
+   "depends_on": [
+    "T01"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "review_blocking": [],
+   "progress": [
+    [
+     4,
+     0,
+     -1
+    ]
+   ],
+   "cont": "0e942aa4116a5382359af1cfec101faf1340d7ed"
+  },
+  "T03": {
+   "id": "T03",
+   "title": "Duplicates detection (F-02)",
+   "description": "Implement R-11 (normalised names: lowercase, ae/oe/ue/ss for umlauts, accents removed, non a-z replaced by space, spaces collapsed, no leading/trailing space) and R-12 (duplicates: same email case-insensitive non-empty, or same birth date with Levenshtein distance <= 2 on normalised first_name last_name). Write F-02 duplicates.csv with member_id_a < member_id_b, reason=email or name_birth (email wins if both), sorted by member_id_a then member_id_b. Use data as of today (F-01).",
+   "rules": [
+    "R-11",
+    "R-12"
+   ],
+   "outputs": [
+    "duplicates.csv"
+   ],
+   "files": [
+    "clubadmin/members.py"
+   ],
+   "depends_on": [
+    "T02"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T04": {
+   "id": "T04",
+   "title": "Audit log (F-04)",
+   "description": "Implement R-13: every applied change produces one audit line. Write F-04 audit.csv with columns: date, change_id, member_id, field, old_value, new_value. In the order changes were applied, followed by deletions (R-91): one line each with date=request date, change_id=request_id, field=*, old_value empty, new_value=deleted.",
+   "rules": [
+    "R-13"
+   ],
+   "outputs": [
+    "audit.csv"
+   ],
+   "files": [
+    "clubadmin/members.py"
+   ],
+   "depends_on": [
+    "T02"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T05": {
+   "id": "T05",
+   "title": "Fee computation (F-10)",
+   "description": "Implement section 4: R-20 (fee class per day: honorary, youth <18, student, pensioner or >=65, adult; age on birthday). R-21 (half years: H1=01-01 to 06-30, H2=07-01 to 12-31; fee is half annual fee of class on first day member is in that half; empty left = still member). R-22 (discount from discounts.csv reduces year fee by percent, rounded per R-01). R-23 (family cap: same family_id pay at most family_cap per year after discounts; reduce from youngest first by birth date, member_id tiebreak, each to 0 minimum, honorary counts 0). Write F-10 fees.csv: member_id, year, class_h1, class_h2, fee_h1, fee_h2, discount, family_reduction, fee. Only members who owe at least one half (honorary with 0.00 too).",
+   "rules": [
+    "R-20",
+    "R-21",
+    "R-22",
+    "R-23"
+   ],
+   "outputs": [
+    "fees.csv"
+   ],
+   "files": [
+    "clubadmin/fees.py"
+   ],
+   "depends_on": [
+    "T02"
+   ],
+   "status": "merged",
+   "attempts": 3,
+   "review_blocking": [],
+   "progress": [
+    [
+     5,
+     0,
+     -1
+    ],
+    [
+     7,
+     0,
+     -1
+    ]
+   ],
+   "cont": "004c38885316ced141f5e6f02356a18724168051"
+  },
+  "T06": {
+   "id": "T06",
+   "title": "Open items (F-24)",
+   "description": "Implement section 5: Open items combine previous year items from open_items_prev.csv (dated 01-01 of their year), current year fee items from F-10 (dated 01-01 of year or join date if later), reminder fees, return fees, and event fees. Implement R-30 ordering: older year first, within year fee/event/return_fee/reminder_fee, then by date, then event_id. Write F-24 open_items.csv: member_id, year, kind, date, amount_original, amount_open. Only items with amount_open > 0.",
+   "rules": [
+    "R-30"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/open_items.py"
+   ],
+   "depends_on": [
+    "T05"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "review_blocking": [],
+   "progress": [
+    [
+     7,
+     0,
+     -1
+    ]
+   ],
+   "cont": "aa60e14eb0e8347ac142779dadcd7f862819b3af"
+  },
+  "T07": {
+   "id": "T07",
+   "title": "Bank input reading (CSV and CAMT.053)",
+   "description": "Implement section 6.1 and 6.2: Read all bank_*.csv files (amount > 0 received, < 0 returned; deduplicate by booking_id, first in filename order). Read all camt_*.xml files (namespace urn:iso:std:iso:20022:tech:xsd:camt.053.001.08 or .04). For each Ntry: booking_id=AcctSvcrRef or NtryRef, date=BookgDt/Dt, amount=Amt (negative if DBIT), sender/RltdPties/Dbtr/Nm or RltdPties/Dbtr/Pty/Nm, sender_iban=RltdPties/DbtrAcct/Id/IBAN, reference=all RmtInf/Ustrd joined with space. RvslInd=true marks a return. A booking_id in both CSV and CAMT counts once (CAMT wins). Combine all bank lines.",
+   "rules": [],
+   "outputs": [],
+   "files": [
+    "clubadmin/payments.py"
+   ],
+   "depends_on": [
+    "T01"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T08": {
+   "id": "T08",
+   "title": "Payment matching (R-40 to R-45)",
+   "description": "Implement R-40 to R-45: Process bank lines in order of date then booking_id. For each payment, first matching rule wins: R-40 (reference contains exactly one member id MXXXX with space/dash variants, not part of longer word/number; several ids goes to R-45). R-41 (normalised reference or sender contains familie/family/fam followed by normalised last_name of a member with family_id; single family or use R-42/R-43). R-42 (sender_iban matches exactly one member iban). R-43 (exactly one member with Levenshtein <= 2 on normalised name). R-44 (unmatched). R-45 (several member ids, allocate proportionally).",
+   "rules": [
+    "R-40",
+    "R-41",
+    "R-42",
+    "R-43",
+    "R-44",
+    "R-45"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/payments.py"
+   ],
+   "depends_on": [
+    "T07",
+    "T06"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "review_blocking": [],
+   "progress": [
+    [
+     7,
+     0,
+     -3
+    ]
+   ],
+   "cont": "59a34d188856ee21be189073d0f50917f178cfb7"
+  },
+  "T09": {
+   "id": "T09",
+   "title": "Payment allocation and credits (R-46, R-47, F-20, F-21, F-22, F-23)",
+   "description": "Implement R-46 (allocation: payments pay open items in R-30 order; family payments pay all family members in member_id order; leftover becomes credit for lowest member_id). R-47 (credits from credits_prev.csv used before bank lines at date 01-01 of year, and after bank lines at date today; never paid out). Write F-20 allocations.csv: booking_id, date, member_id, rule, item_year, item_kind, amount (sorted by date, booking_id, member_id, item_year, item_kind, rule). Write F-21 unmatched.csv: booking_id, date, amount, sender, reference, reason (no_match or unknown_return). Write F-22 credits.csv: member_id, amount (only > 0). Write F-23 owed.csv: member_id, amount (only > 0).",
+   "rules": [
+    "R-46",
+    "R-47"
+   ],
+   "outputs": [
+    "credits.csv",
+    "owed.csv"
+   ],
+   "files": [
+    "clubadmin/payments.py"
+   ],
+   "depends_on": [
+    "T08"
+   ],
+   "status": "merged",
+   "attempts": 3,
+   "progress": [
+    [
+     4,
+     -3,
+     -1
+    ],
+    [
+     4,
+     0,
+     -1
+    ]
+   ],
+   "cont": "079829a0d8dbb098b3e030e32ee5b6b20346a9ec",
+   "review_blocking": []
+  },
+  "T10": {
+   "id": "T10",
+   "title": "Payment returns (R-48)",
+   "description": "Implement R-48: Negative bank lines or CAMT entries with RvslInd=true whose reference contains RETURN followed by a booking_id of an earlier processed payment reverse that payment completely (undo allocations, items open again, remove credit created). Add a return_fee item (amount from config) dated on return date for the member with lowest member_id among those the payment was allocated to. If the returned payment was unmatched, only its booking is reversed without fee. Unknown returns or already-returned payments go to F-21 with reason unknown_return.",
+   "rules": [
+    "R-48"
+   ],
+   "outputs": [
+    "allocations.csv",
+    "unmatched.csv"
+   ],
+   "files": [
+    "clubadmin/payments.py"
+   ],
+   "depends_on": [
+    "T09"
+   ],
+   "status": "split",
+   "attempts": 3,
+   "progress": [
+    [
+     4,
+     0,
+     -4
+    ],
+    [
+     4,
+     0,
+     -4
+    ],
+    [
+     4,
+     0,
+     -4
+    ]
+   ],
+   "cont": "9a57639926b7ed8c8540942a61a23c6873aaaa1e",
+   "split_tried_at": 3,
+   "split_into": [
+    "T10a",
+    "T10b",
+    "T10c"
+   ]
+  },
+  "T11": {
+   "id": "T11",
+   "title": "Reminders (R-60 to R-63, F-40, F-41)",
+   "description": "Implement section 8: R-60 (overdue: today - due_date days; for late joiners: today - (join date + 30 days)). R-61 (level: >14 days=level 1, >44=level 2, >74=level 3; new level at most one higher than highest previous level in reminders_prev.csv for billed year). R-62 (skip: reminder_blocks.csv, active mandates R-80, open amount < 5.00). R-63 (reminder_fee item of reminder_fees[L] dated today if > 0). Write F-40 reminders.csv: member_id, year, level, open_amount, fee. Write F-41 letters/<member_id>.txt with the exact letter template.",
+   "rules": [
+    "R-60",
+    "R-61",
+    "R-62",
+    "R-63"
+   ],
+   "outputs": [
+    "reminders.csv",
+    "letters",
+    "open_items.csv"
+   ],
+   "files": [
+    "clubadmin/reminders.py"
+   ],
+   "depends_on": [
+    "T09",
+    "T10b",
+    "T10c",
+    "T10aa",
+    "T10ab",
+    "T10ac"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "review_blocking": [],
+   "progress": [
+    [
+     22,
+     0,
+     -2
+    ]
+   ],
+   "cont": "274eb3f0dbf1324a3827fc3546b380b6efc071ce"
+  },
+  "T12": {
+   "id": "T12",
+   "title": "Direct debit (R-80 to R-82, F-50, F-51)",
+   "description": "Implement section 9: R-80 (active mandate: status=active, signed <= today, member not left before collection_date; latest signed date, then highest mandate_id for multiple). R-81 (collect exact amount from F-23 for members with active mandate, unless member was in a returned payment this run). R-82 (FRST if no collections_prev.csv line, else RCUR). Write F-50 pain008.xml: pain.008.001.08 document with GrpHdr, PmtInf per sequence type (FRST first), DrctDbtTxInf per member sorted by member_id. Write F-51 collections.csv: mandate_id, member_id, sequence, amount.",
+   "rules": [
+    "R-80",
+    "R-81",
+    "R-82"
+   ],
+   "outputs": [
+    "pain008.xml",
+    "collections.csv"
+   ],
+   "files": [
+    "clubadmin/direct_debit.py"
+   ],
+   "depends_on": [
+    "T11"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "progress": [
+    [
+     22,
+     -2,
+     -1
+    ]
+   ],
+   "cont": "ed6277c85227d6cc6a48672c7a25daf84445d877",
+   "review_blocking": []
+  },
+  "T13": {
+   "id": "T13",
+   "title": "Bookkeeping (R-50, R-51, F-30, F-31, F-32)",
+   "description": "Implement section 7: R-50 (chart of accounts: 1000 Cash, 1020 Bank, 1100 Member receivables, 2000 Member credits, 2100 Unassigned receipts, 3000 Membership fees, 3100 Reminder/return fees, 3200 Event income, 4000-4999 expenses, 9100 Opening balance). R-51 (journal entries per event type 1-11 from the spec table). Write F-30 journal.csv: entry_id, date, debit, credit, amount, text (entry_id numbered 1,2,3... by date, then table number, then text). Write F-31 trial_balance.csv: account, debit, credit, balance (balance=debit-credit, ascending by account). Write F-32 closing.json: year, income, expenses, result, balances (5 accounts).",
+   "rules": [
+    "R-50",
+    "R-51"
+   ],
+   "outputs": [
+    "journal.csv",
+    "trial_balance.csv",
+    "closing.json"
+   ],
+   "files": [
+    "clubadmin/bookkeeping.py"
+   ],
+   "depends_on": [
+    "T11",
+    "T12",
+    "T10b",
+    "T10c",
+    "T10aa",
+    "T10ab",
+    "T10ac"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T14": {
+   "id": "T14",
+   "title": "Events (R-70 to R-72, F-60, F-61)",
+   "description": "Implement section 10: R-70 (places: process registrations and cancellations in time order, registrations before cancellations at same time, then by reg_id; place or waitlist; cancellation of place frees it and first waitlist gets it; cancelled vs cancelled_late based on deadline). R-71 (price: fee_member for members, fee_guest for guests, 0 for children under 12, honorary members pay fee_member). R-72 (charge only events with date <= today; place/cancelled_late members become event items; guests paid in cash). Write F-60 event_participants.csv: event_id, reg_id, member_id, guest_name, status, fee. Write F-61 events_summary.csv: event_id, name, date, capacity, places_taken, waitlist, income_members, income_guests.",
+   "rules": [
+    "R-70",
+    "R-71",
+    "R-72"
+   ],
+   "outputs": [
+    "event_participants.csv",
+    "events_summary.csv"
+   ],
+   "files": [
+    "clubadmin/events.py"
+   ],
+   "depends_on": [
+    "T02"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T15": {
+   "id": "T15",
+   "title": "Privacy requests (R-90, R-91, F-80)",
+   "description": "Implement section 12: Handle privacy_requests.csv in order of date, request_id, after all other processing. R-90 (access: create privacy/<member_id>.json with member, changes, fees, allocations, open_items, reminders, events data). R-91 (deletion: only if member has left and no open item and no credit; anonymize in all output files with first_name=deleted, other fields empty; no privacy file for deleted). Write F-80 privacy_log.csv: request_id, date, member_id, type, result (done, refused_member_active, refused_open_items, unknown_member, deleted).",
+   "rules": [
+    "R-90",
+    "R-91"
+   ],
+   "outputs": [
+    "privacy_log.csv",
+    "privacy"
+   ],
+   "files": [
+    "clubadmin/privacy.py"
+   ],
+   "depends_on": [
+    "T13",
+    "T14"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T16": {
+   "id": "T16",
+   "title": "Report (F-70)",
+   "description": "Implement section 11: Write F-70 report.json as of today with members_total, members_by_class (count members on today, class per R-20), joined_in_year, left_in_year, fees_billed (sum of F-10 fee), fees_collected (sum of F-20 amounts for fee items of billed year including R-47 and R-48), open_total (sum of F-23), open_previous_years (open amount of earlier years), event_income (credit-debit of 3200), unassigned_receipts (credit-debit of 2100).",
+   "rules": [],
+   "outputs": [
+    "report.json"
+   ],
+   "files": [
+    "clubadmin/report.py"
+   ],
+   "depends_on": [
+    "T13",
+    "T14"
+   ],
+   "status": "merged",
+   "attempts": 3,
+   "progress": [
+    [
+     22,
+     0,
+     -1
+    ],
+    [
+     22,
+     0,
+     -1
+    ]
+   ],
+   "cont": "5b21da722699a0f697eb915b16d45050d42f2559",
+   "review_blocking": []
+  },
+  "T17": {
+   "id": "T17",
+   "title": "HTTP interface (Section 13)",
+   "description": "Implement section 13: bash run.sh serve <input_dir> <port> does the same processing as batch run then serves HTTP on 127.0.0.1:<port>. GET /members/<member_id> returns member row from F-01 with owed from F-23. GET /open_items returns rows from F-24. GET /report returns F-70 object. GET /health returns {status: ok}. 404 with {error: not found} for unknown paths. Values from CSV are strings, owed and report values are numbers.",
+   "rules": [],
+   "outputs": [
+    "http"
+   ],
+   "files": [
+    "clubadmin/server.py"
+   ],
+   "depends_on": [
+    "T16"
+   ],
+   "status": "open_at_guard",
+   "attempts": 1,
+   "progress": [
+    [
+     23,
+     -1,
+     -1
+    ]
+   ],
+   "cont": "2d3456ddc0a942e279128acd27bda76764d80223"
+  },
+  "C11": {
+   "id": "C11",
+   "title": "Update fee class computation (R-20) for passive members",
+   "description": "Extend R-20 fee class computation to handle passive members. After checking for honorary status, a member whose status on the given day is passive has the class passive regardless of age. The status passive is a valid value in members.csv. Status changes to/from passive follow R-10 and R-21 like every other status change. Update get_fee_class() in fees.py to check for passive status after honorary.",
+   "rules": [
+    "R-20",
+    "R-21",
+    "R-10",
+    "R-24"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/fees.py"
+   ],
+   "depends_on": [
+    "T02",
+    "T05"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "C12": {
+   "id": "C12",
+   "title": "Update fees.csv output (F-10) to include passive class",
+   "description": "F-10 fees.csv may contain the class passive. The fee for passive members is computed from config.json fees dictionary which now contains a passive key with the annual fee. Half-year fees are half the passive annual fee. Passive members count towards family_cap calculations but their fee can be reduced to 0 like other classes. Update fees.py to use config[fees][passive] for passive members.",
+   "rules": [
+    "R-20",
+    "R-21",
+    "R-22",
+    "R-23"
+   ],
+   "outputs": [
+    "fees.csv"
+   ],
+   "files": [
+    "clubadmin/fees.py"
+   ],
+   "depends_on": [
+    "C11"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "C13": {
+   "id": "C13",
+   "title": "Update report.json (F-70) to include passive in members_by_class",
+   "description": "F-70 report.json members_by_class must contain the key passive in addition to the existing classes (adult, youth, student, pensioner, honorary). members_total and members_by_class count members who are members on today, with class determined by R-20 on today (which now includes passive). Update report.py to include passive in the members_by_class dictionary and count passive members.",
+   "rules": [
+    "R-20"
+   ],
+   "outputs": [
+    "report.json"
+   ],
+   "files": [
+    "clubadmin/report.py"
+   ],
+   "depends_on": [
+    "C11",
+    "T16"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "review_blocking": []
+  },
+  "T10a": {
+   "id": "T10a",
+   "title": "Identify and classify return bank lines (R-48 part 1)",
+   "description": "Implement the identification and classification of return bank lines per R-48. From the bank lines processed by T09, identify lines that are returns: negative bank CSV lines or CAMT entries with RvslInd=true. For each such line, extract the RETURN keyword followed by a booking_id from the reference. Classify each return as: (1) known return - the referenced booking_id was matched/allocated by T09 processing (not yet returned), (2) unmatched return - the referenced booking_id was unmatched (reason=no_match), (3) already-returned - the referenced booking_id was already reversed by a previous return, (4) unknown return - the reference does not contain RETURN+booking_id or the booking_id does not exist. Track which bookings are returned and which are still active in an internal data structure. This ticket does NOT modify allocations, open_items, or unmatched.csv - it only identifies and classifies returns and builds an internal mapping of returned bookings.",
+   "rules": [
+    "R-48"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/payments.py"
+   ],
+   "depends_on": [
+    "T09"
+   ],
+   "status": "split",
+   "attempts": 5,
+   "split_depth": 1,
+   "parent": "T10",
+   "progress": [
+    [
+     4,
+     0,
+     -2
+    ],
+    [
+     4,
+     0,
+     -2
+    ],
+    [
+     5,
+     0,
+     -1
+    ],
+    [
+     5,
+     0,
+     -1
+    ],
+    [
+     4,
+     0,
+     -2
+    ]
+   ],
+   "cont": "968305216d74a9bca18f7739941db8bc69ec184a",
+   "split_tried_at": 5,
+   "split_into": [
+    "T10aa",
+    "T10ab",
+    "T10ac"
+   ]
+  },
+  "T10b": {
+   "id": "T10b",
+   "title": "Reverse matched payments and write allocations.csv (R-48 part 2)",
+   "description": "For each known return identified in T10a, reverse the original payment completely: undo all allocations by adding back the amounts to the open items (amount_open += alloc.amount), and remove any credit that the original payment created. For the member with the lowest member_id among those the original payment was allocated to, add a return_fee item (amount from config return_fee, dated on the return date). Also handle unmatched returns: for each unmatched return (the returned payment was unmatched with reason=no_match), only reverse the booking without creating a return_fee item. This ticket produces allocations.csv with all R-48 rows (negative amounts for both matched and unmatched returns). Do NOT handle unknown/already-returned returns (those go to T10c).",
+   "rules": [
+    "R-48"
+   ],
+   "outputs": [
+    "allocations.csv"
+   ],
+   "files": [
+    "clubadmin/payments.py"
+   ],
+   "depends_on": [
+    "T10aa",
+    "T10ab",
+    "T10ac"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "split_depth": 1,
+   "parent": "T10",
+   "review_blocking": []
+  },
+  "T10c": {
+   "id": "T10c",
+   "title": "Handle unknown returns and write unmatched.csv (R-48 part 3)",
+   "description": "Handle the remaining return cases per R-48: for unknown returns (reference does not match RETURN+booking_id pattern, or the booking_id does not exist) and already-returned payments (the booking was already reversed), add them to unmatched.csv with reason=unknown_return. Write unmatched.csv with all unmatched lines including these unknown_return entries. Ensure the final unmatched.csv is complete and consistent with the allocations.csv produced by T10b. This ticket also ensures open_items.csv reflects the return_fee items and restored amounts from T10b.",
+   "rules": [
+    "R-48"
+   ],
+   "outputs": [
+    "unmatched.csv"
+   ],
+   "files": [
+    "clubadmin/payments.py"
+   ],
+   "depends_on": [
+    "T10b"
+   ],
+   "status": "merged",
+   "attempts": 1,
+   "split_depth": 1,
+   "parent": "T10",
+   "review_blocking": []
+  },
+  "T10aa": {
+   "id": "T10aa",
+   "title": "Identify return bank lines and extract booking references (R-48 part 1)",
+   "description": "From the bank lines processed by T09, identify lines that are returns: negative bank CSV lines or CAMT entries with RvslInd=true. For each such line, extract the RETURN keyword followed by a booking_id from the reference. This ticket must correctly identify all return lines and parse the returned booking_id. Currently the process_returns function in payments.py does not correctly identify all returns because it processes all bank lines (including positive ones) and the regex pattern may not match all valid RETURN references. The ticket must: (1) filter bank lines to only those with amount < 0 or is_return=True, (2) extract the returned booking_id using regex RETURN followed by a booking_id (case-insensitive), (3) validate that the returned booking_id exists in the allocations from T09, (4) classify each return as: known return (referenced booking_id was matched/allocated by T09 and not yet returned), unmatched return (referenced booking_id was unmatched), already-returned (referenced booking_id was already reversed), or unknown return (reference does not contain RETURN+booking_id or booking_id does not exist). The ticket must NOT modify allocations, open_items, or unmatched.csv - it only identifies and classifies returns and builds an internal mapping of returned bookings. The current code fails because it does not properly track which bookings have been returned, leading to duplicate return processing.",
+   "rules": [
+    "R-48"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/payments.py"
+   ],
+   "depends_on": [
+    "T09"
+   ],
+   "status": "merged",
+   "attempts": 21,
+   "split_depth": 2,
+   "parent": "T10a",
+   "progress": [
+    [
+     4,
+     0,
+     -2
+    ],
+    [
+     4,
+     -8,
+     -3
+    ],
+    [
+     4,
+     0,
+     -2
+    ],
+    [
+     4,
+     0,
+     -2
+    ],
+    [
+     4,
+     0,
+     -2
+    ],
+    [
+     4,
+     0,
+     -2
+    ],
+    [
+     5,
+     0,
+     -1
+    ],
+    [
+     5,
+     0,
+     -1
+    ],
+    [
+     5,
+     0,
+     -1
+    ],
+    [
+     5,
+     0,
+     -1
+    ],
+    [
+     5,
+     0,
+     -1
+    ],
+    [
+     5,
+     0,
+     -1
+    ],
+    [
+     5,
+     0,
+     -3
+    ],
+    [
+     5,
+     0,
+     -3
+    ],
+    [
+     5,
+     0,
+     -3
+    ],
+    [
+     6,
+     0,
+     -1
+    ],
+    [
+     4,
+     -4,
+     -3
+    ],
+    [
+     6,
+     0,
+     -1
+    ],
+    [
+     6,
+     0,
+     -1
+    ],
+    [
+     11,
+     0,
+     -1
+    ]
+   ],
+   "cont": "a6b7325483badcce07a713987e878f9ce7d57a72",
+   "review_blocking": []
+  },
+  "T10ab": {
+   "id": "T10ab",
+   "title": "Undo allocations and restore open items for known returns (R-48 part 2)",
+   "description": "For each known return identified in T10aa, undo the allocations of the returned payment: make open items open again by restoring their amount_open, and remove any credit that was created by the returned payment. The current code in process_returns does not correctly restore open items because it looks for items by (year, kind) but there may be multiple items with the same year and kind. It also does not properly handle the case where the returned payment was a family payment (R-41) or a multiple-member payment (R-45). The ticket must: (1) for each allocation of the returned booking, find the corresponding open item for that member and restore the amount_open by adding back the allocated amount, (2) remove credit allocations created by the returned payment, (3) track which members received credit from the returned payment so that credit can be removed. The ticket must not add return_fee items yet - that is handled in T10ac.",
+   "rules": [
+    "R-48"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/payments.py"
+   ],
+   "depends_on": [
+    "T10aa"
+   ],
+   "status": "merged",
+   "attempts": 8,
+   "split_depth": 2,
+   "parent": "T10a",
+   "progress": [
+    [
+     7,
+     0,
+     -2
+    ],
+    [
+     7,
+     0,
+     -2
+    ],
+    [
+     7,
+     0,
+     -2
+    ],
+    [
+     10,
+     0,
+     -2
+    ],
+    [
+     21,
+     0,
+     -2
+    ],
+    [
+     22,
+     -3,
+     -1
+    ]
+   ],
+   "cont": "64811a2993de9b228ec7e3423da295531b5ea2cc",
+   "review_blocking": []
+  },
+  "T10ac": {
+   "id": "T10ac",
+   "title": "Add return_fee items and handle unmatched returns (R-48 part 3)",
+   "description": "For each known return (not unmatched, not already-returned, not unknown), add a return_fee item of return_fee from config dated on the return date, for the member with the lowest member_id among the members the returned payment was allocated to. If the returned payment was unmatched, only its booking is reversed without fee. Unknown returns or already-returned payments must be listed in unmatched.csv with reason unknown_return. The current code fails because: (1) it adds return_fee items but does not correctly identify the lowest member_id among all members the payment was allocated to, (2) it does not properly handle already-returned bookings (should not add fee again), (3) the unmatched list may contain duplicates or miss entries. The ticket must: (1) find the lowest member_id from the original allocations of the returned booking, (2) create a return_fee OpenItem with the correct amount and date, (3) add entries to unmatched.csv for unknown and already-returned returns. This is the final ticket that completes R-48 implementation.",
+   "rules": [
+    "R-48"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/payments.py"
+   ],
+   "depends_on": [
+    "T10ab"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "split_depth": 2,
+   "parent": "T10a",
+   "review_blocking": [],
+   "progress": [
+    [
+     22,
+     0,
+     -1
+    ]
+   ],
+   "cont": "4901fe95ac8e0eb84e7b2666b6f225e91e4afdc8"
+  },
+  "C21": {
+   "id": "C21",
+   "title": "Detect donations in bank payments (R-39, F-25)",
+   "description": "Implement R-39: Before R-40 matching, check if a received payment (amount > 0) has normalised reference or normalised sender (R-11) containing the word \"spende\" or \"donation\". Such payments are donations - they pay no items and create no credit. Write F-25 donations.csv with columns: booking_id, date, amount, sender, in processing order. The donation detection must happen in the payments matching flow (payments.py) before R-40 is applied. Donations are excluded from allocation, unmatched, and credit tracking.",
+   "rules": [
+    "R-39"
+   ],
+   "outputs": [
+    "donations.csv"
+   ],
+   "files": [
+    "clubadmin/payments.py",
+    "clubadmin/main.py"
+   ],
+   "depends_on": [
+    "T07",
+    "T08"
+   ],
+   "status": "merged",
+   "attempts": 2,
+   "progress": [
+    [
+     9,
+     -8,
+     -1
+    ]
+   ],
+   "cont": "3006df7ec6d1080da18e62b7e7ecf44a2737bdc0",
+   "review_blocking": []
+  },
+  "C22": {
+   "id": "C22",
+   "title": "Handle donation returns and journal entry (R-48, R-51 #8)",
+   "description": "Implement R-48 extension for donations: a return (R-48) of a donation reverses the journal entry #8 (debit 1020, credit 3300) of the original donation, with text \"Return <booking_id of the return line>\" on the return date. No return fee is added. The donation is removed from F-25 donations.csv. The return line itself goes to unmatched.csv with reason \"unknown_return\" only if it does not refer to a known donation. In bookkeeping.py, add journal entry #8 for donations: debit 1020, credit 3300, payment date, text \"Donation <booking_id>\". For R-48 returns of donations, create reverse entry #9 (debit 3300, credit 1020) without return fee. Pass donations data to bookkeeping.py and main.py.",
+   "rules": [
+    "R-48",
+    "R-51"
+   ],
+   "outputs": [],
+   "files": [
+    "clubadmin/bookkeeping.py",
+    "clubadmin/payments.py",
+    "clubadmin/main.py"
+   ],
+   "depends_on": [
+    "C21",
+    "T10"
+   ],
+   "status": "open",
+   "attempts": 0
+  },
+  "C23": {
+   "id": "C23",
+   "title": "Add donations to report.json (F-70) and closing.json (F-32)",
+   "description": "F-70 report.json gets a new key \"donations\" = credit - debit of account 3300. F-32 closing.json income already includes account 3300 since it is in the 3000-3999 range. In report.py, compute the donations value from the journal entries (account 3300: credit - debit). Add \"donations\" key to the report.json output in main.py. Ensure closing.json income calculation already covers 3300 (it does, since the range 3000-3999 includes 3300).",
+   "rules": [
+    "R-51"
+   ],
+   "outputs": [
+    "report.json"
+   ],
+   "files": [
+    "clubadmin/report.py",
+    "clubadmin/main.py"
+   ],
+   "depends_on": [
+    "C22",
+    "T16"
+   ],
+   "status": "open",
+   "attempts": 0
+  }
+ },
+ "merged": 23,
+ "known_failing": [],
+ "events": [],
+ "main_fails": [],
+ "splits": 2
+}

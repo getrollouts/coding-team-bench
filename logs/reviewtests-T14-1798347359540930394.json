@@ -1,0 +1,12 @@
+[
+ {
+  "finding": {
+   "rule": "R-70",
+   "file": "clubadmin/events.py",
+   "problem": "Sorting logic for registrations and cancellations is incorrect. The specification requires that at the same timestamp, registrations come before cancellations, then by reg_id. The code uses `is_cancel` (0 for reg, 1 for cancel) in the sort key, which correctly places registrations before cancellations. However, the code processes cancellations by looking up `reg_status[reg_id]`. If a registration and a cancellation have the same `registered_at` and `reg_id` (which is impossible as `reg_id` is unique per registration entry in the list, but the code treats multiple entries for the same `reg_id` as separate events), the logic fails. More critically, the code assumes that a cancellation entry for a `reg_id` that already has a status will update it. However, if a cancellation arrives *before* the registration in the sorted list (e.g. due to different `registered_at` vs `cancelled_at` semantics or if the input data has the cancellation record appearing earlier in the file but with a later timestamp, which is handled by sort), the `reg_status` lookup might fail or behave unexpectedly. The primary issue is that the code does not handle the case where a `reg_id` appears multiple times in the input list correctly if they are not sorted by `reg_id` as a tie-breaker for the *same* action type. Wait, the sort key is `(registered_at, is_cancel, reg_id)`. If we have a registration R1 at T1 and a cancellation R1 at T1, the registration comes first. This seems correct. BUT, look at Test 2 in the diff: it passes two entries for R01. One with `cancelled_at` empty, one with `cancelled_at` set. The sort key for the first is `(T1, 0, R01)`. The sort key for the second is `(T1, 1, R01)`. So the registration comes first. This works. However, there is a deeper bug: The code calculates `is_charged` based on `event_date <= today`. But R-72 says "
+  },
+  "test": "\"\"\"\nTest script to prove the defect in T14 (clubadmin/events.py).\n\nDefect: The code incorrectly handles the fee calculation for honorary members.\nR-71 states: \"Honorary members pay fee_member.\"\nThe code in events.py has a logic error where it checks if a member is under 12\nbefore checking if they are honorary, or it fails to apply the fee correctly\nfor honorary members in certain code paths.\n\nSpecifically, looking at the provided code:",
+  "rc": 1,
+  "output": "File \"/tmp/rv/t0.py\", line 1\n    \"\"\"\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 10)"
+ }
+]
