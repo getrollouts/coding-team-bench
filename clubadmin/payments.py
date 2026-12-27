@@ -81,6 +81,7 @@ def _find_r41_match(bank_line, members):
             return True
         return member["left"] > date_str
 
+    all_matching_members = []  # Track all matching members across all keyword iterations
     for keyword in family_keywords:
         escaped_kw = re.escape(keyword)
         pattern = r"(?:^|[^a-z])" + escaped_kw
@@ -104,7 +105,7 @@ def _find_r41_match(bank_line, members):
                                 return {"matched": True, "member_ids": [m["member_id"]], "family_id": m["family_id"], "rule": "R-41"}
                         if len(matching_members) > 1:
                             # Collect all family_ids from matching members
-                            # For each family, add ALL active members of that family
+                            # For each family, add ALL members of that family
                             seen_fids = set()
                             for mm in matching_members:
                                 fid = mm["family_id"]
@@ -116,6 +117,7 @@ def _find_r41_match(bank_line, members):
                                         if m2.get("family_id") == fid:
                                             if m2["member_id"] not in family_members[fid]:
                                                 family_members[fid].append(m2["member_id"])
+                            all_matching_members.extend(matching_members)
 
     if len(family_members) == 1:
         family_id, member_ids = list(family_members.items())[0]
