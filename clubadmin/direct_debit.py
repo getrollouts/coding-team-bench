@@ -8,6 +8,9 @@ from clubadmin.data_types import Mandate, Collection
 
 NS = "urn:iso:std:iso:20022:tech:xsd:pain.008.001.08"
 
+# Register the namespace so tostring uses a clean default namespace
+ET.register_namespace("", NS)
+
 
 def _get(obj, key, default=None):
     if isinstance(obj, dict):
@@ -18,6 +21,25 @@ def _get(obj, key, default=None):
 def _make(tag, text=None):
     """Create an element with the given tag in the pain namespace."""
     return Element(f"{{{NS}}}{tag}", text=text or "")
+
+
+def _indent(elem, level=0):
+    """Add indentation to XML tree for pretty printing."""
+    i = "\n" + level * "  "
+    if len(elem):
+        if not elem.text or not elem.text.strip():
+            elem.text = i + "  "
+        if not elem.tail or not elem.tail.strip():
+            elem.tail = i
+        for child in elem:
+            _indent(child, level + 1)
+        if not child.tail or not child.tail.strip():
+            child.tail = i
+    else:
+        if level and (not elem.tail or not elem.tail.strip()):
+            elem.tail = i
+    if not level:
+        elem.tail = "\n"
 
 
 def process_direct_debit(
@@ -60,8 +82,6 @@ def process_direct_debit(
             members_dict[mid] = m
 
     # R-80: Find active mandates per member
-    # A mandate is active if: status=active, signed <= today,
-    # member has not left before collection_date
     best_mandates = {}
     for mand in mandates:
         mid = _get(mand, "member_id", "")
@@ -78,7 +98,6 @@ def process_direct_debit(
         
         left = _get(member, "left", "")
         if left and left < collection_date:
-            # Member left before collection_date, skip
             continue
         
         if mid not in best_mandates:
@@ -90,7 +109,6 @@ def process_direct_debit(
         mands = best_mandates[mid]
         if not mands:
             continue
-        # Sort by signed descending, then mandate_id descending
         mands.sort(
             key=lambda m: (_get(m, "signed", ""), _get(m, "mandate_id", "")),
             reverse=True
@@ -105,8 +123,8 @@ def process_direct_debit(
     # R-81: Collect exact amount for members with active mandate and amount > 0
     # Exclude members who were in a returned payment
     collections_list = []
-    frst_members = []  # (member_id, amount, mandate)
-    rcuur_members = []  # (member_id, amount, mandate)
+    frst_members = []
+    rcuur_members = []
     
     for mid in sorted(owed_dict.keys()):
         if mid in returned_members:
@@ -117,7 +135,6 @@ def process_direct_debit(
         if amount <= 0:
             continue
         mand = best_mandates[mid]
-        # R-82: FRST if no line in collections_prev.csv for this mandate_id, else RCUR
         seq = "RCUR" if _get(mand, "mandate_id", "") in collections_prev_set else "FRST"
         if seq == "FRST":
             frst_members.append((mid, amount, mand))
@@ -129,7 +146,6 @@ def process_direct_debit(
         return "", []
 
     # Build XML
-    # Root element: Document wrapped in CstmrDrctDbtInitn
     root = Element(f"{{{NS}}}Document")
     cstmr = SubElement(root, f"{{{NS}}}CstmrDrctDbtInitn")
 
@@ -166,7 +182,6 @@ def process_direct_debit(
 
         SubElement(pmt_inf, f"{{{NS}}}ReqdColltnDt").text = collection_date
 
-        # Creditor
         cdtr = SubElement(pmt_inf, f"{{{NS}}}Cdtr")
         SubElement(cdtr, f"{{{NS}}}Nm").text = _get(creditor, "name", "SC Example")
 
@@ -180,42 +195,34 @@ def process_direct_debit(
         othr = SubElement(prvt_id, f"{{{NS}}}Othr")
         SubElement(othr, f"{{{NS}}}Id").text = _get(creditor, "creditor_id", "")
 
-        # Transactions sorted by member_id
         for mid, amount, mand in member_list:
             tx_info = SubElement(pmt_inf, f"{{{NS}}}DrctDbtTxInf")
 
-            # PmtId
             pmt_id = SubElement(tx_info, f"{{{NS}}}PmtId")
             e2e_id = SubElement(pmt_id, f"{{{NS}}}EndToEndId")
             e2e_id.text = f"{mid}-{year}"
 
-            # Instructed amount
             instd_amt = SubElement(tx_info, f"{{{NS}}}InstdAmt")
             instd_amt.text = f"{amount:.2f}"
             instd_amt.attrib["Ccy"] = "CHF"
 
-            # Mandate related info
             drct_dbt_tx = SubElement(tx_info, f"{{{NS}}}DrctDbtTx")
             mndt_rltd_inf = SubElement(drct_dbt_tx, f"{{{NS}}}MndtRltdInf")
             SubElement(mndt_rltd_inf, f"{{{NS}}}MndtId").text = _get(mand, "mandate_id", "")
             SubElement(mndt_rltd_inf, f"{{{NS}}}DtOfSgntr").text = _get(mand, "signed", "")
 
-            # Debtor
             dbtr = SubElement(tx_info, f"{{{NS}}}Dbtr")
             member_name = _get_member_name(members, mid)
             SubElement(dbtr, f"{{{NS}}}Nm").text = member_name
 
-            # Debtor account
             dbtr_acct = SubElement(tx_info, f"{{{NS}}}DbtrAcct")
             dbtr_acct_id = SubElement(dbtr_acct, f"{{{NS}}}Id")
             SubElement(dbtr_acct_id, f"{{{NS}}}IBAN").text = _get(mand, "iban", "")
 
-            # Debtor agent
             dbtr_agt = SubElement(tx_info, f"{{{NS}}}DbtrAgt")
             fin_instn_id = SubElement(dbtr_agt, f"{{{NS}}}FinInstnId")
             SubElement(fin_instn_id, f"{{{NS}}}BICFi").text = ""
 
-            # Record collection
             collections_list.append(Collection(
                 mandate_id=_get(mand, "mandate_id", ""),
                 member_id=mid,
@@ -223,9 +230,9 @@ def process_direct_debit(
                 amount=amount,
             ))
 
+    _indent(root)
     xml_str = tostring(root, encoding="unicode", xml_declaration=True)
-    # Ensure proper XML declaration format
-    xml_str = xml_str.replace("encoding='utf-8'", 'encoding="UTF-8"')
+    xml_str = xml_str.replace("encoding=\'utf-8\'", 'encoding="UTF-8"')
 
     return xml_str, collections_list
 
