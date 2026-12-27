@@ -3,6 +3,7 @@ import json
 import os
 import dataclasses
 from typing import List, Dict, Any, Tuple
+import sys
 
 from clubadmin.data_types import PrivacyRequest, PrivacyLogEntry
 
@@ -27,6 +28,7 @@ def process_privacy_requests(
     reminders: List[Dict[str, Any]],
     events: List[Dict[str, Any]],
     config: Dict[str, Any],
+    members_current: List[Dict[str, Any]] = None,
 ) -> tuple:
     """Process privacy requests (access and deletion)."""
     privacy_log = []
@@ -231,6 +233,23 @@ def process_privacy_requests(
                 m["city"] = ""
                 m["email"] = ""
                 m["iban"] = ""
+
+            # Also update members_current if provided
+            if members_current:
+                for idx, mc in enumerate(members_current):
+                    if _get(mc, "member_id", "") == mid:
+                        if is_dc:
+                            members_current[idx] = dataclasses.replace(
+                                mc, first_name="deleted", last_name="",
+                                street="", zip="", city="", email="", iban="")
+                        else:
+                            mc["first_name"] = "deleted"
+                            mc["last_name"] = ""
+                            mc["street"] = ""
+                            mc["zip"] = ""
+                            mc["city"] = ""
+                            mc["email"] = ""
+                            mc["iban"] = ""
 
             # No privacy file for deleted members
             privacy_log.append(PrivacyLogEntry(

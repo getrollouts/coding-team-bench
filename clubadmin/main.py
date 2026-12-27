@@ -73,19 +73,6 @@ def run_batch(input_dir: str, output_dir: str):
         print(f"Warning: members processing failed: {e}", file=sys.stderr)
 
     try:
-        rows = [{"member_id": m.member_id, "first_name": m.first_name,
-                 "last_name": m.last_name, "birth_date": m.birth_date,
-                 "street": m.street, "zip": m.zip, "city": m.city,
-                 "email": m.email, "iban": m.iban, "family_id": m.family_id,
-                 "status": m.status, "joined": m.joined, "left": m.left}
-                for m in members_current]
-        write_csv(os.path.join(output_dir, "members_current.csv"), rows,
-                  ["member_id", "first_name", "last_name", "birth_date", "street",
-                   "zip", "city", "email", "iban", "family_id", "status", "joined", "left"])
-    except Exception as e:
-        print(f"Warning: writing members_current.csv failed: {e}", file=sys.stderr)
-
-    try:
         rows = [{"change_id": r.change_id, "member_id": r.member_id,
                  "field": r.field, "reason": r.reason}
                 for r in rejected_changes]
@@ -192,11 +179,19 @@ def run_batch(input_dir: str, output_dir: str):
         print(f"Warning: writing donations.csv failed: {e}", file=sys.stderr)
 
     try:
-        rows = [{"booking_id": a.booking_id, "date": a.date,
-                 "member_id": a.member_id, "rule": a.rule,
-                 "item_year": a.item_year, "item_kind": a.item_kind,
-                 "amount": f"{a.amount:.2f}"}
-                for a in allocations]
+        from collections import defaultdict
+        agg = defaultdict(lambda: {"date": "", "amount": 0.0})
+        for a in allocations:
+            key = (a.booking_id, a.member_id, a.rule, a.item_year, a.item_kind)
+            agg[key]["date"] = a.date
+            agg[key]["amount"] += a.amount
+        rows = [{"booking_id": k[0], "date": v["date"],
+                 "member_id": k[1], "rule": k[2],
+                 "item_year": k[3], "item_kind": k[4],
+                 "amount": f"{v['amount']:.2f}"}
+                for k, v in agg.items()]
+        item_kind_order = {"fee": 0, "event": 1, "credit": 2, "reminder_fee": 3}
+        rows.sort(key=lambda r: (r["date"], r["booking_id"], r["member_id"], r["item_year"], item_kind_order.get(r["item_kind"], 9), r["rule"]))
         write_csv(os.path.join(output_dir, "allocations.csv"), rows,
                   ["booking_id", "date", "member_id", "rule", "item_year",
                    "item_kind", "amount"])
@@ -234,6 +229,8 @@ def run_batch(input_dir: str, output_dir: str):
                  "date": o.date, "amount_original": f"{o.amount_original:.2f}",
                  "amount_open": f"{o.amount_open:.2f}"}
                 for o in open_items if o.amount_open > 0]
+        kind_order = {"fee": 0, "event": 1, "reminder_fee": 2, "credit": 3}
+        rows.sort(key=lambda r: (r["member_id"], r["year"], kind_order.get(r["kind"], 9), r["date"]))
         write_csv(os.path.join(output_dir, "open_items.csv"), rows,
                   ["member_id", "year", "kind", "date", "amount_original", "amount_open"])
     except Exception as e:
@@ -276,6 +273,8 @@ def run_batch(input_dir: str, output_dir: str):
                  "date": o.date, "amount_original": f"{o.amount_original:.2f}",
                  "amount_open": f"{o.amount_open:.2f}"}
                 for o in open_items if o.amount_open > 0]
+        kind_order = {"fee": 0, "event": 1, "reminder_fee": 2, "credit": 3}
+        rows.sort(key=lambda r: (r["member_id"], r["year"], kind_order.get(r["kind"], 9), r["date"]))
         write_csv(os.path.join(output_dir, "open_items.csv"), rows,
                   ["member_id", "year", "kind", "date", "amount_original", "amount_open"])
     except Exception as e:
@@ -393,7 +392,7 @@ def run_batch(input_dir: str, output_dir: str):
         from clubadmin.privacy import process_privacy_requests
         privacy_log, _updated_members, _privacy_files = process_privacy_requests(
             privacy_requests, members, audit_entries, fees,
-            allocations, open_items, reminders, [], config
+            allocations, open_items, reminders, events_data, config, members_current
         )
     except Exception as e:
         print(f"Warning: privacy processing failed: {e}", file=sys.stderr)
@@ -403,10 +402,24 @@ def run_batch(input_dir: str, output_dir: str):
                  "member_id": p.member_id, "type": p.type,
                  "result": p.result}
                 for p in privacy_log]
+        rows.sort(key=lambda r: (r["date"], r["request_id"]))
         write_csv(os.path.join(output_dir, "privacy_log.csv"), rows,
                   ["request_id", "date", "member_id", "type", "result"])
     except Exception as e:
         print(f"Warning: writing privacy_log.csv failed: {e}", file=sys.stderr)
+
+    try:
+        rows = [{"member_id": m.member_id, "first_name": m.first_name,
+                 "last_name": m.last_name, "birth_date": m.birth_date,
+                 "street": m.street, "zip": m.zip, "city": m.city,
+                 "email": m.email, "iban": m.iban, "family_id": m.family_id,
+                 "status": m.status, "joined": m.joined, "left": m.left}
+                for m in members_current]
+        write_csv(os.path.join(output_dir, "members_current.csv"), rows,
+                  ["member_id", "first_name", "last_name", "birth_date", "street",
+                   "zip", "city", "email", "iban", "family_id", "status", "joined", "left"])
+    except Exception as e:
+        print(f"Warning: writing members_current.csv failed: {e}", file=sys.stderr)
 
     try:
         rows = [{"date": a.date, "change_id": a.change_id, "member_id": a.member_id,
