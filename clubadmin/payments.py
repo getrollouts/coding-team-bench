@@ -348,6 +348,8 @@ def allocate_payments(bank_lines, open_items, config, credits_prev, today, year)
     for bank_line in sorted_lines:
         if bank_line.amount < 0:
             continue
+        if getattr(bank_line, "is_return", False):
+            continue
         result = match_payment(bank_line, members, open_items)
         if not result.get("matched", False):
             unmatched_list.append(Unmatched(
@@ -493,7 +495,6 @@ def allocate_payments(bank_lines, open_items, config, credits_prev, today, year)
     return allocations, unmatched_list, credits_list, owed_list
 
 
-
 class Owe:
     def __init__(self, member_id, amount):
         self.member_id = member_id
@@ -502,7 +503,16 @@ class Owe:
 
 def process_returns(bank_lines, allocations, open_items, unmatched_list, config):
     """R-48: Process returns. A negative bank line or CAMT entry with RvslInd=true
-    whose reference contains RETURN followed by a booking_id reverses that payment."""
+    whose reference contains RETURN followed by a booking_id reverses that payment.
+    
+    This function:
+    1. Filters bank lines to only those with amount < 0 or is_return=True
+    2. Extracts the returned booking_id using regex RETURN followed by a booking_id
+    3. Validates that the returned booking_id exists in allocations
+    4. Tracks which bookings have been returned to avoid duplicates
+    5. For known returns: reverses allocations, adds return_fee items
+    6. For unknown returns: adds to unmatched_list with reason 'unknown_return'
+    """
     booking_allocations = defaultdict(list)
     for alloc in allocations:
         if alloc.rule == "R-48":
@@ -517,13 +527,19 @@ def process_returns(bank_lines, allocations, open_items, unmatched_list, config)
 
     sorted_lines = sorted(bank_lines, key=lambda l: (l.date, l.booking_id))
 
+    # Regex pattern to match RETURN followed by a booking_id
+    # Handles: RETURN B1, RETURN-B1, RETURNB1, etc.
+    return_pattern = re.compile(r'RETURN[-\s]?(\S+)', re.IGNORECASE)
+
     for bank_line in sorted_lines:
-        if bank_line.amount >= 0:
+        # Filter: only process lines that are returns (negative amount OR is_return=True)
+        if bank_line.amount >= 0 and not getattr(bank_line, "is_return", False):
             continue
 
         ref = bank_line.reference
-        return_match = re.search(r'RETURN\s+(\S+)', ref, re.IGNORECASE)
+        return_match = return_pattern.search(ref)
         if not return_match:
+            # No RETURN keyword found - unknown return
             unmatched_list.append(Unmatched(
                 booking_id=bank_line.booking_id,
                 date=bank_line.date,
@@ -536,7 +552,9 @@ def process_returns(bank_lines, allocations, open_items, unmatched_list, config)
 
         returned_id = return_match.group(1).upper()
 
+        # Check if the returned booking exists and hasn't been returned yet
         if returned_id not in booking_allocations or returned_id in returned_bookings:
+            # Either the booking doesn't exist, was unmatched, or was already returned
             unmatched_list.append(Unmatched(
                 booking_id=bank_line.booking_id,
                 date=bank_line.date,
@@ -551,7 +569,10 @@ def process_returns(bank_lines, allocations, open_items, unmatched_list, config)
 
         original_allocs = booking_allocations[returned_id]
 
-        if original_allocs:
+        # Check if the original payment was matched (had allocations)
+        is_matched = len(original_allocs) > 0
+
+        if is_matched:
             member_ids = sorted(set(a.member_id for a in original_allocs))
             lowest_mid = member_ids[0]
         else:
@@ -576,7 +597,8 @@ def process_returns(bank_lines, allocations, open_items, unmatched_list, config)
                 amount=-alloc.amount
             ))
 
-        # Add return_fee item if the original payment was matched
+        # Add return_fee item only if the original payment was matched (R-48)
+        # If the returned payment was unmatched, no fee is added
         if lowest_mid is not None:
             return_fee = config.get("return_fee", 5.0)
             return_date = bank_line.date
