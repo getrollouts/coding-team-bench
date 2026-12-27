@@ -395,3 +395,4 @@ class AnnualReport:
     open_previous_years: float
     event_income: float
     unassigned_receipts: float
+    donations: float
