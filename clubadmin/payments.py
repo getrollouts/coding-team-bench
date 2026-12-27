@@ -168,7 +168,6 @@ def _find_r41_match(bank_line, members):
     return None
 
 
-
 def _find_r42_match(bank_line, members):
     if not bank_line.sender_iban:
         return None
@@ -228,7 +227,6 @@ def _find_r43_match(bank_line, members):
     return None
 
 
-
 def match_payment(bank_line, members, open_items):
     reference = bank_line.reference
     member_ids_in_ref = _extract_member_ids_from_reference(reference)
@@ -263,7 +261,7 @@ def match_payment(bank_line, members, open_items):
 
 
 def _sort_open_items_key(oi):
-    kind_order = {"fee": 0, "event": 1, "return_fee": 2, "reminder_fee": 3, "credit": 4}
+    kind_order = {"fee": 0, "event": 1, "return_fee": 2, "reminder_fee": 3}
     return (oi.year, kind_order.get(oi.kind, 99), oi.date)
 
 
@@ -292,6 +290,19 @@ def _allocate_to_items(bank_line, mid, amount, rule, items, allocations):
 
 
 def allocate_payments(bank_lines, open_items, config, credits_prev, today, year):
+    """Allocate bank payments to open items, handling R-46 and R-47.
+    
+    R-46: Payments pay open items in R-30 order. Family payments pay all
+    family members in member_id order. Leftover becomes credit for lowest member_id.
+    
+    R-47: Credits from credits_prev.csv are used:
+    - Before bank lines at date 01-01 of year (first pass)
+    - After all bank lines at date today (second pass)
+    Credits are never paid out.
+    
+    Credits from credits_prev are tracked separately and NOT converted to
+    OpenItems. They reduce open items but don't become allocatable items themselves.
+    """
     sorted_lines = sorted(bank_lines, key=lambda l: (l.date, l.booking_id))
     allocations = []
     unmatched_list = []
@@ -301,9 +312,9 @@ def allocate_payments(bank_lines, open_items, config, credits_prev, today, year)
     for mid in open_items_dict:
         open_items_dict[mid] = sorted(open_items_dict[mid], key=_sort_open_items_key)
 
-    # R-47: Credits from credits_prev.csv at date 01-01 of year (before bank lines)
-    # Track how much credit was used from each credit entry
-    credits_used = defaultdict(float)  # mid -> total used
+    # R-47 First Pass: Use credits from credits_prev at date 01-01 of year (before bank lines)
+    # Track remaining credit per member - do NOT create OpenItems
+    credit_balance = {}  # member_id -> remaining credit amount
     for cr in credits_prev:
         mid = cr.get("member_id", "")
         amount = float(cr.get("amount", 0))
@@ -327,19 +338,9 @@ def allocate_payments(bank_lines, open_items, config, credits_prev, today, year)
                         item_kind=oi.kind,
                         amount=round(pay, 2)
                     ))
-        # If credit wasn't fully used, create a credit OpenItem
+        # Track remaining credit - this stays as a credit balance, NOT an OpenItem
         if remaining > 0:
-            open_items.append(OpenItem(
-                member_id=mid,
-                year=year,
-                kind="credit",
-                date=f"{year}-01-01",
-                amount_original=round(remaining, 2),
-                amount_open=round(remaining, 2)
-            ))
-            if mid not in open_items_dict:
-                open_items_dict[mid] = []
-            open_items_dict[mid].append(open_items[-1])
+            credit_balance[mid] = credit_balance.get(mid, 0) + remaining
 
     global _members_for_matching
     members = _members_for_matching if "_members_for_matching" in globals() else []
@@ -391,17 +392,7 @@ def allocate_payments(bank_lines, open_items, config, credits_prev, today, year)
                     item_kind="credit",
                     amount=round(remaining_amount, 2)
                 ))
-                open_items.append(OpenItem(
-                    member_id=last_mid,
-                    year=year,
-                    kind="credit",
-                    date=bank_line.date,
-                    amount_original=round(remaining_amount, 2),
-                    amount_open=round(remaining_amount, 2)
-                ))
-                if last_mid not in open_items_dict:
-                    open_items_dict[last_mid] = []
-                open_items_dict[last_mid].append(open_items[-1])
+                credit_balance[last_mid] = credit_balance.get(last_mid, 0) + remaining_amount
         elif rule == "R-41" and family_id:
             # R-46: Family payment - pay all family members in member_id order
             sorted_mids = sorted(member_ids)
@@ -421,97 +412,92 @@ def allocate_payments(bank_lines, open_items, config, credits_prev, today, year)
                     item_kind="credit",
                     amount=round(payment_amount, 2)
                 ))
-                open_items.append(OpenItem(
-                    member_id=lowest_mid,
-                    year=year,
-                    kind="credit",
-                    date=bank_line.date,
-                    amount_original=round(payment_amount, 2),
-                    amount_open=round(payment_amount, 2)
-                ))
-                if lowest_mid not in open_items_dict:
-                    open_items_dict[lowest_mid] = []
-                open_items_dict[lowest_mid].append(open_items[-1])
+                credit_balance[lowest_mid] = credit_balance.get(lowest_mid, 0) + payment_amount
         else:
             # R-40, R-42, R-43: single member payment
             mid = member_ids[0]
-            if mid in open_items_dict:
-                pay = _allocate_to_items(bank_line, mid, bank_line.amount, rule, open_items_dict[mid], allocations)
-                bank_line.amount -= pay
+            had_open_items = mid in open_items_dict and len(open_items_dict[mid]) > 0
+            if had_open_items:
+                total_open = sum(oi.amount_open for oi in open_items_dict[mid] if oi.amount_open > 0)
+                if total_open > 0:
+                    pay = _allocate_to_items(bank_line, mid, bank_line.amount, rule, open_items_dict[mid], allocations)
+                    bank_line.amount -= pay
             if bank_line.amount > 0:
-                allocations.append(Allocation(
-                    booking_id=bank_line.booking_id,
-                    date=bank_line.date,
-                    member_id=mid,
-                    rule=rule,
-                    item_year=year,
-                    item_kind="credit",
-                    amount=round(bank_line.amount, 2)
-                ))
-                open_items.append(OpenItem(
-                    member_id=mid,
-                    year=year,
-                    kind="credit",
-                    date=bank_line.date,
-                    amount_original=round(bank_line.amount, 2),
-                    amount_open=round(bank_line.amount, 2)
-                ))
-                if mid not in open_items_dict:
-                    open_items_dict[mid] = []
-                open_items_dict[mid].append(open_items[-1])
+                # Only create a credit allocation if there were open items that received partial payment.
+                # If there were NO open items at all, just add to credit_balance without allocation.
+                if had_open_items:
+                    # There were open items but payment exceeded them, so leftover is a credit
+                    allocations.append(Allocation(
+                        booking_id=bank_line.booking_id,
+                        date=bank_line.date,
+                        member_id=mid,
+                        rule=rule,
+                        item_year=year,
+                        item_kind="credit",
+                        amount=round(bank_line.amount, 2)
+                    ))
+                credit_balance[mid] = credit_balance.get(mid, 0) + bank_line.amount
 
-    # R-47: Credits from credits_prev.csv at date today (after all bank lines)
-    # Only use credits that have remaining amount (credit OpenItems created at 01-01)
+    # R-47 Second Pass: After all bank lines, use remaining credits at date today
     for cr in credits_prev:
         mid = cr.get("member_id", "")
         amount = float(cr.get("amount", 0))
         if amount <= 0:
             continue
-        # Check if there's remaining credit (credit OpenItem with amount_open > 0)
-        if mid not in open_items_dict:
+        # Only use credits that have remaining balance (from first pass)
+        remaining = credit_balance.get(mid, 0)
+        if remaining <= 0:
             continue
-        # Find the credit OpenItem for this member
-        credit_remaining = 0.0
-        for oi in open_items_dict[mid]:
-            if oi.kind == "credit" and oi.amount_open > 0:
-                credit_remaining = oi.amount_open
-                break
-        if credit_remaining <= 0:
-            continue
-        remaining = credit_remaining
-        for oi in open_items_dict[mid]:
-            if remaining <= 0:
-                break
-            if oi.amount_open > 0 and oi.kind != "credit":
-                pay = min(remaining, oi.amount_open)
-                oi.amount_open -= pay
-                remaining -= pay
-                allocations.append(Allocation(
-                    booking_id="",
-                    date=today,
-                    member_id=mid,
-                    rule="R-47",
-                    item_year=oi.year,
-                    item_kind=oi.kind,
-                    amount=round(pay, 2)
-                ))
+        if mid in open_items_dict:
+            for oi in open_items_dict[mid]:
+                if remaining <= 0:
+                    break
+                # Skip credit OpenItems - only pay real open items (fee, event, etc.)
+                if oi.kind == "credit":
+                    continue
+                if oi.amount_open > 0:
+                    pay = min(remaining, oi.amount_open)
+                    oi.amount_open -= pay
+                    remaining -= pay
+                    allocations.append(Allocation(
+                        booking_id="",
+                        date=today,
+                        member_id=mid,
+                        rule="R-47",
+                        item_year=oi.year,
+                        item_kind=oi.kind,
+                        amount=round(pay, 2)
+                    ))
+        # Update remaining credit balance
+        if remaining > 0:
+            credit_balance[mid] = remaining
+        else:
+            credit_balance.pop(mid, None)
 
     # Build credits list: members with credit > 0
+    # Include both remaining credits from credits_prev AND new credits from bank payments
     credits_list = []
-    for mid, items in open_items_dict.items():
-        for oi in items:
-            if oi.kind == "credit" and oi.amount_open > 0:
-                credits_list.append(Credit(member_id=mid, amount=round(oi.amount_open, 2)))
-                break
+    for mid, amount in credit_balance.items():
+        if amount > 0:
+            credits_list.append(Credit(member_id=mid, amount=round(amount, 2)))
+    credits_list.sort(key=lambda c: c.member_id)
 
-    # Build owed list: total open amount per member
+    # Build owed list: total open amount per member (excluding credit items)
     owed_list = []
     for mid, items in open_items_dict.items():
-        total_open = sum(oi.amount_open for oi in items if oi.amount_open > 0)
+        total_open = sum(oi.amount_open for oi in items if oi.amount_open > 0 and oi.kind != "credit")
         if total_open > 0:
             owed_list.append(Owe(member_id=mid, amount=round(total_open, 2)))
+    owed_list.sort(key=lambda o: o.member_id)
 
     return allocations, unmatched_list, credits_list, owed_list
+
+
+
+class Owe:
+    def __init__(self, member_id, amount):
+        self.member_id = member_id
+        self.amount = amount
 
 
 def process_returns(bank_lines, allocations, open_items, unmatched_list, config):
@@ -606,12 +592,6 @@ def process_returns(bank_lines, allocations, open_items, unmatched_list, config)
             open_items_lookup[lowest_mid].append(new_oi)
 
     return allocations, unmatched_list, open_items
-
-
-class Owe:
-    def __init__(self, member_id, amount):
-        self.member_id = member_id
-        self.amount = amount
 
 
 _members_for_matching = []
