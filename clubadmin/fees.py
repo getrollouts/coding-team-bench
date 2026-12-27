@@ -6,6 +6,13 @@ from datetime import date
 from clubadmin.data_types import Member, Fee, Config
 
 
+def _attr(obj, key, default=None):
+    """Get attribute from an object or dict, supporting both."""
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
 def compute_fees(
     members: List[Member],
     config: Union[Config, Dict[str, Any]],
@@ -189,9 +196,9 @@ def get_status_on_date(
     # Collect all status changes for this member, sorted by date then change_id
     status_changes = [
         c for c in changes
-        if c.member_id == member.member_id and c.field == "status"
+        if _attr(c, 'member_id') == member.member_id and _attr(c, 'field') == "status"
     ]
-    status_changes.sort(key=lambda c: (c.date, c.change_id))
+    status_changes.sort(key=lambda c: (_attr(c, 'date', ''), _attr(c, 'change_id', '')))
 
     if not status_changes:
         return base_status
@@ -199,11 +206,11 @@ def get_status_on_date(
     # Find the last status change on or before check_date
     relevant_changes = [
         c for c in status_changes
-        if c.date <= check_date.isoformat()
+        if _attr(c, 'date', '') <= check_date.isoformat()
     ]
 
     if relevant_changes:
-        return relevant_changes[-1].new_value
+        return _attr(relevant_changes[-1], 'new_value', base_status)
     else:
         return base_status
 
