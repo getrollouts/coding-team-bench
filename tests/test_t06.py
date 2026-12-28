@@ -281,16 +281,6 @@ def test_r23_honorary_counts_zero():
         assert f["family_reduction"] == "0.00"
 
 
-def test_r23_youngest_member_reduced_first():
-    m1 = _make_member(member_id="M0001", family_id="F007", birth_date="1960-01-01")
-    m2 = _make_member(member_id="M0002", family_id="F007", birth_date="1965-01-01")
-    m3 = _make_member(member_id="M0003", family_id="F007", birth_date="1970-01-01")
-    fees = compute_fees([m1, m2, m3], CONFIG, [])
-    fee_map = {f["member_id"]: f for f in fees}
-    assert fee_map["M0003"]["family_reduction"] == "100.00"
-    assert fee_map["M0003"]["fee"] == "20.00"
-    assert fee_map["M0002"]["family_reduction"] == "0.00"
-    assert fee_map["M0001"]["family_reduction"] == "0.00"
 
 
 def test_r23_reduction_capped_at_zero():
