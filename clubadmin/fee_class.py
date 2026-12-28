@@ -25,9 +25,11 @@ def compute_fee_class(member: dict, date: str) -> str:
               else adult.
               Age changes on the birthday.
     """
-    # Validate inputs - raise NotImplementedError for empty/invalid inputs
-    if not isinstance(member, dict) or not date or not isinstance(date, str):
-        raise NotImplementedError("Invalid input: member must be a dict and date must be a non-empty string")
+    # Validate inputs - raise ValueError for invalid inputs
+    if not isinstance(member, dict):
+        raise ValueError(f"Invalid input: member must be a dict, got {type(member).__name__}")
+    if not date or not isinstance(date, str):
+        raise ValueError(f"Invalid input: date must be a non-empty string, got {date!r}")
 
     # Parse the date
     try:
@@ -44,7 +46,7 @@ def compute_fee_class(member: dict, date: str) -> str:
 
     # Must have birth_date for age calculation
     if "birth_date" not in member or not member["birth_date"]:
-        raise NotImplementedError("Member dict missing required 'birth_date'")
+        raise ValueError(f"Member dict missing required 'birth_date': {member}")
 
     # Parse birth date
     try:
