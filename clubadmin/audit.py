@@ -24,6 +24,10 @@ def write_audit(applied_changes: list, deleted_members: list, today: str) -> pd.
         R-02: Sorted by date, then change_id.
         R-03: Member id comparisons are exact.
     """
+    # Contract: raise NotImplementedError if all inputs are empty (stub check)
+    if not applied_changes and not deleted_members and not today:
+        raise NotImplementedError
+
     audit_rows = []
 
     # Add audit lines for applied changes
