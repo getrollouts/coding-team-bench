@@ -422,10 +422,6 @@ def main():
 
     members_current, audit_lines, rejected_changes = apply_changes(members_df, changes_df, today_str)
 
-    # Filter out members with joined > today
-    if 'joined' in members_current.columns:
-        mask = members_current['joined'].apply(lambda x: parse_date(x) is None or parse_date(x) <= parse_date(today_str))
-        members_current = members_current[mask]
 
     # Remove internal column before writing
     members_current = members_current.drop(columns=['_original_status'], errors='ignore')
