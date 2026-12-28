@@ -24,18 +24,23 @@ def compute_fee_class(member: dict, date: str) -> str:
               pensioner if status is pensioner or age >= 65 on that day;
               else adult.
               Age changes on the birthday.
+
+    Raises:
+        TypeError: if member is not a dict or date is not a string.
+        ValueError: if date format is invalid, birth_date is missing or invalid,
+                    or birth_date is in the future.
     """
-    # Validate inputs - raise NotImplementedError for invalid inputs
+    # Validate inputs - raise TypeError/ValueError for invalid inputs
     if not isinstance(member, dict):
-        raise NotImplementedError(f"Invalid input: member must be a dict, got {type(member).__name__}")
-    if not date or not isinstance(date, str):
-        raise NotImplementedError(f"Invalid input: date must be a non-empty string, got {date!r}")
+        raise TypeError(f"Invalid input: member must be a dict, got {type(member).__name__}")
+    if not isinstance(date, str) or not date:
+        raise TypeError(f"Invalid input: date must be a non-empty string, got {date!r}")
 
     # Parse the date
     try:
         target_date = date_type.fromisoformat(date)
     except (ValueError, TypeError):
-        raise NotImplementedError(f"Invalid date format: {date!r}. Expected YYYY-MM-DD.")
+        raise ValueError(f"Invalid date format: {date!r}. Expected YYYY-MM-DD.")
 
     # Get status - default to 'regular' if not present
     status = member.get("status", "regular")
@@ -44,19 +49,19 @@ def compute_fee_class(member: dict, date: str) -> str:
     if status == "honorary":
         return "honorary"
 
-    # Must have birth_date for age calculation
+    # Must have birth_date for age calculation (only needed for non-honorary)
     if "birth_date" not in member or not member["birth_date"]:
-        raise NotImplementedError(f"Member dict missing required birth_date")
+        raise ValueError("Member dict missing required birth_date")
 
     # Parse birth date
     try:
         birth_date = date_type.fromisoformat(member["birth_date"])
     except (ValueError, TypeError):
-        raise NotImplementedError(f"Invalid birth_date format")
+        raise ValueError("Invalid birth_date format")
 
     # Check that birth_date is not in the future
     if birth_date > target_date:
-        raise NotImplementedError(f"birth_date is in the future")
+        raise ValueError("birth_date is in the future")
 
     # Calculate age on the given day
     # Age changes on the birthday: a person born 2008-03-10 is 18 from 2026-03-10
@@ -65,7 +70,7 @@ def compute_fee_class(member: dict, date: str) -> str:
     if (target_date.month, target_date.day) < (birth_date.month, birth_date.day):
         age -= 1
 
-    # Apply R-20 rules in priority order
+    # Apply R-20 rules in priority order (else-chain semantics):
     # 1. youth if younger than 18 (before student check)
     if age < 18:
         return "youth"
