@@ -1,4 +1,5 @@
-"""Audit log (T03).
+"""
+Audit log (T03).
 
 Implements R-13: Every applied change produces one audit line.
 """
@@ -23,6 +24,9 @@ def write_audit(applied_changes: list, deleted_members: list, today: str) -> pd.
         R-02: Sorted by date, then change_id.
         R-03: Member id comparisons are exact.
     """
+    if not today:
+        raise NotImplementedError
+
     audit_rows = []
 
     # Add audit lines for applied changes
