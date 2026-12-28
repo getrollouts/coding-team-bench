@@ -5,8 +5,10 @@ after applying changes. Deleted members are anonymised.
 """
 
 
-# PII fields that should be emptied for deleted members
-PII_FIELDS = ["last_name", "birth_date", "street", "zip", "city", "email", "iban"]
+# Fields that should be emptied for deleted members per R-91
+# R-91: first_name, last_name, street, zip, city, email and iban are empty,
+# except first_name = 'deleted'
+DELETED_FIELDS = ["last_name", "street", "zip", "city", "email", "iban"]
 
 
 def generate_members_current(members, deleted_members):
@@ -32,12 +34,12 @@ def generate_members_current(members, deleted_members):
             # Anonymise deleted member: first_name = "deleted", PII fields empty
             anonymised = dict(member)
             anonymised["first_name"] = "deleted"
-            for field in PII_FIELDS:
+            for field in DELETED_FIELDS:
                 anonymised[field] = ""
             result.append(anonymised)
         else:
             result.append(dict(member))
-    
+
     # Sort by member_id ascending (R-02)
     result.sort(key=lambda m: m["member_id"])
     return result
