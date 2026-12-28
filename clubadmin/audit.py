@@ -3,6 +3,7 @@
 Implements R-13: Every applied change produces one audit line.
 """
 import pandas as pd
+import re
 
 
 def write_audit(applied_changes: list, deleted_members: list, today: str) -> pd.DataFrame:
@@ -22,4 +23,45 @@ def write_audit(applied_changes: list, deleted_members: list, today: str) -> pd.
         R-02: Sorted by date, then change_id.
         R-03: Member id comparisons are exact.
     """
-    raise NotImplementedError
+    audit_rows = []
+
+    # Add audit lines for applied changes
+    for change in applied_changes:
+        audit_rows.append({
+            "date": change["date"],
+            "change_id": change["change_id"],
+            "member_id": change["member_id"],
+            "field": change["field"],
+            "old_value": change["old_value"],
+            "new_value": change["new_value"],
+        })
+
+    # Add audit lines for deletions (R-91)
+    for deletion in deleted_members:
+        audit_rows.append({
+            "date": deletion["date"],
+            "change_id": deletion["request_id"],
+            "member_id": deletion["member_id"],
+            "field": "*",
+            "old_value": "",
+            "new_value": "deleted",
+        })
+
+    # Create DataFrame
+    df = pd.DataFrame(audit_rows, columns=["date", "change_id", "member_id", "field", "old_value", "new_value"])
+
+    # Sort by date, then change_id (R-02)
+    # change_id: if it consists only of digits, compare as number; otherwise as text (R-03)
+    def change_id_sort_key(val):
+        if pd.isna(val) or val == "":
+            return (1, 0)  # empty strings sort last
+        if re.match(r"^[0-9]+$", str(val)):
+            return (0, int(val))
+        else:
+            return (0, 0, val)  # text comparison
+
+    if len(df) > 0:
+        df["_sort_key"] = df["change_id"].apply(change_id_sort_key)
+        df = df.sort_values(by=["date", "_sort_key"]).drop(columns=["_sort_key"]).reset_index(drop=True)
+
+    return df
