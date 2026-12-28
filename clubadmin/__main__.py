@@ -109,9 +109,6 @@ def main():
 
     try:
         from clubadmin.audit import write_audit
-<<<<<<< HEAD
-        audit_df = write_audit(applied_changes_list, [], today)
-=======
         # Retrieve applied changes from config (stored by apply_changes)
         applied_changes = config.get("_applied_changes", [])
         # Read privacy requests for deletions (if present)
@@ -126,7 +123,6 @@ def main():
                         "date": str(pr["date"]),
                     })
         audit_df = write_audit(applied_changes, deleted_members, today)
->>>>>>> 0ef5236cbcc54d500340a5bad4f783f88a068796
         if audit_df is not None and len(audit_df.columns) > 0:
             audit_df = audit_df[SCHEMA_AUDIT]
         output_files["audit.csv"] = (audit_df, None)
