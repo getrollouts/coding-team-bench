@@ -1,0 +1,126 @@
+[
+  {
+    "id": "T01",
+    "title": "Project skeleton and interfaces",
+    "description": "Create the project structure: run.sh entry point, package layout (clubadmin/), DESIGN.md with all interfaces (data types, function signatures), input reading (config.json, members.csv, member_changes.csv, discounts.csv), the main processing flow, and output writing (F-01 to F-04, F-10). Create contract fixtures: example inputs and expected results for every module derived from CLIENT_SPEC.md.",
+    "rules": [],
+    "outputs": [],
+    "files": [],
+    "depends_on": []
+  },
+  {
+    "id": "T02",
+    "title": "Member changes processing (R-10) and rejected changes (F-03)",
+    "description": "Implement apply_changes(): read member_changes.csv, apply changes with date <= today in order of date then change_id. Handle field=status (changes status from date on), other fields (value after all changes), field=left (sets leaving date), empty new_value (clears field). Unknown member -> rejected with reason unknown_member. Unknown field or member_id -> rejected with reason unknown_field. Returns: updated members DataFrame, rejected_changes list.",
+    "rules": [
+      "R-10"
+    ],
+    "outputs": [
+      "rejected_changes.csv"
+    ],
+    "files": [
+      "clubadmin/members.py"
+    ],
+    "depends_on": [
+      "T01"
+    ]
+  },
+  {
+    "id": "T03",
+    "title": "Audit log (R-13, F-04)",
+    "description": "Implement write_audit(): for every applied change, create one audit line with date, change_id, member_id, field, old_value, new_value. Handle deletions (R-91): one line per deletion with date=request date, change_id=request_id, field=*, old_value empty, new_value=deleted. Returns audit.csv rows.",
+    "rules": [
+      "R-13"
+    ],
+    "outputs": [
+      "audit.csv"
+    ],
+    "files": [
+      "clubadmin/audit.py"
+    ],
+    "depends_on": [
+      "T01"
+    ]
+  },
+  {
+    "id": "T04",
+    "title": "Members current output (F-01)",
+    "description": "Implement write_members_current(): output all members as of today after applying changes, including former members. Deleted members (R-91) are anonymised (first_name=deleted, other PII fields empty). All columns of members.csv. Sorted by member_id.",
+    "rules": [],
+    "outputs": [
+      "members_current.csv"
+    ],
+    "files": [
+      "clubadmin/output.py"
+    ],
+    "depends_on": [
+      "T01"
+    ]
+  },
+  {
+    "id": "T05",
+    "title": "Duplicate detection (R-11, R-12, F-02)",
+    "description": "Implement find_duplicates(): normalise names per R-11 (lowercase, ae/oe/ue/ss, accents removed, non a-z replaced by space, spaces collapsed). Detect duplicates: (a) same email (case-insensitive, not empty), or (b) same birth date and Levenshtein distance <= 2 between normalised names. Return pairs with member_id_a < member_id_b, reason=email or name_birth (email wins). Sorted by member_id_a, member_id_b.",
+    "rules": [
+      "R-11",
+      "R-12"
+    ],
+    "outputs": [
+      "duplicates.csv"
+    ],
+    "files": [
+      "clubadmin/duplicates.py"
+    ],
+    "depends_on": [
+      "T01"
+    ]
+  },
+  {
+    "id": "T06",
+    "title": "Fee class computation (R-20)",
+    "description": "Implement compute_fee_class(): for a given day, determine fee class: honorary if status is honorary; youth if < 18 on that day; student if status is student; pensioner if status is pensioner or >= 65 on that day; else adult. Age changes on birthday. Returns class for any given date. Uses clubadmin.members interface.",
+    "rules": [
+      "R-20"
+    ],
+    "outputs": [],
+    "files": [
+      "clubadmin/fee_class.py"
+    ],
+    "depends_on": [
+      "T01"
+    ]
+  },
+  {
+    "id": "T07",
+    "title": "Half-year fee computation (R-21)",
+    "description": "Implement compute_half_fees(): year has two halves H1 (01-01 to 06-30) and H2 (07-01 to 12-31). A member owes a half if member on at least one day of that half (from joined to left inclusive; empty left = still member). Fee for a half is half the annual fee of the class valid on the first day of that half on which the member is a member. Returns fee_h1, fee_h2 (0.00 if not owed), class_h1, class_h2. Uses clubadmin.members and clubadmin.fee_class interfaces.",
+    "rules": [
+      "R-21"
+    ],
+    "outputs": [],
+    "files": [
+      "clubadmin/half_fees.py"
+    ],
+    "depends_on": [
+      "T01"
+    ]
+  },
+  {
+    "id": "T08",
+    "title": "Discount and family cap (R-22, R-23, F-10)",
+    "description": "Implement compute_fees(): apply discount per R-22 (discounts.csv reduces year fee by percent, rounded half-up per R-01). Apply family cap per R-23 (members with same non-empty family_id pay at most family_cap per year after discounts; reduce from youngest first, each to 0 min, until sum equals cap; honorary count as 0). Output F-10: member_id, year, class_h1, class_h2, fee_h1, fee_h2, discount, family_reduction, fee. Only members who owe at least one half. fee = fee_h1 + fee_h2 - discount - family_reduction. Uses clubadmin.members and clubadmin.half_fees interfaces.",
+    "rules": [
+      "R-22",
+      "R-23"
+    ],
+    "outputs": [
+      "fees.csv"
+    ],
+    "files": [
+      "clubadmin/fees.py"
+    ],
+    "depends_on": [
+      "T01"
+    ]
+  }
+]
