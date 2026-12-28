@@ -25,16 +25,58 @@ def _round_half_up(value):
     return float(rounded)
 
 
-def _compute_fee_class(member, day):
-    """Determine the fee class of a member on a given day (R-20)."""
-    status = member.get("status", "") or ""
-    birth_date_str = member.get("birth_date", "") or ""
+def _get_status_at_date(member, changes, target_date, original_members):
+    """Determine the status of a member at a specific date by applying changes up to that date."""
+    mid = member.get("member_id", "")
+    # Get original status from original members DataFrame
+    if original_members is not None and not original_members.empty and mid:
+        orig_rows = original_members[original_members["member_id"] == mid]
+        if len(orig_rows) > 0:
+            status = orig_rows.iloc[0].get("status", "") or ""
+        else:
+            status = member.get("status", "") or ""
+    else:
+        status = member.get("status", "") or ""
+    
+    if changes is None or changes.empty:
+        return status
+    
+    # Filter changes for this member only
+    member_changes = changes[changes["member_id"] == mid].copy()
+    if member_changes.empty:
+        return status
+    
+    target_dt = datetime.strptime(target_date, "%Y-%m-%d").date()
+    
+    # Sort by date then change_id
+    member_changes["_sort_date"] = pd.to_datetime(member_changes["date"], errors="coerce")
+    member_changes["_sort_change_id"] = member_changes["change_id"]
+    member_changes = member_changes.sort_values(["_sort_date", "_sort_change_id"])
+    
+    for _, change in member_changes.iterrows():
+        try:
+            change_dt = datetime.strptime(change.get("date", ""), "%Y-%m-%d").date()
+        except (ValueError, TypeError):
+            continue
+        if change_dt > target_dt:
+            break
+        if change.get("field") == "status":
+            new_val = change.get("new_value", "") or ""
+            if new_val:
+                status = new_val
+    return status
 
-    if not birth_date_str:
-        return "adult"
+
+def _compute_fee_class(member, day, config):
+    """Determine the fee class of a member on a given day (R-20)."""
+    status = _get_status_at_date(member, config.get("_changes_df"), day.strftime("%Y-%m-%d"), config.get("_original_members"))
+    birth_date_str = member.get("birth_date", "") or ""
 
     if status == "honorary":
         return "honorary"
+
+    if not birth_date_str:
+        return "adult"
 
     birth_date = datetime.strptime(birth_date_str, "%Y-%m-%d").date()
     age = day.year - birth_date.year - ((day.month, day.day) < (birth_date.month, birth_date.day))
@@ -111,7 +153,7 @@ def _compute_half_fees(member, year, config):
             half_start = date(year, 7, 1)
 
         first_day = max(joined, half_start)
-        fee_class = _compute_fee_class(member, first_day)
+        fee_class = _compute_fee_class(member, first_day, config)
         annual_fee = fees.get(fee_class, 0.0)
         half_fee = _round_half_up(annual_fee / 2.0)
 

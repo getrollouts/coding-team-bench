@@ -17,7 +17,6 @@ if repo_root not in sys.path:
 
 
 def read_config(input_dir: str) -> dict:
-    """Read config.json (required)."""
     path = os.path.join(input_dir, "config.json")
     if not os.path.exists(path):
         print(f"Error: {path} not found", file=sys.stderr)
@@ -27,7 +26,6 @@ def read_config(input_dir: str) -> dict:
 
 
 def read_csv_optional(input_dir: str, filename: str) -> pd.DataFrame:
-    """Read an optional CSV file. Returns empty DataFrame if not found."""
     path = os.path.join(input_dir, filename)
     if not os.path.exists(path):
         return pd.DataFrame()
@@ -35,15 +33,12 @@ def read_csv_optional(input_dir: str, filename: str) -> pd.DataFrame:
 
 
 def write_csv_file(output_dir: str, filename: str, df: pd.DataFrame, float_format=None):
-    """Write a DataFrame to CSV in the output directory."""
     path = os.path.join(output_dir, filename)
     df.to_csv(path, index=False, encoding="utf-8", lineterminator="\n",
               float_format=float_format)
 
 
 def main():
-    # run.sh passes: python __main__.py <input_dir> <output_dir>
-    # or: python __main__.py serve <input_dir> <port>
     if len(sys.argv) < 3:
         print("Usage: python __main__.py <input_dir> <output_dir>", file=sys.stderr)
         sys.exit(1)
@@ -57,14 +52,13 @@ def main():
             print("Usage: python __main__.py serve <input_dir> <port>", file=sys.stderr)
             sys.exit(1)
         input_dir = second
-        output_dir = None  # Serve mode does not write files
+        output_dir = None
     else:
         input_dir = first
         output_dir = second
 
     os.makedirs(output_dir, exist_ok=True)
 
-    # Read inputs
     config = read_config(input_dir)
     members_df = pd.read_csv(os.path.join(input_dir, "members.csv"), dtype=str)
     changes_df = read_csv_optional(input_dir, "member_changes.csv")
@@ -73,7 +67,6 @@ def main():
     year = config["year"]
     today = config["today"]
 
-    # Define expected output schemas (headers)
     SCHEMA_MEMBERS_CURRENT = ["member_id", "first_name", "last_name", "birth_date",
                               "street", "zip", "city", "email", "iban", "family_id",
                               "status", "joined", "left"]
@@ -83,7 +76,6 @@ def main():
     SCHEMA_FEES = ["member_id", "year", "class_h1", "class_h2", "fee_h1", "fee_h2",
                    "discount", "family_reduction", "fee"]
 
-    # Output files for small version
     output_files = {
         "members_current.csv": (None, None),
         "duplicates.csv": (None, None),
@@ -92,8 +84,8 @@ def main():
         "fees.csv": (None, "%.2f"),
     }
 
-    # Step 1: Apply member changes (T02)
     rejected_changes_df = pd.DataFrame(columns=SCHEMA_REJECTED)
+    applied_changes_list = []
     try:
         from clubadmin.members import apply_changes
         updated_members, rejected_changes_df = apply_changes(
@@ -102,6 +94,9 @@ def main():
         if rejected_changes_df is not None and len(rejected_changes_df) > 0:
             rejected_changes_df = rejected_changes_df[SCHEMA_REJECTED]
         output_files["rejected_changes.csv"] = (rejected_changes_df, None)
+        applied_changes_list = config.get("_applied_changes", [])
+        config["_changes_df"] = changes_df
+        config["_original_members"] = members_df
     except NotImplementedError:
         print("WARNING: members.apply_changes not yet implemented", file=sys.stderr)
         updated_members = members_df.copy()
@@ -112,10 +107,9 @@ def main():
         updated_members = members_df.copy()
         output_files["rejected_changes.csv"] = (pd.DataFrame(columns=SCHEMA_REJECTED), None)
 
-    # Step 2: Write audit log (T03)
     try:
         from clubadmin.audit import write_audit
-        audit_df = write_audit([], [], today)
+        audit_df = write_audit(applied_changes_list, [], today)
         if audit_df is not None and len(audit_df.columns) > 0:
             audit_df = audit_df[SCHEMA_AUDIT]
         output_files["audit.csv"] = (audit_df, None)
@@ -126,7 +120,6 @@ def main():
         print(f"ERROR in audit.write_audit: {e}", file=sys.stderr)
         output_files["audit.csv"] = (pd.DataFrame(columns=SCHEMA_AUDIT), None)
 
-    # Step 3: Write members_current (T04)
     try:
         from clubadmin.output import write_members_current
         members_current_df = write_members_current(updated_members, [])
@@ -138,9 +131,9 @@ def main():
         output_files["members_current.csv"] = (pd.DataFrame(columns=SCHEMA_MEMBERS_CURRENT), None)
     except Exception as e:
         print(f"ERROR in output.write_members_current: {e}", file=sys.stderr)
+        traceback.print_exc()
         output_files["members_current.csv"] = (pd.DataFrame(columns=SCHEMA_MEMBERS_CURRENT), None)
 
-    # Step 4: Find duplicates (T05)
     try:
         from clubadmin.duplicates import find_duplicates
         if updated_members is not None and len(updated_members) > 0:
@@ -153,9 +146,9 @@ def main():
         output_files["duplicates.csv"] = (pd.DataFrame(columns=SCHEMA_DUPLICATES), None)
     except Exception as e:
         print(f"ERROR in duplicates.find_duplicates: {e}", file=sys.stderr)
+        traceback.print_exc()
         output_files["duplicates.csv"] = (pd.DataFrame(columns=SCHEMA_DUPLICATES), None)
 
-    # Step 5: Compute fees (T06, T07, T08)
     try:
         from clubadmin.fees import compute_fees
         fees_df = compute_fees(updated_members, year, config, discounts_df)
@@ -167,9 +160,9 @@ def main():
         output_files["fees.csv"] = (pd.DataFrame(columns=SCHEMA_FEES), None)
     except Exception as e:
         print(f"ERROR in fees.compute_fees: {e}", file=sys.stderr)
+        traceback.print_exc()
         output_files["fees.csv"] = (pd.DataFrame(columns=SCHEMA_FEES), None)
 
-    # Write all output files
     for filename, (df, fmt) in output_files.items():
         if df is not None:
             write_csv_file(output_dir, filename, df, float_format=fmt)
