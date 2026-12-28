@@ -56,10 +56,11 @@ def write_audit(applied_changes: list, deleted_members: list, today: str) -> pd.
     def change_id_sort_key(val):
         if pd.isna(val) or val == "":
             return (2, 0, "")  # empty strings sort last
-        if re.match(r"^[0-9]+$", str(val)):
-            return (0, int(val), "")  # numeric IDs: sort by numeric value
+        val_str = str(val)
+        if re.match(r"^[0-9]+$", val_str):
+            return (0, int(val_str), "")  # numeric IDs: sort by numeric value
         else:
-            return (1, 0, str(val))  # text IDs: sort lexicographically
+            return (1, 0, val_str)  # text IDs: sort lexicographically
 
     if len(df) > 0:
         df["_sort_key"] = df["change_id"].apply(change_id_sort_key)
