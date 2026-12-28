@@ -77,7 +77,7 @@ def main():
                               "street", "zip", "city", "email", "iban", "family_id",
                               "status", "joined", "left"]
     SCHEMA_DUPLICATES = ["member_id_a", "member_id_b", "reason"]
-    SCHEMA_REJECTED = ["change_id", "date", "member_id", "field", "new_value", "reason"]
+    SCHEMA_REJECTED = ["change_id", "member_id", "field", "reason"]
     SCHEMA_AUDIT = ["date", "change_id", "member_id", "field", "old_value", "new_value"]
     SCHEMA_FEES = ["member_id", "year", "class_h1", "class_h2", "fee_h1", "fee_h2",
                    "discount", "family_reduction", "fee"]
