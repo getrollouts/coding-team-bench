@@ -21,10 +21,10 @@ if [ "$1" = "serve" ]; then
   fi
   INPUT_DIR="$2"
   PORT="$3"
-  python "${SCRIPT_DIR}/src/main.py" serve "$INPUT_DIR" "$PORT"
+  python "${SCRIPT_DIR}/run_pipeline.py" "$INPUT_DIR" "$PORT"
 else
   # Batch mode: bash run.sh <input_dir> <output_dir>
   INPUT_DIR="$1"
   OUTPUT_DIR="$2"
-  python "${SCRIPT_DIR}/src/main.py" "$INPUT_DIR" "$OUTPUT_DIR"
+  python "${SCRIPT_DIR}/run_pipeline.py" "$INPUT_DIR" "$OUTPUT_DIR"
 fi

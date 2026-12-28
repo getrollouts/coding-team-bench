@@ -31,7 +31,15 @@ def write_audit(audit_lines: List[AuditLine], output_dir: str) -> None:
     with open(path, "w", encoding="utf-8", newline="") as f:
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(headers)
-        for line in audit_lines:
+        # Sort audit lines by date, then change_id (numeric if possible)
+        def sort_key(line):
+            try:
+                cid = int(line.change_id)
+            except ValueError:
+                cid = float('inf')
+            return (line.date, cid, line.member_id, line.field)
+        sorted_lines = sorted(audit_lines, key=sort_key)
+        for line in sorted_lines:
             writer.writerow([
                 line.date,
                 line.change_id,
