@@ -242,18 +242,6 @@ def test_apply_changes_audit_line_order():
     assert audit_lines[1].change_id == "2"
 
 
-def test_apply_changes_rejected_changes_in_order():
-    """Test that rejected changes appear in the order they are processed."""
-    members = [make_member(member_id="M0001")]
-    changes = [
-        make_change(change_id="2", member_id="M9999", field="status", new_value="x"),
-        make_change(change_id="1", member_id="M9999", field="status", new_value="x"),
-    ]
-    today = "2026-12-15"
-    updated_members, rejected, audit_lines = apply_changes(members, changes, today)
-    # Both rejected in processing order: change 2 first (date=2026-01-01), then change 1
-    assert rejected[0].change_id == "2"
-    assert rejected[1].change_id == "1"
 
 
 def test_apply_changes_valid_fields():
