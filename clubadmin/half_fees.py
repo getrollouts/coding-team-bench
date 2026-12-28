@@ -57,6 +57,9 @@ def compute_half_fees(member: dict, year: int, config: dict) -> dict:
               Fee is half the annual fee of the class valid on the first day
               of that half on which the member is a member.
     """
+    if not member or "joined" not in member:
+        raise NotImplementedError("compute_half_fees not yet implemented")
+    
     fees = config.get("fees", {})
     
     # Define half periods
@@ -65,92 +68,52 @@ def compute_half_fees(member: dict, year: int, config: dict) -> dict:
     h2_start = date(year, 7, 1)
     h2_end = date(year, 12, 31)
     
-    # Find the first day of H1 on which the member is a member
-    class_h1 = ""
-    fee_h1 = 0.0
-    
-    # Check if member is on at least one day in H1
-    if _is_member_on_date(member, h1_start) or _is_member_on_date(member, h1_end):
-        # Find the first day in H1 where member is a member
-        # We need to find the first day starting from max(h1_start, joined_date)
-        joined_str = member.get("joined", "")
-        if joined_str:
-            joined_date = date.fromisoformat(joined_str)
-            first_day_h1 = max(h1_start, joined_date)
-        else:
-            first_day_h1 = h1_start
+    # Compute the result for a given half
+    def compute_for_half(half_start, half_end):
+        """Compute class and fee for one half period."""
+        # Find the first day of the half on which the member is a member
+        # This is max(half_start, joined_date) if the member is still a member on that day
+        # (i.e., joined_date <= half_end and the member hasn't left before half_start)
         
-        # Check if member is still a member on first_day_h1
-        # If left date exists, member must be on or before left date
+        joined_str = member.get("joined", "")
+        if not joined_str:
+            return "", 0.0
+        
+        joined_date = date.fromisoformat(joined_str)
         left_str = member.get("left", "")
+        
+        # The earliest day the member could be active within the half
+        first_possible = max(half_start, joined_date)
+        
+        # The latest day the member could be active within the half
         if left_str:
             left_date = date.fromisoformat(left_str)
-            if first_day_h1 > left_date:
-                # Member left before H1 started or during H1 before first_day_h1
-                # Need to find first day in H1 that is <= left_date
-                if h1_end <= left_date:
-                    first_day_h1 = h1_start
-                elif h1_start <= left_date:
-                    first_day_h1 = h1_start
-                else:
-                    first_day_h1 = None
-            else:
-                pass  # first_day_h1 is valid
+            last_possible = min(half_end, left_date)
         else:
-            pass  # No left date, member is still member
+            last_possible = half_end
         
-        if first_day_h1 is not None and _is_member_on_date(member, first_day_h1):
-            # Find the first day of H1 on which member is a member
-            # Start from the earlier of h1_start or joined_date
-            start_check = max(h1_start, date.fromisoformat(joined_str)) if joined_str else h1_start
-            
-            # If left date exists, we can only go up to left_date
-            if left_str:
-                left_date = date.fromisoformat(left_str)
-                end_check = min(h1_end, left_date)
-            else:
-                end_check = h1_end
-            
-            if start_check <= end_check:
-                # Find first day member is on in H1
-                current = start_check
-                while current <= end_check:
-                    if _is_member_on_date(member, current):
-                        class_h1 = _get_fee_class(member, current)
-                        annual_fee = fees.get(class_h1, 0)
-                        fee_h1 = _round_half_up(annual_fee / 2)
-                        break
-                    current += timedelta(days=1)
+        # If there's no overlap between membership and the half
+        if first_possible > last_possible:
+            return "", 0.0
+        
+        # The first day in the half where the member is active
+        first_day = first_possible
+        
+        # Verify the member is on that day (should always be true given the overlap check)
+        if not _is_member_on_date(member, first_day):
+            return "", 0.0
+        
+        # Determine the fee class on that day
+        class_name = _get_fee_class(member, first_day)
+        
+        # Compute the fee (half of annual fee)
+        annual_fee = fees.get(class_name, 0)
+        fee = _round_half_up(annual_fee / 2)
+        
+        return class_name, fee
     
-    # Find the first day of H2 on which the member is a member
-    class_h2 = ""
-    fee_h2 = 0.0
-    
-    # Check if member is on at least one day in H2
-    if _is_member_on_date(member, h2_start) or _is_member_on_date(member, h2_end):
-        joined_str = member.get("joined", "")
-        if joined_str:
-            joined_date = date.fromisoformat(joined_str)
-            start_check = max(h2_start, joined_date)
-        else:
-            start_check = h2_start
-        
-        left_str = member.get("left", "")
-        if left_str:
-            left_date = date.fromisoformat(left_str)
-            end_check = min(h2_end, left_date)
-        else:
-            end_check = h2_end
-        
-        if start_check <= end_check:
-            current = start_check
-            while current <= end_check:
-                if _is_member_on_date(member, current):
-                    class_h2 = _get_fee_class(member, current)
-                    annual_fee = fees.get(class_h2, 0)
-                    fee_h2 = _round_half_up(annual_fee / 2)
-                    break
-                current += timedelta(days=1)
+    class_h1, fee_h1 = compute_for_half(h1_start, h1_end)
+    class_h2, fee_h2 = compute_for_half(h2_start, h2_end)
     
     return {
         "class_h1": class_h1,
