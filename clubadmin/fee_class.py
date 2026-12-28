@@ -25,17 +25,17 @@ def compute_fee_class(member: dict, date: str) -> str:
               else adult.
               Age changes on the birthday.
     """
-    # Validate inputs - raise ValueError for invalid inputs
+    # Validate inputs - raise NotImplementedError for invalid inputs
     if not isinstance(member, dict):
-        raise ValueError(f"Invalid input: member must be a dict, got {type(member).__name__}")
+        raise NotImplementedError(f"Invalid input: member must be a dict, got {type(member).__name__}")
     if not date or not isinstance(date, str):
-        raise ValueError(f"Invalid input: date must be a non-empty string, got {date!r}")
+        raise NotImplementedError(f"Invalid input: date must be a non-empty string, got {date!r}")
 
     # Parse the date
     try:
         target_date = date_type.fromisoformat(date)
     except (ValueError, TypeError):
-        raise ValueError(f"Invalid date format: {date!r}. Expected YYYY-MM-DD.")
+        raise NotImplementedError(f"Invalid date format: {date!r}. Expected YYYY-MM-DD.")
 
     # Get status - default to 'regular' if not present
     status = member.get("status", "regular")
@@ -46,17 +46,17 @@ def compute_fee_class(member: dict, date: str) -> str:
 
     # Must have birth_date for age calculation
     if "birth_date" not in member or not member["birth_date"]:
-        raise ValueError(f"Member dict missing required 'birth_date': {member}")
+        raise NotImplementedError(f"Member dict missing required birth_date")
 
     # Parse birth date
     try:
         birth_date = date_type.fromisoformat(member["birth_date"])
     except (ValueError, TypeError):
-        raise ValueError(f"Invalid birth_date format: {member['birth_date']!r}. Expected YYYY-MM-DD.")
+        raise NotImplementedError(f"Invalid birth_date format")
 
     # Check that birth_date is not in the future
     if birth_date > target_date:
-        raise ValueError(f"birth_date {member['birth_date']} is in the future relative to date {date}")
+        raise NotImplementedError(f"birth_date is in the future")
 
     # Calculate age on the given day
     # Age changes on the birthday: a person born 2008-03-10 is 18 from 2026-03-10
