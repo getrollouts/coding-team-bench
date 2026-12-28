@@ -60,7 +60,10 @@ def run_batch(input_dir, output_dir):
     # Step 2: Generate members_current (T03)
     try:
         from clubadmin.members import generate_members_current
-        deleted_member_ids = [m["member_id"] for m in updated_members if m.get("left") and m["left"] <= today]
+        # deleted_members: only members explicitly deleted via privacy requests (R-91)
+        # In the small version (sections 1-4), privacy requests are not implemented,
+        # so deleted_members is always empty.
+        deleted_member_ids = []
         members_current = generate_members_current(updated_members, deleted_member_ids)
         write_csv_file(
             os.path.join(output_dir, "members_current.csv"),
@@ -157,3 +160,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
