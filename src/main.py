@@ -39,6 +39,10 @@ def write_csv_file(path: str, headers: List[str], rows: List[List[str]]) -> None
 def run_batch(input_dir: str, output_dir: str) -> None:
     """Run the full batch processing pipeline.
 
+    Each step is wrapped in its own try/except so that a NotImplementedError
+    or failure in one step only leaves its own outputs out, while all other
+    outputs are still written.
+
     Args:
         input_dir: Path to input directory.
         output_dir: Path to output directory.
@@ -50,6 +54,13 @@ def run_batch(input_dir: str, output_dir: str) -> None:
     members = read_members(input_dir)
     changes = read_member_changes(input_dir)
     discounts = read_discounts(input_dir)
+
+    # Initialize output variables with defaults
+    updated_members: List[Member] = []
+    rejected: List[RejectedChange] = []
+    audit_lines: List[AuditLine] = []
+    duplicates: List[DuplicatePair] = []
+    final_fees: List[FeeRecord] = []
 
     # Step 1: Apply member changes (T02) -> F-01, F-03
     try:
@@ -90,7 +101,7 @@ def run_batch(input_dir: str, output_dir: str) -> None:
 
 def main():
     """Main entry point.
-    
+
     Expected argv layout (when called from run.sh):
       [script, input_dir, output_dir]
     For serve mode:

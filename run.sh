@@ -3,6 +3,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# Set PYTHONPATH so that 'src' package is importable
+export PYTHONPATH="${SCRIPT_DIR}:${PYTHONPATH:-}"
+
 if [ "$#" -lt 2 ]; then
   echo "Usage: bash run.sh <input_dir> <output_dir>" >&2
   echo "       bash run.sh serve <input_dir> <port>" >&2
@@ -18,10 +21,10 @@ if [ "$1" = "serve" ]; then
   fi
   INPUT_DIR="$2"
   PORT="$3"
-  python "$SCRIPT_DIR/src/main.py" serve "$INPUT_DIR" "$PORT"
+  python "${SCRIPT_DIR}/src/main.py" serve "$INPUT_DIR" "$PORT"
 else
   # Batch mode: bash run.sh <input_dir> <output_dir>
   INPUT_DIR="$1"
   OUTPUT_DIR="$2"
-  python "$SCRIPT_DIR/src/main.py" "$INPUT_DIR" "$OUTPUT_DIR"
+  python "${SCRIPT_DIR}/src/main.py" "$INPUT_DIR" "$OUTPUT_DIR"
 fi
