@@ -115,7 +115,20 @@ def main():
     # Step 2: Write audit log (T03)
     try:
         from clubadmin.audit import write_audit
-        audit_df = write_audit([], [], today)
+        # Retrieve applied changes from config (stored by apply_changes)
+        applied_changes = config.get("_applied_changes", [])
+        # Read privacy requests for deletions (if present)
+        privacy_requests_df = read_csv_optional(input_dir, "privacy_requests.csv")
+        deleted_members = []
+        if not privacy_requests_df.empty:
+            for _, pr in privacy_requests_df.iterrows():
+                if str(pr.get("type", "")).strip() == "delete":
+                    deleted_members.append({
+                        "request_id": str(pr["request_id"]),
+                        "member_id": str(pr["member_id"]),
+                        "date": str(pr["date"]),
+                    })
+        audit_df = write_audit(applied_changes, deleted_members, today)
         if audit_df is not None and len(audit_df.columns) > 0:
             audit_df = audit_df[SCHEMA_AUDIT]
         output_files["audit.csv"] = (audit_df, None)
@@ -124,6 +137,7 @@ def main():
         output_files["audit.csv"] = (pd.DataFrame(columns=SCHEMA_AUDIT), None)
     except Exception as e:
         print(f"ERROR in audit.write_audit: {e}", file=sys.stderr)
+        traceback.print_exc()
         output_files["audit.csv"] = (pd.DataFrame(columns=SCHEMA_AUDIT), None)
 
     # Step 3: Write members_current (T04)
@@ -138,6 +152,7 @@ def main():
         output_files["members_current.csv"] = (pd.DataFrame(columns=SCHEMA_MEMBERS_CURRENT), None)
     except Exception as e:
         print(f"ERROR in output.write_members_current: {e}", file=sys.stderr)
+        traceback.print_exc()
         output_files["members_current.csv"] = (pd.DataFrame(columns=SCHEMA_MEMBERS_CURRENT), None)
 
     # Step 4: Find duplicates (T05)
@@ -153,6 +168,7 @@ def main():
         output_files["duplicates.csv"] = (pd.DataFrame(columns=SCHEMA_DUPLICATES), None)
     except Exception as e:
         print(f"ERROR in duplicates.find_duplicates: {e}", file=sys.stderr)
+        traceback.print_exc()
         output_files["duplicates.csv"] = (pd.DataFrame(columns=SCHEMA_DUPLICATES), None)
 
     # Step 5: Compute fees (T06, T07, T08)
@@ -167,6 +183,7 @@ def main():
         output_files["fees.csv"] = (pd.DataFrame(columns=SCHEMA_FEES), None)
     except Exception as e:
         print(f"ERROR in fees.compute_fees: {e}", file=sys.stderr)
+        traceback.print_exc()
         output_files["fees.csv"] = (pd.DataFrame(columns=SCHEMA_FEES), None)
 
     # Write all output files
