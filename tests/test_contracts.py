@@ -104,27 +104,3 @@ def test_run_sh_exists():
     assert os.path.exists("run.sh"), "run.sh not found"
 
 
-def test_stub_functions_raise_not_implemented():
-    """Test that stub functions raise NotImplementedError when called."""
-    from clubadmin.changes import apply_changes
-    from clubadmin.members import generate_members_current
-    from clubadmin.duplicates import find_duplicates
-    from clubadmin.audit import generate_audit
-    from clubadmin.fees import compute_fees
-
-    # Verify the source code contains "raise NotImplementedError"
-    import inspect
-    source_changes = inspect.getsource(apply_changes)
-    assert "raise NotImplementedError" in source_changes, "apply_changes should raise NotImplementedError"
-
-    source_members = inspect.getsource(generate_members_current)
-    assert "raise NotImplementedError" in source_members, "generate_members_current should raise NotImplementedError"
-
-    source_duplicates = inspect.getsource(find_duplicates)
-    assert "raise NotImplementedError" in source_duplicates, "find_duplicates should raise NotImplementedError"
-
-    source_audit = inspect.getsource(generate_audit)
-    assert "raise NotImplementedError" in source_audit, "generate_audit should raise NotImplementedError"
-
-    source_fees = inspect.getsource(compute_fees)
-    assert "raise NotImplementedError" in source_fees, "compute_fees should raise NotImplementedError"
