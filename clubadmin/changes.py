@@ -11,6 +11,18 @@ VALID_FIELDS = {
 }
 
 
+def _change_id_sort_key(change_id):
+    """Sort key for change_id: numeric if all digits, else string.
+
+    Per R-03: an id that consists only of digits is compared as a number,
+    any other id as text.
+    """
+    if change_id.isdigit():
+        return (0, int(change_id))
+    else:
+        return (1, change_id)
+
+
 def apply_changes(members, changes, config):
     """Apply member changes to the member list.
 
@@ -46,9 +58,8 @@ def apply_changes(members, changes, config):
     rejected_changes = []
     applied_changes = []
 
-    # Filter changes: only apply changes with date <= today
-    # Sort by date, then change_id
-    sorted_changes = sorted(changes, key=lambda c: (c["date"], c["change_id"]))
+    # Sort by date, then change_id (numeric if all digits, else string)
+    sorted_changes = sorted(changes, key=lambda c: (c["date"], _change_id_sort_key(c["change_id"])))
 
     for change in sorted_changes:
         change_id = change["change_id"]
@@ -91,7 +102,7 @@ def apply_changes(members, changes, config):
             # For status, we track all status changes
             if "_status_changes" not in members[idx]:
                 members[idx]["_status_changes"] = []
-            members[idx]["_status_changes"].append((change_date, new_value, old_value))
+            members[idx]["_status_changes"].append((change_date, change_id, new_value, old_value))
 
             # Apply the status change immediately (will be finalized at the end)
             members[idx][field] = new_value
@@ -123,9 +134,9 @@ def apply_changes(members, changes, config):
         if "_status_changes" in m:
             status_changes = m["_status_changes"]
             # Sort by date, then change_id to find the latest
-            status_changes.sort(key=lambda x: (x[0], ""))
+            status_changes.sort(key=lambda x: (x[0], _change_id_sort_key(x[1])))
             if status_changes:
-                effective_status = status_changes[-1][1]
+                effective_status = status_changes[-1][2]
                 m["status"] = effective_status
             del m["_status_changes"]
 
