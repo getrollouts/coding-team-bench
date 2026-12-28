@@ -109,7 +109,24 @@ def main():
 
     try:
         from clubadmin.audit import write_audit
+<<<<<<< HEAD
         audit_df = write_audit(applied_changes_list, [], today)
+=======
+        # Retrieve applied changes from config (stored by apply_changes)
+        applied_changes = config.get("_applied_changes", [])
+        # Read privacy requests for deletions (if present)
+        privacy_requests_df = read_csv_optional(input_dir, "privacy_requests.csv")
+        deleted_members = []
+        if not privacy_requests_df.empty:
+            for _, pr in privacy_requests_df.iterrows():
+                if str(pr.get("type", "")).strip() == "delete":
+                    deleted_members.append({
+                        "request_id": str(pr["request_id"]),
+                        "member_id": str(pr["member_id"]),
+                        "date": str(pr["date"]),
+                    })
+        audit_df = write_audit(applied_changes, deleted_members, today)
+>>>>>>> 0ef5236cbcc54d500340a5bad4f783f88a068796
         if audit_df is not None and len(audit_df.columns) > 0:
             audit_df = audit_df[SCHEMA_AUDIT]
         output_files["audit.csv"] = (audit_df, None)
@@ -118,6 +135,7 @@ def main():
         output_files["audit.csv"] = (pd.DataFrame(columns=SCHEMA_AUDIT), None)
     except Exception as e:
         print(f"ERROR in audit.write_audit: {e}", file=sys.stderr)
+        traceback.print_exc()
         output_files["audit.csv"] = (pd.DataFrame(columns=SCHEMA_AUDIT), None)
 
     try:
