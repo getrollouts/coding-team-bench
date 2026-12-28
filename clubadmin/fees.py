@@ -19,7 +19,7 @@ def format_amount(value):
     return f"{round_amount(value):.2f}"
 
 
-def _get_class_on_day(member, config, day, status_overrides=None):
+def _get_class_on_day(member, config, day):
     """Determine the fee class for a member on a specific day (R-20).
     
     Priority: honorary > youth (<18) > student > pensioner (>=65 or status=pensioner) > adult
@@ -28,7 +28,6 @@ def _get_class_on_day(member, config, day, status_overrides=None):
         member: Member dict with at least 'status' and 'birth_date'
         config: Config dict
         day: The date to check
-        status_overrides: dict of member_id -> list of (date, new_status) for changes
     
     Returns:
         One of: 'honorary', 'youth', 'student', 'pensioner', 'adult'
@@ -38,12 +37,6 @@ def _get_class_on_day(member, config, day, status_overrides=None):
     
     # Determine the effective status on the given day
     effective_status = member.get("status", "regular")
-    
-    # Apply status changes that occurred on or before the given day
-    if status_overrides and member_id in status_overrides:
-        for change_date, new_status in status_overrides[member_id]:
-            if change_date <= day:
-                effective_status = new_status
     
     # 1. honorary (highest priority) - based on status
     if effective_status == "honorary":
@@ -121,6 +114,10 @@ def compute_fees(members, config, discounts=None):
         joined = date.fromisoformat(member["joined"])
         left_str = member.get("left", "")
         left = date.fromisoformat(left_str) if left_str else None
+        
+        # Skip members who left before the year started
+        if left is not None and left < h1_start:
+            continue
         
         fee_record = {
             "member_id": member_id,

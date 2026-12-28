@@ -122,9 +122,21 @@ def run_batch(input_dir, output_dir):
         print(f"WARNING: audit failed: {e}", file=sys.stderr)
 
     # Step 6: Compute fees (T06)
+    # Use original members for status, but update left dates from members_current
     try:
         from clubadmin.fees import compute_fees
-        fees = compute_fees(members_current, config, discounts)
+        # Create a copy of original members with updated left dates from members_current
+        members_for_fees = []
+        members_current_lookup = {m["member_id"]: m for m in members_current}
+        for m in members:
+            m_copy = dict(m)
+            if m["member_id"] in members_current_lookup:
+                current = members_current_lookup[m["member_id"]]
+                if current.get("left", ""):
+                    m_copy["left"] = current["left"]
+            members_for_fees.append(m_copy)
+        
+        fees = compute_fees(members_for_fees, config, discounts)
         write_csv_file(
             os.path.join(output_dir, "fees.csv"),
             fees,
@@ -160,4 +172,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
