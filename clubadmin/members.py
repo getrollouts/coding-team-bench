@@ -52,7 +52,7 @@ def apply_changes(members_df: pd.DataFrame, changes_df: pd.DataFrame, today: str
     Rules:
         R-10: Apply changes with date <= today in order of date then change_id.
         R-03: Member id comparisons are exact (M followed by 4 digits).
-        R-02: rejected_changes.csv sorted by change_id.
+        F-03: rejected_changes.csv in the order the changes are processed (R-10).
     """
     if members_df is None or changes_df is None:
         raise NotImplementedError("apply_changes not yet fully implemented")
@@ -135,10 +135,9 @@ def apply_changes(members_df: pd.DataFrame, changes_df: pd.DataFrame, today: str
     config["_applied_changes"] = applied_changes
 
     if rejected:
+        # Build rejected DataFrame preserving processing order (date, then change_id)
+        # F-03 says: "In the order the changes are processed (R-10)."
         rejected_df = pd.DataFrame(rejected, columns=["change_id", "member_id", "field", "reason"])
-        # Sort by change_id using natural sorting per R-02 and R-03
-        rejected_df['_sort_key'] = rejected_df['change_id'].apply(_change_id_sort_key)
-        rejected_df = rejected_df.sort_values("_sort_key").drop(columns=['_sort_key']).reset_index(drop=True)
     else:
         rejected_df = pd.DataFrame(columns=["change_id", "member_id", "field", "reason"])
 
