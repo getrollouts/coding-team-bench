@@ -11,6 +11,25 @@ def _is_valid_member_id(member_id: str) -> bool:
     return bool(re.match(r'^M\d{4}$', member_id))
 
 
+def _change_id_sort_key(change_id: str) -> str:
+    """Generate a sort key for change_id following R-03.
+
+    R-03: an id that consists only of digits is compared as a number,
+    any other id as text.
+
+    We implement natural sorting: split into text and numeric parts,
+    pad numeric parts with zeros so string comparison gives numeric order.
+    """
+    parts = re.split(r'(\d+)', str(change_id))
+    key = []
+    for part in parts:
+        if part.isdigit():
+            key.append(part.zfill(20))  # pad numbers with zeros
+        else:
+            key.append(part)
+    return ''.join(key)
+
+
 # Valid fields for member changes (columns of members.csv except member_id)
 VALID_FIELDS = [
     "first_name", "last_name", "birth_date", "street", "zip", "city",
@@ -51,7 +70,13 @@ def apply_changes(members_df: pd.DataFrame, changes_df: pd.DataFrame, today: str
 
     valid_changes = changes[changes["date"] <= today_dt].copy()
     valid_changes["date"] = valid_changes["date"].dt.strftime("%Y-%m-%d")
-    valid_changes = valid_changes.sort_values(["date", "change_id"]).reset_index(drop=True)
+
+    # Sort by date, then by change_id using natural sorting
+    # Add a helper column for sorting change_id
+    valid_changes['_sort_key'] = valid_changes['change_id'].apply(_change_id_sort_key)
+    valid_changes = valid_changes.sort_values(
+        ["date", "_sort_key"]
+    ).drop(columns=['_sort_key']).reset_index(drop=True)
 
     rejected = []
 
@@ -111,7 +136,9 @@ def apply_changes(members_df: pd.DataFrame, changes_df: pd.DataFrame, today: str
 
     if rejected:
         rejected_df = pd.DataFrame(rejected, columns=["change_id", "member_id", "field", "reason"])
-        rejected_df = rejected_df.sort_values("change_id").reset_index(drop=True)
+        # Sort by change_id using natural sorting per R-02 and R-03
+        rejected_df['_sort_key'] = rejected_df['change_id'].apply(_change_id_sort_key)
+        rejected_df = rejected_df.sort_values("_sort_key").drop(columns=['_sort_key']).reset_index(drop=True)
     else:
         rejected_df = pd.DataFrame(columns=["change_id", "member_id", "field", "reason"])
 
