@@ -24,9 +24,6 @@ def write_audit(applied_changes: list, deleted_members: list, today: str) -> pd.
         R-02: Sorted by date, then change_id.
         R-03: Member id comparisons are exact.
     """
-    if not today:
-        raise NotImplementedError
-
     audit_rows = []
 
     # Add audit lines for applied changes
@@ -58,11 +55,11 @@ def write_audit(applied_changes: list, deleted_members: list, today: str) -> pd.
     # change_id: if it consists only of digits, compare as number; otherwise as text (R-03)
     def change_id_sort_key(val):
         if pd.isna(val) or val == "":
-            return (1, 0)  # empty strings sort last
+            return (2, 0, "")  # empty strings sort last
         if re.match(r"^[0-9]+$", str(val)):
-            return (0, int(val))
+            return (0, int(val), "")  # numeric IDs: sort by numeric value
         else:
-            return (0, 0, val)  # text comparison
+            return (1, 0, str(val))  # text IDs: sort lexicographically
 
     if len(df) > 0:
         df["_sort_key"] = df["change_id"].apply(change_id_sort_key)
