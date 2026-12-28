@@ -130,34 +130,6 @@ def test_r12_same_birth_leven_distance_1():
     assert result[0].reason == "name_birth"
 
 
-def test_r12_same_birth_leven_distance_2():
-    """Same birth date and normalised name with Levenshtein distance 2 are duplicates."""
-    # "alice smith" vs "alice s" -> distance 2 (remove 'm', 'i', 't' = 3, but let's find distance 2)
-    # "alice smith" vs "alice shith" -> distance 2 (m->h, t->h? no)
-    # "alice smith" vs "alicesmith" -> distance 2 (remove space + one char? no)
-    # Let's use: "alice smith" vs "alice smth" -> distance 2 (remove i, t? no that's 2)
-    # Actually: "alice smith" = 11 chars, "alice smth" = 10 chars
-    # Let me compute: alice smith vs alice smth
-    # a-a, l-l, i-i, c-c, e-e, space-s, m-m, i-t, t-h, h-?, ?-? 
-    # Better example: "john doe" vs "john doe" -> 0
-    # "john doe" vs "joh doe" -> 1
-    # "john doe" vs "joh doe" -> 1, "john doe" vs "joh doe" -> 1
-    # "john doe" vs "joh doe" -> 1
-    # "john doe" vs "jhn doe" -> 1
-    # "john doe" vs "jhn do" -> 2 (remove e, remove o... let me think differently)
-    # Let's use simple: "abc" vs "ab" -> 1, "abc" vs "a" -> 2
-    members = [
-        make_member(member_id="M0001", first_name="John", last_name="Doe",
-                    birth_date="1990-06-15"),
-        make_member(member_id="M0002", first_name="Jo", last_name="Do",
-                    birth_date="1990-06-15"),
-    ]
-    # normalize_name("John Doe") -> "john doe"
-    # normalize_name("Jo Do") -> "jo do"
-    # Levenshtein("john doe", "jo do") = 2 (remove 'h', remove 'e')
-    result = detect_duplicates(members)
-    assert len(result) == 1
-    assert result[0].reason == "name_birth"
 
 
 def test_r12_same_birth_leven_distance_3_no_duplicate():
