@@ -34,10 +34,11 @@ def read_csv_optional(input_dir: str, filename: str) -> pd.DataFrame:
     return pd.read_csv(path, dtype=str)
 
 
-def write_csv_file(output_dir: str, filename: str, df: pd.DataFrame):
+def write_csv_file(output_dir: str, filename: str, df: pd.DataFrame, float_format=None):
     """Write a DataFrame to CSV in the output directory."""
     path = os.path.join(output_dir, filename)
-    df.to_csv(path, index=False, encoding="utf-8", lineterminator="\n")
+    df.to_csv(path, index=False, encoding="utf-8", lineterminator="\n",
+              float_format=float_format)
 
 
 def main():
@@ -56,7 +57,7 @@ def main():
             print("Usage: python __main__.py serve <input_dir> <port>", file=sys.stderr)
             sys.exit(1)
         input_dir = second
-        output_dir = None  # Serve mode doesn't write files
+        output_dir = None  # Serve mode does not write files
     else:
         input_dir = first
         output_dir = second
@@ -84,11 +85,11 @@ def main():
 
     # Output files for small version
     output_files = {
-        "members_current.csv": None,
-        "duplicates.csv": None,
-        "rejected_changes.csv": None,
-        "audit.csv": None,
-        "fees.csv": None,
+        "members_current.csv": (None, None),
+        "duplicates.csv": (None, None),
+        "rejected_changes.csv": (None, None),
+        "audit.csv": (None, None),
+        "fees.csv": (None, "%.2f"),
     }
 
     # Step 1: Apply member changes (T02)
@@ -100,16 +101,16 @@ def main():
         )
         if rejected_changes_df is not None and len(rejected_changes_df) > 0:
             rejected_changes_df = rejected_changes_df[SCHEMA_REJECTED]
-        output_files["rejected_changes.csv"] = rejected_changes_df
+        output_files["rejected_changes.csv"] = (rejected_changes_df, None)
     except NotImplementedError:
         print("WARNING: members.apply_changes not yet implemented", file=sys.stderr)
         updated_members = members_df.copy()
-        output_files["rejected_changes.csv"] = pd.DataFrame(columns=SCHEMA_REJECTED)
+        output_files["rejected_changes.csv"] = (pd.DataFrame(columns=SCHEMA_REJECTED), None)
     except Exception as e:
         print(f"ERROR in members.apply_changes: {e}", file=sys.stderr)
         traceback.print_exc()
         updated_members = members_df.copy()
-        output_files["rejected_changes.csv"] = pd.DataFrame(columns=SCHEMA_REJECTED)
+        output_files["rejected_changes.csv"] = (pd.DataFrame(columns=SCHEMA_REJECTED), None)
 
     # Step 2: Write audit log (T03)
     try:
@@ -117,13 +118,13 @@ def main():
         audit_df = write_audit([], [], today)
         if audit_df is not None and len(audit_df.columns) > 0:
             audit_df = audit_df[SCHEMA_AUDIT]
-        output_files["audit.csv"] = audit_df
+        output_files["audit.csv"] = (audit_df, None)
     except NotImplementedError:
         print("WARNING: audit.write_audit not yet implemented", file=sys.stderr)
-        output_files["audit.csv"] = pd.DataFrame(columns=SCHEMA_AUDIT)
+        output_files["audit.csv"] = (pd.DataFrame(columns=SCHEMA_AUDIT), None)
     except Exception as e:
         print(f"ERROR in audit.write_audit: {e}", file=sys.stderr)
-        output_files["audit.csv"] = pd.DataFrame(columns=SCHEMA_AUDIT)
+        output_files["audit.csv"] = (pd.DataFrame(columns=SCHEMA_AUDIT), None)
 
     # Step 3: Write members_current (T04)
     try:
@@ -131,13 +132,13 @@ def main():
         members_current_df = write_members_current(updated_members, [])
         if members_current_df is not None and len(members_current_df.columns) > 0:
             members_current_df = members_current_df[SCHEMA_MEMBERS_CURRENT]
-        output_files["members_current.csv"] = members_current_df
+        output_files["members_current.csv"] = (members_current_df, None)
     except NotImplementedError:
         print("WARNING: output.write_members_current not yet implemented", file=sys.stderr)
-        output_files["members_current.csv"] = pd.DataFrame(columns=SCHEMA_MEMBERS_CURRENT)
+        output_files["members_current.csv"] = (pd.DataFrame(columns=SCHEMA_MEMBERS_CURRENT), None)
     except Exception as e:
         print(f"ERROR in output.write_members_current: {e}", file=sys.stderr)
-        output_files["members_current.csv"] = pd.DataFrame(columns=SCHEMA_MEMBERS_CURRENT)
+        output_files["members_current.csv"] = (pd.DataFrame(columns=SCHEMA_MEMBERS_CURRENT), None)
 
     # Step 4: Find duplicates (T05)
     try:
@@ -146,13 +147,13 @@ def main():
             duplicates_df = find_duplicates(updated_members)
             if duplicates_df is not None and len(duplicates_df.columns) > 0:
                 duplicates_df = duplicates_df[SCHEMA_DUPLICATES]
-            output_files["duplicates.csv"] = duplicates_df
+            output_files["duplicates.csv"] = (duplicates_df, None)
     except NotImplementedError:
         print("WARNING: duplicates.find_duplicates not yet implemented", file=sys.stderr)
-        output_files["duplicates.csv"] = pd.DataFrame(columns=SCHEMA_DUPLICATES)
+        output_files["duplicates.csv"] = (pd.DataFrame(columns=SCHEMA_DUPLICATES), None)
     except Exception as e:
         print(f"ERROR in duplicates.find_duplicates: {e}", file=sys.stderr)
-        output_files["duplicates.csv"] = pd.DataFrame(columns=SCHEMA_DUPLICATES)
+        output_files["duplicates.csv"] = (pd.DataFrame(columns=SCHEMA_DUPLICATES), None)
 
     # Step 5: Compute fees (T06, T07, T08)
     try:
@@ -160,18 +161,18 @@ def main():
         fees_df = compute_fees(updated_members, year, config, discounts_df)
         if fees_df is not None and len(fees_df.columns) > 0:
             fees_df = fees_df[SCHEMA_FEES]
-        output_files["fees.csv"] = fees_df
+        output_files["fees.csv"] = (fees_df, "%.2f")
     except NotImplementedError:
         print("WARNING: fees.compute_fees not yet implemented", file=sys.stderr)
-        output_files["fees.csv"] = pd.DataFrame(columns=SCHEMA_FEES)
+        output_files["fees.csv"] = (pd.DataFrame(columns=SCHEMA_FEES), None)
     except Exception as e:
         print(f"ERROR in fees.compute_fees: {e}", file=sys.stderr)
-        output_files["fees.csv"] = pd.DataFrame(columns=SCHEMA_FEES)
+        output_files["fees.csv"] = (pd.DataFrame(columns=SCHEMA_FEES), None)
 
     # Write all output files
-    for filename, df in output_files.items():
+    for filename, (df, fmt) in output_files.items():
         if df is not None:
-            write_csv_file(output_dir, filename, df)
+            write_csv_file(output_dir, filename, df, float_format=fmt)
 
     print("Processing complete.", file=sys.stderr)
 
