@@ -80,6 +80,17 @@ def levenshtein_distance(s1: str, s2: str) -> int:
     return matrix[len1][len2]
 
 
+def _change_sort_key(c: MemberChange):
+    """Sort key for changes: by date ascending, then by change_id.
+
+    R-03: an id that consists only of digits is compared as a number,
+    any other id as text.
+    """
+    if c.change_id.isdigit():
+        return (c.date, int(c.change_id))
+    return (c.date, c.change_id)
+
+
 def apply_changes(
     members: List[Member],
     changes: List[MemberChange],
@@ -96,7 +107,7 @@ def apply_changes(
     Args:
         members: List of original members.
         changes: List of member changes to apply.
-        today: Today\'s date string (YYYY-MM-DD).
+        today: Today's date string (YYYY-MM-DD).
 
     Returns:
         Tuple of (updated members, rejected changes, audit lines).
@@ -107,44 +118,14 @@ def apply_changes(
         members_dict[m.member_id] = m
 
     # Filter changes with date <= today and sort by date, then change_id
-    # change_id comparison: numeric if digits only, else string
-    def change_sort_key(c: MemberChange):
-        if c.date.isdigit():
-            return (c.date, int(c.change_id))
-        return (c.date, c.change_id)
-
-    # Filter and sort changes
     eligible_changes = [c for c in changes if c.date <= today]
-    eligible_changes.sort(key=change_sort_key)
+    eligible_changes.sort(key=_change_sort_key)
 
     rejected: List[RejectedChange] = []
     audit_lines: List[AuditLine] = []
 
-    # For each member, track pending status changes (date -> new_status)
-    # For status field, the change takes effect from the change date.
-    # We need to process status changes in order and update the member's status
-    # accordingly.
-    #
-    # Strategy:
-    # 1. First pass: identify rejected changes and collect applied changes
-    # 2. For non-status fields: only the final value matters, so apply all in order
-    # 3. For status field: apply in date order, each takes effect from its date
-
-    # Collect applied changes per member
-    # For each member, we track:
-    # - regular field updates (applied in order, final value wins)
-    # - status changes (each takes effect from the change date)
-    # - left changes (sets the leaving date)
-
-    # We'll process changes in order and build the final state.
-    # For status: we need to track the timeline. The member's status on 'today'
-    # is the value from the last status change with date <= today (or original).
-
-    # First, let's process all changes and build the final member states.
-    # We need to track status changes as a timeline.
-
     # For each member, collect status change timeline
-    member_status_timeline: Dict[str, List[Tuple[str, str]]] = {}  # member_id -> [(date, status)]
+    member_status_timeline: Dict[str, List[Tuple[str, str]]] = {}
 
     for change in eligible_changes:
         member_id = change.member_id
@@ -224,20 +205,10 @@ def apply_changes(
             ))
             setattr(member, field, new_value)
 
-    # Now handle status timeline: for each member, the status on 'today'
-    # is determined by the last status change with date <= today.
-    # But we already applied them in order, so the last one in the timeline
-    # is the one that took effect. However, we need to check: if a status
-    # change date > today, it was filtered out. So the remaining changes
-    # are all <= today, and the last one is the current status.
-    # Actually, we already applied them in order above, so the final status
-    # in the member object is correct.
-
-    # Sort rejected in processing order (they are already in order since
-    # we iterate eligible_changes in order)
-
     # Sort audit_lines by date, then change_id
-    audit_lines.sort(key=lambda a: (a.date, a.change_id))
+    audit_lines.sort(key=lambda a: _change_sort_key(MemberChange(
+        date=a.date, change_id=a.change_id, member_id="", field="", new_value=""
+    )))
 
     # Convert members dict back to list, preserving original order
     updated_members = list(members_dict.values())
